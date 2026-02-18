@@ -1,0 +1,31 @@
+services:
+  postgres:
+    image: postgres:latest
+    container_name: crypto_postgres_dev
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_USER: parsa
+      POSTGRES_PASSWORD: parsa
+      POSTGRES_DB: crypto_db
+
+    ports:
+      - "5432:5432"
+
+    volumes:
+      - ./data:/var/lib/postgresql/
+
+  pgadmin:
+    image: dpage/pgadmin4
+    container_name: crypto_pgadmin_dev
+    restart: unless-stopped
+
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@local.dev
+      PGADMIN_DEFAULT_PASSWORD: admin
+
+    ports:
+      - "5050:80"
+
+    depends_on:
+      - postgres
