@@ -1,9 +1,9 @@
 use axum::{extract::State, http::StatusCode};
 use sqlx::PgPool;
-use tfhe::prelude::*;
-use tfhe::{set_server_key, FheUint8, ProvenCompactCiphertextList};
+use tfhe::{FheUint8, ProvenCompactCiphertextList, set_server_key};
+use tfhe::{ServerKey, prelude::*};
 
-use crate::crypto::{deserialize_data, serialize_data, AppResult, ENCRYPTION_METADATA};
+use crate::crypto::{AppResult, ENCRYPTION_METADATA, deserialize_data, serialize_data};
 
 pub async fn calc_sum(
     axum::extract::Path(election_id): axum::extract::Path<i32>,
@@ -12,7 +12,7 @@ pub async fn calc_sum(
     // Fetch election data
     let election = sqlx::query!(
         r#"
-            SELECT id, server_key, public_key, crs FROM election
+            SELECT id, public_key, crs,secret_key FROM election
             WHERE external_election_id = $1
         "#,
         election_id
@@ -22,8 +22,9 @@ pub async fn calc_sum(
     .map_err(|e| (StatusCode::NOT_FOUND, format!("Election not found: {}", e)))?;
 
     // Deserialize keys
-    let server_key = deserialize_data(&election.server_key, "server key")?;
-    let public_key = deserialize_data(&election.public_key, "public key")?;
+    let public_key: tfhe::CompactPublicKey = deserialize_data(&election.public_key, "public key")?;
+    let secret_key: tfhe::ClientKey = deserialize_data(&election.secret_key, "secret key")?;
+    let server_key = ServerKey::new(&secret_key);
     let crs = deserialize_data(&election.crs, "CRS")?;
 
     // Set server key for FHE operations
@@ -51,8 +52,8 @@ pub async fn calc_sum(
     }
 
     // Determine the vector size from the first vote
-    let first_proven: ProvenCompactCiphertextList =
-        bincode::deserialize(&votes[0].encrypted_vote).map_err(|e| {
+    let first_proven: ProvenCompactCiphertextList = bincode::deserialize(&votes[0].encrypted_vote)
+        .map_err(|e| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 format!("Failed to deserialize first vote: {}", e),

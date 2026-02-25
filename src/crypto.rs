@@ -1,7 +1,7 @@
 use axum::http::StatusCode;
 use tfhe::prelude::*;
 use tfhe::zk::CompactPkeCrs;
-use tfhe::{ClientKey, CompactPublicKey, ConfigBuilder, ServerKey};
+use tfhe::{ClientKey, CompactPublicKey, ConfigBuilder};
 
 pub type AppResult<T> = Result<T, (StatusCode, String)>;
 
@@ -25,9 +25,8 @@ pub fn generate_crs(config: tfhe::Config) -> AppResult<CompactPkeCrs> {
     })
 }
 
-pub fn generate_keys(config: tfhe::Config) -> AppResult<(ClientKey, ServerKey, CompactPublicKey)> {
+pub fn generate_keys(config: tfhe::Config) -> AppResult<(ClientKey, CompactPublicKey)> {
     let client_key = ClientKey::generate(config);
-    let server_key = ServerKey::new(&client_key);
     let public_key = CompactPublicKey::try_new(&client_key).map_err(|e| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -35,7 +34,7 @@ pub fn generate_keys(config: tfhe::Config) -> AppResult<(ClientKey, ServerKey, C
         )
     })?;
 
-    Ok((client_key, server_key, public_key))
+    Ok((client_key, public_key))
 }
 
 pub fn serialize_data<T: serde::Serialize>(data: &T, name: &str) -> AppResult<Vec<u8>> {
@@ -47,10 +46,7 @@ pub fn serialize_data<T: serde::Serialize>(data: &T, name: &str) -> AppResult<Ve
     })
 }
 
-pub fn deserialize_data<'a, T: serde::Deserialize<'a>>(
-    data: &'a [u8],
-    name: &str,
-) -> AppResult<T> {
+pub fn deserialize_data<'a, T: serde::Deserialize<'a>>(data: &'a [u8], name: &str) -> AppResult<T> {
     bincode::deserialize(data).map_err(|e| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,

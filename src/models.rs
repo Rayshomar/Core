@@ -27,6 +27,13 @@ pub struct VerifyVotePayload {
     pub share_count: i32,
 }
 
+#[derive(Deserialize)]
+pub struct TestVotePayload {
+    pub external_voter_id: i32,
+    pub votes: Vec<u8>,
+    pub share_count: i32,
+}
+
 #[derive(Serialize)]
 pub struct GetResultResponse {
     pub results: Vec<u8>,

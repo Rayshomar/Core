@@ -5,7 +5,6 @@ CREATE TABLE election (
     specification JSONB NOT NULL,
     public_key BYTEA NOT NULL,
     secret_key BYTEA NOT NULL,
-    server_key BYTEA NOT NULL,
     crs BYTEA NOT NULL,
     cipher_sum BYTEA,
     results JSONB,

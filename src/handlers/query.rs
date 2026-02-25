@@ -1,11 +1,16 @@
-use axum::{extract::State, http::StatusCode, Json};
+use axum::{
+    extract::{Json, Path, State},
+    http::StatusCode,
+};
 use sqlx::PgPool;
 
-use crate::crypto::{deserialize_data, generate_crs, generate_keys, generate_tfhe_config, serialize_data, AppResult};
+use crate::crypto::{
+    AppResult, deserialize_data, generate_crs, generate_keys, generate_tfhe_config, serialize_data,
+};
 use crate::models::{GetKeysResponse, GetResultResponse};
 
 pub async fn get_keys(
-    axum::extract::Path(election_id): axum::extract::Path<i32>,
+    Path(election_id): Path<i32>,
     State(dbpool): State<PgPool>,
 ) -> AppResult<Json<GetKeysResponse>> {
     let record = sqlx::query!(
