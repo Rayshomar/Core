@@ -1,12 +1,27 @@
-use axum::{extract::State, http::StatusCode};
+use axum::{
+    extract::{Path, State},
+    http::StatusCode,
+};
 use sqlx::PgPool;
-use tfhe::{FheUint8, ProvenCompactCiphertextList, set_server_key};
-use tfhe::{ServerKey, prelude::*};
+use tfhe::{FheUint8, ProvenCompactCiphertextList, ServerKey, prelude::*, set_server_key};
 
 use crate::crypto::{AppResult, ENCRYPTION_METADATA, deserialize_data, serialize_data};
 
+#[utoipa::path(
+    post,
+    path = "/calc_sum/{election_id}",
+    tag = "Computation",
+    params(
+        ("election_id" = i32, Path, description = "Election ID")
+    ),
+    responses(
+        (status = 200, description = "Sum calculated successfully"),
+        (status = 404, description = "Election not found", body = String),
+        (status = 500, description = "Internal server error", body = String)
+    )
+)]
 pub async fn calc_sum(
-    axum::extract::Path(election_id): axum::extract::Path<i32>,
+    Path(election_id): Path<i32>,
     State(dbpool): State<PgPool>,
 ) -> AppResult<StatusCode> {
     // Fetch election data
@@ -143,8 +158,21 @@ pub async fn calc_sum(
     Ok(StatusCode::OK)
 }
 
+#[utoipa::path(
+    post,
+    path = "/decrypt_sum/{election_id}",
+    tag = "Computation",
+    params(
+        ("election_id" = i32, Path, description = "Election ID")
+    ),
+    responses(
+        (status = 200, description = "Sum decrypted successfully"),
+        (status = 404, description = "Election not found or sum not calculated", body = String),
+        (status = 500, description = "Internal server error", body = String)
+    )
+)]
 pub async fn decrypt_sum(
-    axum::extract::Path(election_id): axum::extract::Path<i32>,
+    Path(election_id): Path<i32>,
     State(dbpool): State<PgPool>,
 ) -> AppResult<StatusCode> {
     // Fetch election data

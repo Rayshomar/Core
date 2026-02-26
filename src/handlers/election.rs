@@ -1,14 +1,26 @@
 use axum::{
-    extract::{Json, Path, State},
+    Json,
+    extract::{Path, State},
     http::StatusCode,
 };
 use sqlx::PgPool;
 
-use crate::crypto::{
-    AppResult, deserialize_data, generate_crs, generate_keys, generate_tfhe_config, serialize_data,
-};
+use crate::crypto::{AppResult, generate_crs, generate_keys, generate_tfhe_config, serialize_data};
 use crate::models::InitPayload;
 
+#[utoipa::path(
+    post,
+    path = "/init_key_gen/{election_id}",
+    tag = "Election",
+    params(
+        ("election_id" = i32, Path, description = "Election ID")
+    ),
+    request_body = InitPayload,
+    responses(
+        (status = 201, description = "Keys generated successfully"),
+        (status = 500, description = "Internal server error", body = String)
+    )
+)]
 pub async fn init_key_gen(
     Path(election_id): Path<i32>,
     State(dbpool): State<PgPool>,
