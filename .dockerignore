@@ -1,0 +1,13 @@
+target/
+.git/
+.github/
+*.md
+devDB/
+React-test/
+tests/
+tfhe-docs/
+.env
+.gitignore
+Dockerfile
+.dockerignore
+docker-compose.yml
