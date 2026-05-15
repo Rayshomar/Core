@@ -1,24 +1,4 @@
-# Build stage
-FROM rust:1.83-slim as builder
-
-# Install required dependencies
-RUN apt-get update && apt-get install -y \
-    pkg-config \
-    libssl-dev \
-    && rm -rf /var/lib/apt/lists/*
-
-WORKDIR /app
-
-# Copy manifests
-COPY Cargo.toml ./
-
-# Copy source code
-COPY src ./src
-
-# Build the application in release mode
-RUN cargo build --release
-
-# Runtime stage
+# Runtime stage - uses pre-built binary from local machine
 FROM debian:bookworm-slim
 
 # Install runtime dependencies
@@ -29,11 +9,14 @@ RUN apt-get update && apt-get install -y \
 
 WORKDIR /app
 
-# Copy the binary from builder
-COPY --from=builder /app/target/release/Rayshomar-CryptoAPI /app/rayshomar-cryptoapi
+# Copy the pre-built binary from local machine
+COPY target/release/Rayshomar-CryptoAPI /app/rayshomar-cryptoapi
+
+# Default DB connection for runtime (can be overridden with `docker run -e DATABASE_URL=...`)
+ENV DATABASE_URL=postgresql://parsa:parsa@172.200.200.40:5432/crypto_db?sslmode=disable
 
 # Expose the port the app runs on
-EXPOSE 3000
+EXPOSE 4591
 
 # Run the binary
 CMD ["/app/rayshomar-cryptoapi"]

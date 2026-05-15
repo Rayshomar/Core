@@ -1,6 +1,7 @@
-use axum::{http::StatusCode, response::Html, routing, Json, Router};
+use axum::{http::StatusCode, routing, Router};
 use sqlx::PgPool;
 use utoipa::OpenApi;
+use utoipa_swagger_ui::SwaggerUi;
 
 use crate::handlers::{
     calc_sum, decrypt_sum, get_keys, get_result, init_key_gen, test_vote, verify_vote,
@@ -41,8 +42,7 @@ struct ApiDoc;
 
 pub fn create_router(dbpool: PgPool) -> Router {
     Router::new()
-        .route("/docs", routing::get(scalar_docs))
-        .route("/api-docs/openapi.json", routing::get(serve_openapi))
+        .merge(SwaggerUi::new("/docs").url("/api-docs/openapi.json", ApiDoc::openapi()))
         .route("/", routing::get(|| async { "Ayooo" }))
         .route("/init_key_gen/{election_id}", routing::post(init_key_gen))
         .route("/get_keys/{election_id}", routing::get(get_keys))
@@ -53,26 +53,6 @@ pub fn create_router(dbpool: PgPool) -> Router {
         .route("/get_result/{election_id}", routing::get(get_result))
         .with_state(dbpool)
         .fallback(fallback)
-}
-
-async fn scalar_docs() -> Html<String> {
-    let html = format!(r#"<!DOCTYPE html>
-<html>
-<head>
-    <title>Rayshomar Crypto API Documentation</title>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-</head>
-<body>
-    <script id="api-reference" data-url="/api-docs/openapi.json"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference"></script>
-</body>
-</html>"#);
-    Html(html)
-}
-
-async fn serve_openapi() -> Json<utoipa::openapi::OpenApi> {
-    Json(ApiDoc::openapi())
 }
 
 async fn fallback() -> (StatusCode, &'static str) {
