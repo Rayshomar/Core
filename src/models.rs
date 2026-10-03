@@ -20,7 +20,7 @@ pub struct GetKeysResponse {
     pub public_key: Vec<u8>,
     pub crs: Vec<u8>,
 }
-
+// hehe
 #[derive(Deserialize, ToSchema)]
 pub struct VerifyVotePayload {
     pub external_voter_id: i32,
