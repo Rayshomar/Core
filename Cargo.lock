@@ -3,7 +3,7 @@
 version = 4
 
 [[package]]
-name = "Rayshomar-CryptoAPI"
+name = "Rayshomar-Core"
 version = "0.2.0"
 dependencies = [
  "axum",
