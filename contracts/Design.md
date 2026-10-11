@@ -1,0 +1,4 @@
+Contract
+Test
+..
+ok shod
