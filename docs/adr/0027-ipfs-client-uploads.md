@@ -1,6 +1,6 @@
 # ADR-0027: IPFS for off-chain data, uploaded by clients
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0042](0042-ballots-stay-on-chain.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Refines:** [ADR-0009](0009-configurable-ballot-data-storage.md)

@@ -1,6 +1,6 @@
 # ADR-0028: Pluggable secret backends for Core keys
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0045](0045-key-material-excluded-from-backups.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Refines:** [ADR-0006](0006-core-api-holds-one-key-share.md)

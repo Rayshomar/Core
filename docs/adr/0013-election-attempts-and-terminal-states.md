@@ -1,6 +1,6 @@
 # ADR-0013: Election attempts, Cancelled and Failed states
 
-- **Status:** Accepted · Amended by [ADR-0022](0022-transition-permissions.md) · Refined by [ADR-0021](0021-credential-lifecycle.md)
+- **Status:** Accepted · Amended by [ADR-0022](0022-transition-permissions.md), [ADR-0038](0038-dkg-abort-ends-attempt.md) · Refined by [ADR-0021](0021-credential-lifecycle.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 

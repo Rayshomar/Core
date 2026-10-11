@@ -1,6 +1,6 @@
 # ADR-0003: Core design principles
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0044](0044-signed-release-manifest.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 

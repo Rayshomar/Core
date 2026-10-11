@@ -1,6 +1,6 @@
 # ADR-0014: Interface-driven governance of transitions
 
-- **Status:** Accepted · Amended by [ADR-0018](0018-tally-attestations-before-decryption.md) · Refined by [ADR-0022](0022-transition-permissions.md)
+- **Status:** Accepted · Amended by [ADR-0018](0018-tally-attestations-before-decryption.md), [ADR-0037](0037-core-partial-first-attested-results.md) · Refined by [ADR-0022](0022-transition-permissions.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 

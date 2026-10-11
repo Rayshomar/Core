@@ -1,6 +1,6 @@
 # ADR-0018: Tally attestations before threshold decryption
 
-- **Status:** Accepted
+- **Status:** Accepted · Amended by [ADR-0033](0033-attestations-re-verify-every-ballot.md), [ADR-0034](0034-authorities-approve-verifiers.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Amends:** [ADR-0014](0014-interface-driven-governance.md) (a new party gates opening the decryption window)

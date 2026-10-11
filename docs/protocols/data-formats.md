@@ -2,7 +2,7 @@
 
 > **Status:** 📐 Designed · **Scope:** serialization, hashing, identifiers and large-data references used across all parts · **Last updated:** 2026-10-11
 >
-> Decisions: [ADR-0009](../adr/0009-configurable-ballot-data-storage.md) (storage strategies), [ADR-0008](../adr/0008-multi-target-bulletin-board.md) (no-chain board), [ADR-0027](../adr/0027-ipfs-client-uploads.md) (IPFS). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
+> Decisions: [ADR-0009](../adr/0009-configurable-ballot-data-storage.md) (storage strategies), [ADR-0008](../adr/0008-multi-target-bulletin-board.md) (no-chain board), [ADR-0027](../adr/0027-ipfs-client-uploads.md) (IPFS), [ADR-0042](../adr/0042-ballots-stay-on-chain.md) (ballots on chain), [ADR-0044](../adr/0044-signed-release-manifest.md) (release manifest). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
 
 ---
 
@@ -31,12 +31,13 @@ The hash function is **keccak256** everywhere data is referenced on chain, so co
 | Tag | Used for | Defined in |
 |---|---|---|
 | `rayshomar/register/v1` | Registration message signed as proof of possession | [eligibility](eligibility.md#2-registration-state-ready) |
+| `rayshomar/replace/v1` (**Proposed**) | Authorization of a credential replacement, signed by the currently registered credential ([ADR-0036](../adr/0036-registration-integrity.md)) | [eligibility](eligibility.md#2-registration-state-ready) |
 | *(OpenZeppelin standard leaf, no tag)* | Eligibility leaves | [eligibility](eligibility.md#3-the-eligibility-tree-state-starting) |
 | `rayshomar/ballot/v1` | ZK proof metadata of a ballot | [ballot submission](ballot-submission.md#1-the-ballot-payload) |
 | `rayshomar/dkg/v1` | DKG session ID | [key generation](key-generation.md#1-parties-and-parameters) |
 | `rayshomar/board/v1` | No-chain board entries | §6 |
 
-**Exception:** WASM artifacts are identified by their **SHA-256** digest, so the same value works for browser Subresource Integrity (`integrity="sha256-…"`) and for the BBSC record.
+**Exception:** WASM artifacts are identified by their **SHA-256** digest, so the same value works for browser Subresource Integrity (`integrity="sha256-…"`) and for the BBSC record. The maintainers' signed **release manifest** lists the approved digests ([ADR-0044](../adr/0044-signed-release-manifest.md); format ❓).
 
 Payload hashes are always taken over the exact serialized bytes (`payload_hash = keccak256(bytes)`).
 
@@ -55,17 +56,20 @@ For `calldata`, the bytes are located through the event that carries them (trans
 
 | Object | Relative size | Allowed strategies |
 |---|---|---|
-| Ballot (`ProvenCompactCiphertextList`) | Kilobytes; grows with entries | any |
+| Ballot (`ProvenCompactCiphertextList`) | Kilobytes; grows with entries | `calldata` or `storage` only; with an `offchain` election, ballots use `calldata` ([ADR-0042](../adr/0042-ballots-stay-on-chain.md)) |
 | EK | Medium (parameter-dependent) | any |
 | CRS | Medium to large (grows with `crs_max_bits`) | any; off-chain recommended on L1 |
 | **EvK** | **Very large** (tens to hundreds of MB, parameter- and compression-dependent) | **off-chain only** |
 | DKG messages | Backend-dependent | any |
 | Eligibility leaf list | ~100 bytes × participants | any |
+| Registration statistics ([ADR-0036](../adr/0036-registration-integrity.md)) | Small | any |
 | Cipher tally | Small to medium | any |
 | Partial decryptions + proofs | Small to medium (backend-dependent) | any |
 | Result | Small | storage |
 
 Every consumer MUST check `keccak256(bytes) == hash` before using fetched bytes.
+
+Before a step uses an off-chain object, its availability MUST be checked ([ADR-0042](../adr/0042-ballots-stay-on-chain.md)): a DKG message that cannot be fetched counts as missing for its round, keys that cannot be fetched block `unlock()`, and verifiers do not attest a tally or result whose inputs they cannot fetch.
 
 ## 5. API and identifier conventions
 - **JSON over HTTP** (Core-API). Hashes, addresses, public keys and signatures are `0x`-prefixed lowercase hex; addresses MAY use EIP-55 checksums. Large binary objects are transferred as `application/octet-stream` or referenced by URI, never embedded in JSON.
@@ -81,7 +85,7 @@ Every consumer MUST check `keccak256(bytes) == hash` before using fetched bytes.
 
 ## 6. No-chain board entries
 
-In no-chain mode the bulletin board is an append-only, hash-chained log in the Core DB ([ADR-0008](../adr/0008-multi-target-bulletin-board.md)):
+In no-chain mode, which is for development and tests only ([ADR-0035](../adr/0035-no-chain-mode-for-tests-only.md)), the bulletin board is an append-only, hash-chained log in the Core DB ([ADR-0008](../adr/0008-multi-target-bulletin-board.md)):
 
 | Field | Meaning |
 |---|---|
@@ -103,3 +107,4 @@ Deferred to implementation:
 - ❓ Compressed EvK format (depends on the production key backend).
 - ❓ Whether the board in no-chain mode should also be signed by authorities.
 - ❓ Which IPFS pinning services Core and clients use.
+- ❓ Format and signing scheme of the release manifest ([ADR-0044](../adr/0044-signed-release-manifest.md)).

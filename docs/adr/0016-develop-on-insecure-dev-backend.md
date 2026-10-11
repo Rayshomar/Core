@@ -1,6 +1,6 @@
 # ADR-0016: Develop on the insecure-dev key backend; choose the production backend later
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0044](0044-signed-release-manifest.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Refines:** [ADR-0005](0005-pluggable-threshold-key-protocol.md)

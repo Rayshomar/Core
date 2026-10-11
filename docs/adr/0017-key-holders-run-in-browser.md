@@ -1,6 +1,6 @@
 # ADR-0017: Key holders run DKG and decryption in the browser
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR-0032](0032-native-key-holder-agent.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Refines:** [ADR-0005](0005-pluggable-threshold-key-protocol.md)

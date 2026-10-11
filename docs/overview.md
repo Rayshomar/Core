@@ -69,7 +69,8 @@ flowchart LR
 ```
 
 - **Management.** The Main API authenticates to Core-API with a Bearer token. Through it, the Interface creates elections, registers voters and authorities by opaque external ID, requests state transitions (start, stop, cancel; see [ADR-0014](adr/0014-interface-driven-governance.md)) and reads state and results.
-- **Client code.** Core-API serves the WASM modules to authenticated Main APIs, which deliver them to their web apps. Each module's hash is pinned on the BBSC ([P4](#10-design-principles)), so a voter or auditor can check that the code they ran is the code the election announced.
+- **Client code.** Core-API serves the WASM modules to authenticated Main APIs, which deliver them to their web apps. Each module's hash is pinned on the BBSC ([P4](#10-design-principles)) from a signed release manifest of reproducible builds ([ADR-0044](adr/0044-signed-release-manifest.md)), so an auditor can check that the code served is the code the election announced. A voter in a browser cannot see which code ran and relies on the page that loads it ([security model T21](security-model.md#4-threats-and-mitigations)).
+- **Key holders.** Authorities never use the Interface's pages for their keys. They run the native **key-holder agent** (`rayshomar-cli`), register with a one-time token and read the chain through an RPC endpoint they choose ([ADR-0032](adr/0032-native-key-holder-agent.md)). The Interface may show them status only.
 - **Ballot submission.** The voter's device submits the encrypted ballot itself, either through a bundler using a time-limited API key issued by Core-API (aided mode) or from the voter's own wallet (self-pay mode). See [§7](#7-deployment-targets-and-payment-modes).
 - **Data.** Most election data lives on chain. The Interface can fetch it through Core-API and cache it in Redis or its own database.
 - **Interface extras** (outside Core): helping voters manage their SSK with WebAuthn passkeys or key stores, and offering extra NaaS providers alongside Core-API, which itself acts as a focused NaaS for its elections.
@@ -88,10 +89,10 @@ flowchart TB
     end
 
     subgraph CORE["Rayshomar-Core"]
-        WASM["WASM modules<br/>signing · dkg · encryption · decryption"]
+        WASM["WASM modules<br/>signing · encryption"]
         API["Core-API"]
         DB[("Core DB")]
-        CLI["rayshomar-cli"]
+        CLI["rayshomar-cli<br/>incl. key-holder agent"]
     end
 
     subgraph EVM["EVM chain (or no-chain board)"]
@@ -104,9 +105,9 @@ flowchart TB
     BUN["Bundler / NaaS"]
 
     V --> WEB
-    A --> WEB
+    A -. "status only" .-> WEB
     V -. "direct participation" .-> CLI
-    A -. "direct participation" .-> CLI
+    A -- "key-holder agent" --> CLI
     WEB --> WASM
     WEB --> MAIN
     MAIN -- "Bearer token" --> API
@@ -121,31 +122,32 @@ flowchart TB
     EP --> SAC
     EP --> PSC
     SAC -- "submitBallot" --> BBSC
+    CLI -- "authority UserOps (DKG, partials)" --> BUN
     CLI -- "self-pay tx / verify" --> BBSC
     O -- "reads and verifies" --> BBSC
 ```
 
-In **no-chain mode** the EVM box is replaced by a bulletin board implemented in the Core DB, with the same logical interface and no SAC/PSC/DSC ([ADR-0008](adr/0008-multi-target-bulletin-board.md)).
+In **no-chain mode**, which is for development and tests only, the EVM box is replaced by a bulletin board implemented in the Core DB, with the same logical interface and no SAC/PSC/DSC ([ADR-0008](adr/0008-multi-target-bulletin-board.md), [ADR-0035](adr/0035-no-chain-mode-for-tests-only.md)).
 
 ## 5. Parts of Rayshomar-Core
 
 | Part | Directory | Role | Design doc | Status |
 |---|---|---|---|---|
-| WASM modules | [`wasm/`](../wasm/) | Client-side cryptography run on voter and authority devices | [wasm/Design.md](../wasm/Design.md) | 📐 |
+| WASM modules | [`wasm/`](../wasm/) | Client-side cryptography run on participants' devices: in the browser for voters, natively in the key-holder agent for authorities | [wasm/Design.md](../wasm/Design.md) | 📐 |
 | Smart contracts | [`contracts/`](../contracts/) | On-chain bulletin board, accounts, paymaster and deployer | [contracts/Design.md](../contracts/Design.md) | 📐 |
 | Core-API | [`src/`](../src/) | Orchestrates elections, talks to chains, verifies and tallies | [src/Design.md](../src/Design.md) | 📐 (legacy prototype in place) |
 | Core DB | [`db/`](../db/) | Election state, staging, internal job state | [db/Design.md](../db/Design.md) | 📐 |
-| CLI | `cli/` ([ADR-0029](adr/0029-repository-layout.md)) | Native tool for direct participation, testing, verification and tally attestation | [wasm/Design.md](../wasm/Design.md#9-local-use-rayshomar-cli) | 📐 |
+| CLI | `cli/` ([ADR-0029](adr/0029-repository-layout.md)) | Native tool for direct participation, the authorities' key-holder agent ([ADR-0032](adr/0032-native-key-holder-agent.md)), testing, verification and attestation | [wasm/Design.md](../wasm/Design.md#9-local-use-rayshomar-cli) | 📐 |
 | Protocol specs | [`docs/protocols/`](protocols/) | Cross-cutting protocol definitions shared by all parts | see [doc map](#13-documentation-map-and-conventions) | 📐 |
 
 ### 5.1 WASM modules
-Rust crates compiled to WebAssembly and run on the participant's device. They perform the only operations that need secrets, so secrets never leave the device.
+Rust crates compiled to WebAssembly, or used natively by the CLI, and run on the participant's device. They perform the only operations that need secrets, so secrets never leave the device.
 1. **Signing.** Generates the voter's or authority's signing key pair (SSK/SPK), either locally or backed by WebAuthn, with P-256 preferred and secp256k1 supported. It exports the SPK with a proof of possession and signs UserOps. Voters who use self-pay skip this and register a wallet address instead.
 2. **DKG.** Lets key holders jointly generate the election keys. Each keeps a DSK share, and the public outputs (EK, EvK, CRS) go to the BBSC. Every intermediate message goes through the BBSC. The protocol is pluggable ([ADR-0005](adr/0005-pluggable-threshold-key-protocol.md)); the production backend is chosen before the first production election ([ADR-0016](adr/0016-develop-on-insecure-dev-backend.md)).
 3. **Encryption.** Encodes the voter's choices according to the ballot type, encrypts them under the EK with a ZK proof bound to the election, hashes the payload, and builds and signs the UserOp. After submission it checks that the hash recorded on chain matches.
-4. **Decryption.** Lets each key holder produce a partial decryption of the encrypted tally, with a proof that it was done correctly. It refuses unless verifiers have attested on chain that the tally is genuine ([ADR-0018](adr/0018-tally-attestations-before-decryption.md)).
+4. **Decryption.** Lets each key holder produce a partial decryption of the encrypted tally, with a proof that it was done correctly. It refuses unless the approved verifiers have attested on chain that the tally is genuine and it counts enough ballots ([ADR-0018](adr/0018-tally-attestations-before-decryption.md), [ADR-0033](adr/0033-attestations-re-verify-every-ballot.md)).
 
-Authorities run the DKG and decryption modules in the browser ([ADR-0017](adr/0017-key-holders-run-in-browser.md)). Until a production key backend is chosen, development uses an insecure test backend ([ADR-0016](adr/0016-develop-on-insecure-dev-backend.md)).
+Authorities run the DKG and decryption crates natively in the **key-holder agent**, part of `rayshomar-cli`, never in a page served by the Interface ([ADR-0032](adr/0032-native-key-holder-agent.md)). Until a production key backend is chosen, development uses an insecure test backend ([ADR-0016](adr/0016-develop-on-insecure-dev-backend.md)).
 
 ### 5.2 Smart contracts
 1. **BBSC — Bulletin Board Smart Contract.** One per election attempt. It holds the configuration, the eligibility root, keys and their hashes, the DKG transcript, ballots and their verification flags, the encrypted tally, partial decryptions with proofs, and the final result. It enforces the voting time window.
@@ -173,13 +175,13 @@ PostgreSQL. It stores election configuration and state, participants' opaque IDs
 | Actor | Who | Does | Holds secrets |
 |---|---|---|---|
 | **Voter** | An eligible participant (opaque external ID from the Interface) | Registers a credential (SPK or wallet address), encrypts and submits a ballot, checks it on chain | SSK (or wallet key) |
-| **Election Authority** | A person or organization appointed to protect the election key | Registers an SPK, takes part in DKG and threshold decryption | SSK, DSK share |
+| **Election Authority** | A person or organization appointed to protect the election key | Registers an SPK with a one-time token, approves the party list and verifier set, takes part in DKG and threshold decryption, all through its key-holder agent ([ADR-0032](adr/0032-native-key-holder-agent.md)) | SSK, DSK share |
 | **Core-API** | Service run by the Core operator | Orchestrates the life cycle, relays and sponsors transactions, verifies, tallies; is one of the *n* key holders | One DSK share, chain operator key |
 | **The Interface** | Raygostaran's Main API and apps (or any other client) | Creates and manages elections, decides who is eligible, requests transitions | Bearer token for Core-API |
 | **Core operator** | Whoever hosts Core (Raygostaran or a self-hosting organization) | Runs Core-API, DB, keys and infrastructure | Infrastructure credentials |
 | **Funder** | The organization behind the election | Funds the DSC that pays for deployments and sponsored ballots | DSC multisig keys (depending on scope) |
 | **Bundler / NaaS provider** | Third-party or Core-run infrastructure | Relays UserOps and RPC traffic | — |
-| **Tally verifier** | Parties named in the election configuration (not Core-API) | Recompute the cipher tally natively and attest to it on chain before decryption may start ([ADR-0018](adr/0018-tally-attestations-before-decryption.md)) | Their own account key |
+| **Tally verifier** | Parties proposed by the Interface and approved by every authority; at least two; never Core-API ([ADR-0034](adr/0034-authorities-approve-verifiers.md)) | Re-verify every ballot, recompute the cipher tally natively and attest to it on chain before decryption may start; later check the partials and attest the result ([ADR-0018](adr/0018-tally-attestations-before-decryption.md), [ADR-0033](adr/0033-attestations-re-verify-every-ballot.md), [ADR-0037](adr/0037-core-partial-first-attested-results.md)) | Their own account key |
 | **Auditor / Observer** | Anyone | Reads the BBSC and independently verifies proofs, tally and result | — |
 
 The *n* key holders are the authorities plus Core-API. At least *t* of them (with *t ≥ 2*) must cooperate to decrypt.
@@ -190,11 +192,11 @@ The *n* key holders are the authorities plus Core-API. At least *t* of them (wit
 | Target | Typical use | Notes |
 |---|---|---|
 | **Public EVM L2** | Default for most elections | Cheap gas; ERC-4337 infrastructure and the P-256 precompile are widely available. |
-| **Public EVM L1** | Maximum neutrality | Very expensive for ciphertext data, so it usually pairs with off-chain DA storage. |
+| **Public EVM L1** | Maximum neutrality | Very expensive for ciphertext data. Ballots still go on chain ([ADR-0042](adr/0042-ballots-stay-on-chain.md)); the other large data usually goes off chain. |
 | **Permissioned EVM** | Government or enterprise consortium chains | The operator must provide an EntryPoint, a bundler and possibly a P-256 verifier. |
-| **No-chain mode** | Development, testing, low-stakes elections | The Core DB acts as the bulletin board (a hash-chained, append-only log). There is no public transparency guarantee. |
+| **No-chain mode** | Development, tests and demonstrations only ([ADR-0035](adr/0035-no-chain-mode-for-tests-only.md)) | The Core DB acts as the bulletin board (a hash-chained, append-only log signed by Core). There is no public transparency guarantee and no privacy against Core. |
 
-Where ballot ciphertexts and proofs are stored (calldata/events + hash, full contract storage, or off-chain DA + hash) is **configurable per election** ([ADR-0009](adr/0009-configurable-ballot-data-storage.md)).
+Ballot ciphertexts and proofs always go on chain, in calldata/events or contract storage ([ADR-0042](adr/0042-ballots-stay-on-chain.md)). Where the other large data is stored (the same, or off-chain DA + hash) is **configurable per election** ([ADR-0009](adr/0009-configurable-ballot-data-storage.md)).
 
 ### 7.2 Payment modes
 | | **Aided** | **Self-pay** |
@@ -217,13 +219,15 @@ stateDiagram-v2
     [*] --> Ready : create
     Ready --> Starting : start
     Ready --> Cancelled : cancel
-    Starting --> Ready : retry
+    Starting --> Ready : funds timeout
     Starting --> Cancelled : cancel
+    Starting --> Failed : DKG aborted
     Starting --> InProgress : keys ready, BBSC unlocked
     InProgress --> Stopped : end time / stop
     InProgress --> Cancelled : cancel
     Stopped --> Finishing : all ballots verified
-    Finishing --> Finished : result posted
+    Stopped --> Failed : timeout (proposed)
+    Finishing --> Finished : attested result posted
     Finishing --> Failed : below threshold t
     Cancelled --> Ready : new attempt
     Failed --> Ready : new attempt
@@ -237,13 +241,13 @@ stateDiagram-v2
 | State | Entered when | What happens | Main actors | On-chain artifacts | Leaves to |
 |---|---|---|---|---|---|
 | **Ready** | Election created, or new attempt opened | Configuration is editable; participants register credentials; the DSC is deployed and funded | Interface, voters, authorities | DSC (if not already present) | Starting, Cancelled |
-| **Starting** | Start requested or start time reached | Fee check; participant set frozen; Merkle tree built; BBSC/SAC/PSC deployed; DKG | Core-API, key holders | BBSC (locked), SAC, PSC, DKG transcript, EK/EvK/CRS hashes | InProgress, Ready, Cancelled |
+| **Starting** | Start requested or start time reached, with every authority registered or its exclusion confirmed ([ADR-0039](adr/0039-authority-exclusion-needs-confirmation.md)) | Fee check; participant set frozen; Merkle tree built; registration statistics published; BBSC/SAC/PSC deployed; DKG | Core-API, key holders | BBSC (locked), SAC, PSC, DKG transcript, EK/EvK/CRS hashes | InProgress, Ready (funds timeout), Failed (DKG aborted), Cancelled |
 | **InProgress** | DKG done and BBSC unlocked | Voters encrypt and submit ballots; Core verifies proofs | Voters, Core-API | Ballots + verification flags | Stopped, Cancelled |
-| **Stopped** | End time reached or stop requested | No new ballots; Core finishes verifying the remaining ones | Core-API | Remaining verification flags | Finishing |
-| **Finishing** | All ballots verified | Sanitized encrypted tally; verifier attestations; threshold decryption; result combined | Core-API, verifiers, key holders | Cipher tally, attestations, partial decryptions + proofs + verification results, result | Finished, Failed |
-| **Finished** | Result posted | Results are permanent and independently verifiable | Anyone (audit) | Final result | — |
+| **Stopped** | End time reached or stop requested | No new ballots; Core finishes verifying the remaining ones within the verification window ([ADR-0040](adr/0040-per-credential-ballot-cap.md)) | Core-API | Remaining verification flags | Finishing, Failed (**Proposed:** verification timeout) |
+| **Finishing** | All ballots verified | Sanitized encrypted tally; verifiers re-verify ballots and attest; Core's partial first, then the authorities'; verifiers attest the result | Core-API, verifiers, key holders | Cipher tally, tally attestations, partial decryptions + proofs, result attestations, result | Finished, Failed |
+| **Finished** | Result posted with *k* result attestations ([ADR-0037](adr/0037-core-partial-first-attested-results.md)) | Results are permanent and independently verifiable | Anyone (audit) | Final result | — |
 | **Cancelled** | Cancel requested in Ready, Starting or InProgress (never after voting ends; [ADR-0022](adr/0022-transition-permissions.md)) | Attempt closed; Core discards its off-chain secrets and staged ballots | Interface, Core-API | BBSC marked cancelled | Ready (new attempt) |
-| **Failed** | Threshold decryption cannot complete | Attempt closed; the reason is recorded | Core-API | BBSC marked failed | Ready (new attempt) |
+| **Failed** | The DKG aborts ([ADR-0038](adr/0038-dkg-abort-ends-attempt.md)), or threshold decryption cannot complete ([ADR-0037](adr/0037-core-partial-first-attested-results.md)) | Attempt closed; the reason is recorded | Core-API | BBSC marked failed | Ready (new attempt) |
 
 ### 8.2 Ready
 - The Interface creates the election through Core-API with:
@@ -251,19 +255,21 @@ stateDiagram-v2
   - ballot type and its specification (candidates, groups, limits; see [ballot types](protocols/ballot-types.md));
   - voter external IDs (with weights, if the ballot type uses them);
   - authority external IDs and the threshold *t*;
-  - configuration: re-voting policy, ballot-data storage strategy, deployment target, DSC scope.
+  - the proposed tally verifiers, *k* and `min_counted` (approved later by the authorities; [ADR-0034](adr/0034-authorities-approve-verifiers.md));
+  - configuration: re-voting policy, ballot cap per credential, ballot-data storage strategy, registration mode, deployment target, DSC scope.
 - **Voters and authorities register their credential:**
-  - aided voters and all authorities generate an SPK with the signing module and register it with a proof of possession;
+  - aided voters generate an SPK with the signing module and register it with a proof of possession;
+  - authorities generate an SPK in their key-holder agent and register it directly with a one-time token ([ADR-0032](adr/0032-native-key-holder-agent.md));
   - self-pay voters register their wallet address.
-- Registration goes through the Interface, or directly from a client such as `rayshomar-cli` using a one-time registration token issued by the Interface ([ADR-0030](adr/0030-cli-registration-tokens.md)).
-- **Anyone who has not registered when Starting begins is left out of this attempt.** When a new attempt is opened, the Interface decides whether registrations carry over ([ADR-0021](adr/0021-credential-lifecycle.md)).
+- Voter registration goes through the Interface, or directly from a client such as `rayshomar-cli` using a one-time registration token issued by the Interface ([ADR-0030](adr/0030-cli-registration-tokens.md)). In `token_only` elections, only tokens work. Replacing a registered credential needs a signature by the current one or a fresh token ([ADR-0036](adr/0036-registration-integrity.md)).
+- **Voters who have not registered when Starting begins are left out of this attempt.** Authorities are left out only after the Interface confirms it ([ADR-0039](adr/0039-authority-exclusion-needs-confirmation.md)). Clients should register participants at invitation time and remind them before the freeze ([ADR-0041](adr/0041-registration-stays-before-starting.md)). When a new attempt is opened, the Interface decides whether registrations carry over ([ADR-0021](adr/0021-credential-lifecycle.md)).
 - The DSC that will fund the election must be deployed and funded during this state.
 
 ### 8.3 Starting
-1. **Fee check.** Core-API estimates the whole election's fees: deployments, DKG messages, the maximum number of sponsored ballots, verification flags, tally, partial decryptions and the result. It compares the estimate with the DSC balance. If the balance falls short, Core waits for more funds until a timeout, then returns to `Ready`. ❓ The exact estimation formula is open.
-2. **Freeze and commit eligibility.** The participant set is frozen. Core builds the Merkle tree of credentials and stores each participant's Merkle proof in the DB ([eligibility](protocols/eligibility.md)).
-3. **Deploy.** The DSC deploys the BBSC in a *locked* phase, with the initial data, the eligibility root, the authority set, *t* and the WASM module hashes. It then deploys (or reuses existing DSC-owned) SACs and the PSC, and funds the PSC deposit.
-4. **DKG.** The *n* key holders (authorities and Core-API) run the distributed key generation through the BBSC ([key generation](protocols/key-generation.md)). The public outputs EK, EvK and CRS are published; the large ones go off chain with only their hash on the BBSC. If the DKG cannot complete, the attempt returns to `Ready`.
+1. **Fee check.** Core-API estimates the whole election's fees: deployments, DKG messages, the maximum number of sponsored ballots (voters × ballot cap, [ADR-0040](adr/0040-per-credential-ballot-cap.md)), verification flags, tally, partial decryptions and the result. It compares the estimate with the DSC balance. If the balance falls short, Core waits for more funds until a timeout, then returns to `Ready`. ❓ The exact estimation formula is open.
+2. **Freeze and commit eligibility.** The participant set is frozen. Core builds the Merkle tree of credentials, stores each participant's Merkle proof in the DB and publishes the registration statistics ([eligibility](protocols/eligibility.md), [ADR-0036](adr/0036-registration-integrity.md)).
+3. **Deploy.** The DSC deploys the BBSC in a *locked* phase, with the initial data, the eligibility root, the authority set, *t*, the proposed verifier set, *k*, `min_counted` and the WASM module hashes. It then deploys (or reuses existing DSC-owned) SACs and the PSC, and funds the PSC deposit.
+4. **DKG.** The *n* key holders (authorities and Core-API) run the distributed key generation through the BBSC ([key generation](protocols/key-generation.md)). In round 0 each authority's agent checks the party list and approves the verifier set ([ADR-0034](adr/0034-authorities-approve-verifiers.md)). The public outputs EK, EvK and CRS are published; the large ones go off chain with only their hash on the BBSC. If the DKG cannot complete, Core aborts the BBSC and the attempt becomes `Failed`; the election can then open a new attempt ([ADR-0038](adr/0038-dkg-abort-ends-attempt.md)).
 5. **Unlock.** Core-API unlocks the BBSC, and the state becomes `InProgress`.
 
 ### 8.4 InProgress
@@ -273,20 +279,20 @@ stateDiagram-v2
   - ballots submitted directly to the chain are picked up by Core's chain indexer and verified asynchronously.
   
   The result is posted to the BBSC as a *verified* or *rejected* flag. This flag covers well-formedness only. Ballot *rules* are enforced later by homomorphic sanitization ([ADR-0004](adr/0004-homomorphic-ballot-sanitization.md)).
-- **Re-voting** follows the election's policy: either only one ballot is accepted, or the last valid ballot counts ([ADR-0012](adr/0012-configurable-revoting-policy.md)).
-- **Rejected ballots never cost the vote.** A voter whose ballot was rejected may submit again ([ADR-0024](adr/0024-ballot-rejection-and-invalid-count.md)).
+- **Re-voting** follows the election's policy: either only one ballot is accepted, or the last valid ballot counts ([ADR-0012](adr/0012-configurable-revoting-policy.md)). Re-votes are public per credential, so re-voting resists coercion only weakly ([ADR-0046](adr/0046-revoting-coercion-limits.md)).
+- **Rejected ballots don't cost the vote, up to a cap.** A voter whose ballot was rejected may submit again, up to the per-credential ballot cap ([ADR-0024](adr/0024-ballot-rejection-and-invalid-count.md), [ADR-0040](adr/0040-per-credential-ballot-cap.md)). Under `single`, a ballot still pending or rejected after the end time cannot be retried, so voters should vote early ([ADR-0047](adr/0047-accepted-v1-limitations.md)).
 - **Cancel.** The Interface may cancel the election (also possible in Ready and Starting, never after voting ends). The attempt becomes `Cancelled`, its BBSC is closed for good, and Core discards its staged ballots and its DSK share.
 
 ### 8.5 Stopped
 - Entered when the end time passes or the Interface requests an early stop. The BBSC rejects ballots outside the window whatever Core does.
-- Core-API keeps verifying every ballot that still lacks a verification result. When none remain, the attempt moves to `Finishing`.
+- Core-API keeps verifying every ballot that still lacks a verification result, newest first per credential under `last_counts`, within the verification window ([ADR-0040](adr/0040-per-credential-ballot-cap.md)). When none remain, the attempt moves to `Finishing`.
 
 ### 8.6 Finishing
 1. **Encrypted tally.** Core-API takes every counted ballot: verified, and the latest per credential when re-voting is allowed. For each one it homomorphically computes an encrypted *is-valid* bit, multiplies the ballot by it, and adds the results into the **cipher tally**. Invalid ballots therefore add zero, and nobody learns which ones they were. The cipher tally (or its hash and a pointer to it) goes on the BBSC. This computation is deterministic, so anyone with the EvK can recompute it.
-2. **Tally attestations.** The verifiers named in the configuration (never Core-API) each recompute the cipher tally from the on-chain ballots and attest to it on the BBSC. The decryption window opens only after *k* attestations. This keeps key holders from being tricked into decrypting an individual ballot ([ADR-0018](adr/0018-tally-attestations-before-decryption.md)).
-3. **Threshold decryption.** Each key holder checks that the window is open for exactly this tally, then produces a partial decryption with a proof of correct decryption and posts it to the BBSC ([threshold decryption](protocols/threshold-decryption.md)).
-4. **Verify and combine.** Core-API verifies each partial and posts the verification result. Once *t* valid partials exist, it combines them into the plaintext result and posts the result to the BBSC. If the election enables it, the result also states how many ballots were invalid.
-5. If the attestations or *t* valid partials are not available before their deadlines, Core-API marks the attempt `Failed`.
+2. **Tally attestations.** The verifiers approved by the authorities (at least two, never Core-API) each re-verify every ballot that can affect the count, rebuild the counted list themselves, recompute the cipher tally and attest to it on the BBSC. The decryption window opens only after *k* attestations, and only if at least `min_counted` ballots are counted. This keeps key holders from being tricked into decrypting an individual ballot ([ADR-0018](adr/0018-tally-attestations-before-decryption.md), [ADR-0033](adr/0033-attestations-re-verify-every-ballot.md), [ADR-0034](adr/0034-authorities-approve-verifiers.md)).
+3. **Threshold decryption.** Core-API posts its own partial decryption first. Then each authority's agent checks, through its own RPC endpoint, that the window is open for exactly this tally, produces a partial decryption with a proof of correct decryption and posts it to the BBSC ([threshold decryption](protocols/threshold-decryption.md), [ADR-0037](adr/0037-core-partial-first-attested-results.md)).
+4. **Verify and combine.** The verifiers check each partial, combine *t* valid ones into the plaintext result and attest the result on the BBSC. Once *k* result attestations exist, anyone may post the result; Core-API normally does. If the election enables it, the result also states how many ballots were invalid.
+5. If the tally attestations are missing at their deadline, or fewer than *t* partials were posted by the decryption deadline, Core-API marks the attempt `Failed` ([ADR-0037](adr/0037-core-partial-first-attested-results.md)).
 
 ### 8.7 Finished
 The results are stored on the BBSC permanently. Every proof and every computation can be checked independently, for example with `rayshomar-cli verify`. Core cleans up: it destroys its DSK share (crypto-shredding) and revokes voter API keys. After the election's configured retention period, it also erases the link between external IDs and credentials ([ADR-0021](adr/0021-credential-lifecycle.md)).
@@ -297,20 +303,20 @@ The results are stored on the BBSC permanently. Every proof and every computatio
 sequenceDiagram
     autonumber
     actor V as Voter (WASM)
-    actor A as Authorities (WASM)
+    actor A as Authorities (key-holder agent)
     participant M as Main API
     participant C as Core-API
     participant B as BBSC
     participant N as Bundler + EntryPoint
     participant VF as Verifiers
 
-    M->>C: create election (config, voter IDs, authority IDs, t)
+    M->>C: create election (config, voter IDs, authority IDs, t, verifiers, k)
     V->>C: register SPK + proof of possession (via Interface)
-    A->>C: register SPK + proof of possession (via Interface)
+    A->>C: register SPK + proof of possession (one-time token)
     M->>C: start
-    C->>C: fee check, freeze participants, build Merkle tree
+    C->>C: check authorities, fee check, freeze, build Merkle tree
     C->>B: deploy BBSC (locked), SAC, PSC via DSC
-    A->>B: DKG rounds (Core-API takes part as one key holder)
+    A->>B: DKG round 0 approves parties and verifiers, then DKG rounds
     C->>B: publish EK/EvK/CRS hashes, unlock
     V->>C: request time-limited bundler API key
     V->>V: encrypt ballot + ZK proof, sign UserOp
@@ -320,9 +326,11 @@ sequenceDiagram
     V->>B: check payload hash is recorded
     Note over B: end time reached → Stopped
     C->>B: post sanitized cipher tally
-    VF->>B: attest tally (k attestations open the decryption window)
-    A->>B: partial decryptions + proofs (Core-API too)
-    C->>B: verification results, combined result
+    VF->>B: re-verify ballots, attest tally (k attestations open the window)
+    C->>B: Core-API partial decryption + proof (first)
+    A->>B: partial decryptions + proofs
+    VF->>B: check partials, attest result
+    C->>B: post result (anyone may, once k result attestations exist)
     Note over B: Finished
 ```
 
@@ -335,14 +343,14 @@ These are **hard requirements** ([ADR-0003](adr/0003-core-design-principles.md))
 | **P1** | **No PII in Core** | Core stores only opaque external IDs supplied by the Interface: never names, emails, phone numbers or national IDs. |
 | **P2** | **The chain is the source of truth** | Whatever is on the BBSC is authoritative. The Core DB is staging, cache and internal job state, and can be rebuilt from the chain. (In no-chain mode the DB board *is* the bulletin board.) |
 | **P3** | **Core can't decrypt alone** | Core-API never sees plaintext ballots and never holds enough key material to decrypt by itself. It holds at most one DSK share, and *t ≥ 2*. |
-| **P4** | **Pinned WASM hashes** | The hashes of the WASM modules approved for an election are recorded on its BBSC, so participants can verify the code that handled their secrets. |
+| **P4** | **Pinned WASM hashes** | The hashes of the WASM modules approved for an election are recorded on its BBSC, so participants can verify the code that handled their secrets. They come from a signed release manifest ([ADR-0044](adr/0044-signed-release-manifest.md)). |
 | **P5** | **The Interface adapts to Core** | Core's APIs, formats and protocols are defined here. Clients, the Interface included, follow them. |
 | **P6** | **Independently verifiable** | Every result can be re-verified by a third party using only public data and open tools. |
 
 ## 11. Security summary
 
 Rayshomar aims for:
-- **ballot privacy**: fewer than *t* key holders learn nothing about any ballot;
+- **ballot privacy**: fewer than *t* key holders learn nothing about any ballot (❓ the exact bound depends on the production backend; see the security model);
 - **eligibility**: only committed credentials can vote;
 - **one counted ballot per credential**;
 - **recorded-as-cast**: a voter can find their ballot's hash on chain;
@@ -350,8 +358,9 @@ Rayshomar aims for:
 
 The main trust assumptions:
 - The chain provides ordering, availability and timestamps.
-- Fewer than *t* key holders collude.
-- Core-API and the Interface are trusted for liveness, timing and the correctness of the eligibility list. They are **not** trusted for privacy or for tally correctness, both of which are verifiable.
+- Fewer than *t* key holders collude, and not all *k* approved verifiers collude with Core.
+- Core-API and the Interface are trusted for liveness, timing and the correctness of the eligibility list. They are **not** trusted for privacy against all voters or for tally correctness: authorities keep their shares in their own agents, verifiers re-check Core's work, and the tally is recomputable.
+- Each voter trusts the client they vote with, normally the Interface's page, for their own ballot's privacy and cast-as-intended.
 
 The full model, with threats, mitigations and known limits, is in [security-model.md](security-model.md).
 
@@ -419,13 +428,22 @@ The full model, with threats, mitigations and known limits, is in [security-mode
 | **Ballot type** | A rule set defining how choices are encoded, what makes a ballot valid and how ballots are tallied ([ballot types](protocols/ballot-types.md)). |
 | **Bulletin board** | The public, append-only record of an election: the BBSC, or the DB board in no-chain mode. |
 | **Cipher tally** | The encrypted sum of all sanitized counted ballots. |
+| **Counted list** | The ballots that count: per credential the verified ballot (`single`) or the latest verified one (`last_counts`). Core posts it with the cipher tally; verifiers rebuild it themselves ([ADR-0033](adr/0033-attestations-re-verify-every-ballot.md)). |
+| **Ballot cap** | `max_ballots_per_leaf`: the most ballots one credential may submit in an attempt, rejected ones included ([ADR-0040](adr/0040-per-credential-ballot-cap.md)). |
 | **Credential** | What authenticates a voter on chain: an SPK (P-256 or secp256k1) or an EOA address. |
 | **Eligibility root** | The Merkle root of all credentials of an attempt, stored on the BBSC. |
+| **Decryption window** | The phase in which the BBSC accepts partial decryptions: open after *k* tally attestations, if at least `min_counted` ballots are counted, until the decryption deadline. |
 | **Key holder** | Any holder of a DSK share: the authorities plus Core-API. There are *n* of them. |
+| **Key-holder agent** | The native program (`rayshomar-cli`) in which an authority keeps its SSK and DSK share and takes part in DKG and decryption ([ADR-0032](adr/0032-native-key-holder-agent.md)). |
+| **Minimum counted ballots** | `min_counted`: below this many counted ballots the tally is never decrypted, so a vote always hides among others ([ADR-0033](adr/0033-attestations-re-verify-every-ballot.md)). |
 | **Partial decryption** | One key holder's contribution to decrypting the cipher tally, with a proof that it is correct. |
 | **Sanitization** | Homomorphically multiplying a ballot by its encrypted validity bit, so an invalid ballot contributes zero. |
 | **The Interface** | Raygostaran's proprietary products that use Core (Main API, web apps, …). |
-| **Tally attestation** | A verifier's on-chain statement that the posted cipher tally is the correct tally of the counted ballots; *k* of them open the decryption window. |
+| **Release manifest** | The maintainers' signed list of the digests of a reproducible release (WASM modules, CLI and agent binaries) and of the DKG backends approved for production ([ADR-0044](adr/0044-signed-release-manifest.md)). |
+| **Registration mode** | Whether credentials may be registered through the Interface or with tokens (`interface_or_token`), or only with organizer-distributed tokens (`token_only`) ([ADR-0036](adr/0036-registration-integrity.md)). |
+| **Result attestation** | A verifier's on-chain statement that the partials it checked combine to a given result; *k* of them let anyone post the result ([ADR-0037](adr/0037-core-partial-first-attested-results.md)). |
+| **Tally attestation** | A verifier's on-chain statement that it re-verified the ballots and that the posted counted list and cipher tally are correct; *k* of them open the decryption window. |
+| **Verifier set** | The tally verifiers of an attempt: proposed by the Interface, approved by every authority in DKG round 0, never including Core-API ([ADR-0034](adr/0034-authorities-approve-verifiers.md)). |
 | **Verified flag** | The BBSC record that a ballot's ZK proof was checked: `verified` or `rejected`. |
 
 ### 12.4 Notation
@@ -434,6 +452,7 @@ The full model, with threats, mitigations and known limits, is in [security-mode
 |---|---|
 | *n* | Number of key holders (authorities + Core-API). |
 | *t* | Decryption threshold: any *t* key holders can decrypt, fewer cannot. Always *2 ≤ t ≤ n*. |
+| *k* | Number of verifier attestations required for the tally and for the result; *k ≥ 2* outside development ([ADR-0034](adr/0034-authorities-approve-verifiers.md)). |
 | DSKᵢ | Key holder *i*'s share of the decryption key. |
 | VKᵢ | Public verification data of key holder *i*, used to check its partial decryptions. |
 | ct, π | A ciphertext and its proof. |
@@ -449,6 +468,7 @@ The full model, with threats, mitigations and known limits, is in [security-mode
 | **docs/overview.md** (this file) | The big picture, the life cycle and the glossary |
 | [docs/security-model.md](security-model.md) | Trust assumptions, threats, guarantees and limits |
 | [docs/adr/](adr/) | Why each major decision was made |
+| [docs/reviews/](reviews/) | Design reviews and their findings, which later ADRs cite |
 | [docs/protocols/ballot-types.md](protocols/ballot-types.md) | Ballot encoding, validity predicates and tally per ballot type |
 | [docs/protocols/eligibility.md](protocols/eligibility.md) | Credentials, registration and the Merkle tree |
 | [docs/protocols/ballot-submission.md](protocols/ballot-submission.md) | Aided and self-pay ballot paths |

@@ -2,7 +2,7 @@
 
 > **Status:** 📐 Designed · **Scope:** encoding, validity and tally of ballots; shared by WASM modules, Core-API and the CLI · **Last updated:** 2026-10-11
 >
-> Decisions: [ADR-0004](../adr/0004-homomorphic-ballot-sanitization.md) (sanitization), [ADR-0007](../adr/0007-extensible-ballot-type-registry.md) (registry), [ADR-0024](../adr/0024-ballot-rejection-and-invalid-count.md) (invalid count), [ADR-0025](../adr/0025-v1-ballot-feature-scope.md) (v1 scope). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
+> Decisions: [ADR-0004](../adr/0004-homomorphic-ballot-sanitization.md) (sanitization), [ADR-0007](../adr/0007-extensible-ballot-type-registry.md) (registry), [ADR-0024](../adr/0024-ballot-rejection-and-invalid-count.md) (invalid count), [ADR-0025](../adr/0025-v1-ballot-feature-scope.md) (v1 scope), [ADR-0043](../adr/0043-everyone-checks-tally-width.md) (tally width checks), [ADR-0048](../adr/0048-performance-targets-before-v1.md) (size limits). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
 
 A **ballot type** defines how a voter's choices become an encrypted ballot, what makes a ballot valid, and how ballots add up to a result. Rayshomar intends to support every standard ballot type eventually. This document defines the framework every type follows and the initial catalog.
 
@@ -27,7 +27,7 @@ Requirements:
 - The BBSC MUST store the ballot type `id` and the `params_hash`. Every client MUST check them before encoding.
 - `encode` MUST produce exactly the number and types of entries the type declares for the given parameters. Core-API rejects any other shape during proof verification ([ballot submission](ballot-submission.md)).
 - The encryption module MUST run `validate` before encrypting. Sanitization silently zeroes invalid ballots ([ADR-0004](../adr/0004-homomorphic-ballot-sanitization.md)), so honest mistakes have to be caught on the client.
-- `Valid` and the tally MUST be deterministic functions of the public inputs: parameters, the voter's weight from the eligibility leaf, the ciphertexts and the EvK. That way anyone can recompute the cipher tally.
+- `Valid` and the tally MUST be deterministic functions of the public inputs: parameters, the voter's weight from the eligibility leaf, the ciphertexts and the EvK. That way anyone can recompute the cipher tally. ❓ Verifiers compare tallies by hash, so the computation must also be bit-identical across machines; whether TFHE-rs guarantees that across CPU types and backends is open ([review FEAS-03](../reviews/2026-10-11-security-ux-review.md#feas-03-tally-recomputation-must-be-bit-exact)).
 - Types MUST choose entry types so the ZK proof's range guarantee does as much work as possible. For example, 0/1 entries are encrypted as `FheBool`, so the proof alone ensures each is 0 or 1 and `Valid` only checks sums.
 
 ### 1.1 From ballot to tally
@@ -51,7 +51,7 @@ Entries are encrypted with the smallest types possible: small ballots and cheap 
 W ≥ ⌈log₂(N_max · weight_max · value_max + 1)⌉
 ```
 
-`N_max` is the number of eligible credentials, `weight_max` is the largest weight (1 when unweighted) and `value_max` is the largest value an entry can take. Core-API MUST compute `W` at Starting and record it in the BBSC configuration.
+`N_max` is the number of eligible credentials, `weight_max` is the largest weight (1 when unweighted) and `value_max` is the largest value an entry can take. Core-API MUST compute `W` at Starting and record it in the BBSC configuration. Verifiers, key-holder agents and `rayshomar-cli verify` MUST compute the minimum `W` themselves, with `N_max` and `weight_max` taken from the published leaf list, and MUST refuse a smaller recorded `W` ([ADR-0043](../adr/0043-everyone-checks-tally-width.md)). Every type MUST therefore define `value_max` exactly.
 
 ### 1.3 Weighting
 
@@ -113,4 +113,4 @@ Every type accepts a `report_invalid` parameter (configured per election, [ADR-0
 IRV/STV need rounds of elimination: each round's counts depend on earlier eliminations, so they need either one threshold decryption per round or a much heavier homomorphic circuit. Condorcet methods need a pairwise-preference matrix per ballot. Both are feasible in principle but **not designed yet**. The cheapest next step is the pairwise-matrix encoding: its tally stays additive, so it fits this framework and supports Condorcet methods (not IRV/STV).
 
 ## 3. Open questions
-- ❓ Maximum supported sizes (candidates, ranks, voters) per type, given proof size and per-ballot sanitization cost. Deferred to benchmarks during implementation.
+- ❓ Maximum supported sizes (candidates, ranks, voters) per type, given proof time on voter devices, on-chain ballot size and sanitization cost. Set by benchmarks before v1 ([ADR-0048](../adr/0048-performance-targets-before-v1.md)).

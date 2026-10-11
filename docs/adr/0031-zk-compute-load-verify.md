@@ -1,6 +1,6 @@
 # ADR-0031: ZK proofs optimized for voter devices
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0048](0048-performance-targets-before-v1.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 

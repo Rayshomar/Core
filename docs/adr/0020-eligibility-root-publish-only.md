@@ -1,6 +1,6 @@
 # ADR-0020: Eligibility root is verified by publication only
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0036](0036-registration-integrity.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 

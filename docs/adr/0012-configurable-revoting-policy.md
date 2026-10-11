@@ -1,6 +1,6 @@
 # ADR-0012: Configurable re-voting policy
 
-- **Status:** Accepted · Refined by [ADR-0024](0024-ballot-rejection-and-invalid-count.md)
+- **Status:** Accepted · Refined by [ADR-0024](0024-ballot-rejection-and-invalid-count.md), [ADR-0040](0040-per-credential-ballot-cap.md), [ADR-0046](0046-revoting-coercion-limits.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 

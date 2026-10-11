@@ -14,7 +14,7 @@ Start any design or implementation task by reading `docs/overview.md`, which als
 
 | Part | Dir | Role | Design doc |
 |---|---|---|---|
-| WASM modules | `wasm/` | Client-side crypto on participants' devices: `signing`, `dkg`, `encryption`, `decryption` (+ shared crate `protocol/` and native `rayshomar-cli` in `cli/`, ADR-0029) | `wasm/Design.md` |
+| WASM modules | `wasm/` | Client-side crypto on participants' devices: `signing`, `dkg`, `encryption`, `decryption` (+ shared crate `protocol/` and native `rayshomar-cli` in `cli/`, ADR-0029). Authorities run `dkg`/`decryption` natively in the CLI's key-holder agent (ADR-0032) | `wasm/Design.md` |
 | Smart contracts | `contracts/` (Foundry) | BBSC (bulletin board per election attempt), SAC (shared ERC-4337 account), PSC (paymaster), DSC (multisig deployer/treasury) | `contracts/Design.md` |
 | Core-API | `src/` (Rust, axum) | Orchestrates the election state machine, chain access via a `BulletinBoard` abstraction (EVM or DB), verifies ballots, sanitizes and tallies homomorphically, coordinates DKG and holds one key share, serves WASM | `src/Design.md` |
 | Core DB | `db/` (PostgreSQL) | Staging, cache of on-chain data, Core-owned state (outbox, jobs, registrations) | `db/Design.md` |
@@ -25,15 +25,20 @@ Election states: `Ready → Starting → InProgress → Stopped → Finishing �
 - **P1 No PII in Core:** only opaque external IDs from the Interface.
 - **P2 Chain is the source of truth:** the DB is staging/cache and must be rebuildable from the chain.
 - **P3 Core can't decrypt alone:** Core holds at most one DSK share; threshold `t ≥ 2`; never decrypt an individual ballot.
-- **P4 Pinned WASM hashes** on the BBSC.
+- **P4 Pinned WASM hashes** on the BBSC, taken only from a signed release manifest of reproducible builds (ADR-0044).
 - Ballot rules are enforced by **homomorphic sanitization** (ADR-0004), not by decrypting.
-- **Decryption only after tally attestations:** *k* designated verifiers (never Core) must attest the cipher tally on chain before any partial decryption (ADR-0018).
+- **Decryption only after tally attestations:** *k* ≥ 2 verifiers approved by the authorities (never Core) re-verify every ballot and attest the cipher tally on chain before any partial decryption, and never below `min_counted` counted ballots (ADR-0018, 0033, 0034).
+- **Key holders never run in an Interface-served page:** authorities use the native key-holder agent and register with a one-time token (ADR-0032).
+- **Core posts its partial first; results need *k* verifier attestations; `fail()` only for missing partials** (ADR-0037).
+- **No-chain mode is for development and tests only** (ADR-0035).
+- **Ballot bytes always on chain** (calldata or storage); IPFS only for large public objects (ADR-0042).
+- **Core's DSK share never enters a DB backup** (ADR-0045).
 - Key backend: build against the `insecure-dev` backend; it must never ship in release builds (ADR-0016).
 - Untrusted TFHE data is read only with TFHE-rs **safe (size-limited, conformant) deserialization**, never raw bincode.
 
 ## Documentation map and conventions
 
-- `docs/overview.md`: big picture, life cycle, glossary. `docs/security-model.md`: trust, threats T1–T20. `docs/adr/`: decisions (index and how ADRs are used: `docs/adr/README.md`; new decisions are new ADRs, never edits of accepted ones). `docs/protocols/`: cross-cutting specs (ballot types, eligibility, ballot submission, key generation, threshold decryption, data formats). `*/Design.md`: per-part design. `*/README.md`: build/run/test how-to. `docs/reference/tfhe-rs/`: copies of upstream TFHE-rs pages.
+- `docs/overview.md`: big picture, life cycle, glossary. `docs/security-model.md`: trust, threats T1–T20. `docs/adr/`: decisions (index and how ADRs are used: `docs/adr/README.md`; new decisions are new ADRs, never edits of accepted ones). `docs/reviews/`: design reviews whose finding IDs (`SEC-nn`, …) ADRs cite. `docs/protocols/`: cross-cutting specs (ballot types, eligibility, ballot submission, key generation, threshold decryption, data formats). `*/Design.md`: per-part design. `*/README.md`: build/run/test how-to. `docs/reference/tfhe-rs/`: copies of upstream TFHE-rs pages.
 - Explanation lives in docs. **Reference lives in code**: utoipa → Swagger (`/docs`), rustdoc (→ wasm-bindgen `.d.ts`), Solidity NatSpec (→ `forge doc`), SQL `COMMENT ON`. Don't duplicate signatures in docs once code exists; link instead.
 - Status markers: ✅ Implemented · 🚧 In progress · 📐 Designed · ❓ Open question; **Proposed** = not yet confirmed. Keep them accurate when implementing.
 - RFC 2119 words (MUST/SHOULD/MAY) only in `docs/protocols/` and `docs/security-model.md`. Diagrams are Mermaid (the repo is on GitLab). Avoid `&` in headings that are linked to (GitLab collapses the double hyphen in anchors), and avoid `;` inside sequence-diagram messages.
@@ -80,7 +85,7 @@ wasm-pack build wasm/<module> --target web --dev --out-dir ../../wasm-dist/<modu
 ## Key Dependencies
 
 - **axum** (web), **tokio** (async), **sqlx** (PostgreSQL), **utoipa** + utoipa-swagger-ui (OpenAPI), **serde/serde_json**
-- **tfhe** 1.8.x with `boolean`, `shortint`, `integer`, `zk-pok`. `zk-pok` also works for wasm32 (browser proof generation), but the TFHE-rs WASM API has **no homomorphic computation**: sanitization, tally and tally verification are native only. `set_server_key` is thread-local.
+- **tfhe** 1.8.x with `boolean`, `shortint`, `integer`, `zk-pok`. Commercial use needs Zama's patent license (❓ settled before launch, review FEAS-01). `zk-pok` also works for wasm32 (browser proof generation), but the TFHE-rs WASM API has **no homomorphic computation**: sanitization, tally and tally verification are native only. `set_server_key` is thread-local.
 - Planned: alloy (EVM), wasm-bindgen / wasm-pack, OpenZeppelin + ERC-4337 base contracts.
 
 ## Testing

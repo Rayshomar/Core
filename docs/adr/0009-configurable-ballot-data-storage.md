@@ -1,6 +1,6 @@
 # ADR-0009: Configurable ballot-data storage
 
-- **Status:** Accepted · Refined by [ADR-0027](0027-ipfs-client-uploads.md)
+- **Status:** Accepted · Refined by [ADR-0027](0027-ipfs-client-uploads.md), [ADR-0042](0042-ballots-stay-on-chain.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 

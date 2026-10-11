@@ -1,6 +1,6 @@
 # ADR-0026: ERC-4337 infrastructure — authorities via SAC, NaaS bundlers first, one PSC per DSC
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0032](0032-native-key-holder-agent.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Refines:** [ADR-0008](0008-multi-target-bulletin-board.md)

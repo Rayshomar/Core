@@ -1,6 +1,6 @@
 # ADR-0030: One-time registration tokens for direct registration
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0032](0032-native-key-holder-agent.md), [ADR-0036](0036-registration-integrity.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Refines:** [ADR-0015](0015-native-cli-for-direct-participation.md)

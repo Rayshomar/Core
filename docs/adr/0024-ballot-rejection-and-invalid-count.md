@@ -1,6 +1,6 @@
 # ADR-0024: Rejected ballots never cost the vote; invalid count is configurable
 
-- **Status:** Accepted
+- **Status:** Accepted · Amended by [ADR-0040](0040-per-credential-ballot-cap.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Refines:** [ADR-0012](0012-configurable-revoting-policy.md), [ADR-0004](0004-homomorphic-ballot-sanitization.md)

@@ -1,6 +1,6 @@
 # ADR-0022: Who may close, fail and cancel
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0037](0037-core-partial-first-attested-results.md), [ADR-0038](0038-dkg-abort-ends-attempt.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Amends:** [ADR-0013](0013-election-attempts-and-terminal-states.md) (cancel allowed in Starting too; never after voting ends)
