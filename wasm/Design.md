@@ -1,251 +1,229 @@
-# Plan: WASM Modules for Rayshomar-Core
+# WASM Modules — Design
 
-## Context
+> **Status:** 📐 Designed (no module implemented yet) · **Scope:** client-side cryptography modules and the `rayshomar-cli` that reuses them · **Last updated:** 2026-10-11
+>
+> Read [docs/overview.md](../docs/overview.md) first. Protocols used here: [ballot types](../docs/protocols/ballot-types.md), [eligibility](../docs/protocols/eligibility.md), [ballot submission](../docs/protocols/ballot-submission.md), [key generation](../docs/protocols/key-generation.md), [threshold decryption](../docs/protocols/threshold-decryption.md), [data formats](../docs/protocols/data-formats.md).
 
-Rayshomar-Core currently runs as a single-crate Rust/axum server doing server-side FHE (tfhe 1.8.1) for encrypted voting. The goal is to extend it with three client-facing WASM modules so browsers can perform encryption, participate in DKG (Distributed Key Generation), and perform partial decryption — all using the same tfhe scheme as the server. The server will serve the compiled `.wasm` + JS glue files via tower-http's ServeDir.
+The WASM modules are the parts of Rayshomar-Core that run **on participants' devices**. They handle every client-side secret: signing keys, DSK shares and plaintext choices. This document explains what each module does, its functions with inputs and outputs, how the modules are built and served, and how to use them locally without the Interface.
 
----
-
-## Step 1: Convert Root to a Cargo Workspace
-
-Replace the current root `Cargo.toml` with a workspace manifest. Move `src/` into a new `rayshomar-core/` sub-crate.
-
-**New root `Cargo.toml`:**
-```toml
-[workspace]
-members = [
-    "rayshomar-core",
-    "wasm/encryption",
-    "wasm/dkg",
-    "wasm/partial-decrypt",
-]
-resolver = "2"   # required for mixed native/wasm32 targets
-
-[workspace.dependencies]
-serde        = { version = "1.0.229", features = ["derive"] }
-serde_json   = "1.0.151"
-wasm-bindgen = "0.2"
-js-sys       = "0.3"
-getrandom    = { version = "0.2", features = ["js"] }
-```
-
-**Directory layout after move:**
-```
-Rayshomar-Core/
-├── Cargo.toml              ← workspace manifest (replaces current)
-├── Makefile                ← NEW: wasm-pack build orchestration
-├── rayshomar-core/
-│   ├── Cargo.toml          ← NEW: server crate manifest (was root Cargo.toml)
-│   └── src/                ← current src/ moved here
-├── wasm/
-│   ├── encryption/         ← NEW crate
-│   ├── dkg/                ← NEW crate
-│   └── partial-decrypt/    ← NEW crate
-└── wasm-dist/              ← gitignored; wasm-pack output
-    ├── encryption/
-    ├── dkg/
-    └── partial-decrypt/
-```
+> **Corrections to the previous plan** (which this document replaces):
+> - TFHE-rs's `zk-pok` feature **does** work in the browser. Zama documents proof generation in WASM, including two thread-pool modes. Ballots are therefore encrypted *with* their ZK proof on the device.
+> - Splitting a full `ClientKey` with Shamir and recombining it in JS is not DKG, because one party holds the whole key twice. Real threshold key generation and decryption are specified in the protocol docs, and the full DSK never exists anywhere.
 
 ---
 
-## Step 2: Update `rayshomar-core/Cargo.toml`
+## 1. Principles
 
-All existing deps carry over; add two new ones:
-```toml
-bincode    = "1"       # make explicit — currently only transitive via tfhe
-tower-http = { version = "0.6", features = ["fs"] }   # for ServeDir
-```
-
-Keep `tfhe` with `zk-pok` feature — the server needs it for `CompactPkeCrs` / `ProvenCompactCiphertextList`.
-
----
-
-## Step 3: Add ServeDir to `rayshomar-core/src/routes.rs`
-
-Only functional code change in the server crate. Add after the existing routes:
-```rust
-use tower_http::services::ServeDir;
-
-// inside create_router():
-.nest_service(
-    "/wasm",
-    ServeDir::new("wasm-dist").append_index_html_on_directories(false),
-)
-```
-
-Served paths:
-- `GET /wasm/encryption/wasm_encryption_bg.wasm` + `wasm_encryption.js`
-- `GET /wasm/dkg/wasm_dkg_bg.wasm` + `wasm_dkg.js`
-- `GET /wasm/partial_decrypt/wasm_partial_decrypt_bg.wasm` + `wasm_partial_decrypt.js`
-
----
-
-## Step 4: Create the Three WASM Crates
-
-Each crate has `crate-type = ["cdylib", "rlib"]`. Key constraint: **all WASM crates must use `tfhe` with `features = ["boolean", "shortint", "integer", "wasm"]` and must NOT include `zk-pok`** — that feature uses AVX2 intrinsics incompatible with `wasm32-unknown-unknown`.
-
-Each crate also needs `getrandom = { workspace = true }` (the `js` feature activates the browser-compatible RNG backend that tfhe uses internally).
-
-### wasm/encryption/Cargo.toml
-```toml
-[dependencies]
-wasm-bindgen = { workspace = true }
-js-sys       = { workspace = true }
-serde        = { workspace = true }
-getrandom    = { workspace = true }
-bincode      = "1"
-tfhe         = { version = "1.8.1", features = ["boolean", "shortint", "integer", "wasm"] }
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-console_error_panic_hook = "0.1"
-```
-
-**API surface (`wasm/encryption/src/lib.rs`):**
-```rust
-// Encrypts a slice of u8 vote values using the server's CompactPublicKey.
-// Input:  public_key_bytes (bincode-serialized CompactPublicKey from /get_keys)
-//         votes (&[u8])
-// Output: bincode-serialized CompactCiphertextList → submit to /verify_vote
-#[wasm_bindgen]
-pub fn encrypt_votes(public_key_bytes: &[u8], votes: &[u8]) -> Result<Vec<u8>, JsValue>
-```
-
-Note: without `zk-pok`, the output is a `CompactCiphertextList` (no ZK proof). The server's existing `test_vote` handler accepts this. A new `verify_vote_no_proof` endpoint may be needed for production use.
-
-### wasm/dkg/Cargo.toml
-Add `sharks = "0.5"` (pure-Rust Shamir's Secret Sharing, no_std-compatible).
-
-**API surface (`wasm/dkg/src/lib.rs`):**
-```rust
-// Splits a bincode-serialized ClientKey into `total_shares` Shamir shares
-// with the given `threshold`. Returns a JS Array of Uint8Arrays.
-#[wasm_bindgen]
-pub fn split_key(client_key_bytes: &[u8], threshold: u8, total_shares: usize)
-    -> Result<js_sys::Array, JsValue>
-
-// Reconstructs a ClientKey from a JS Array of Uint8Array shares.
-// The threshold used here must match the one used in split_key.
-#[wasm_bindgen]
-pub fn recover_key(shares_array: js_sys::Array) -> Result<Vec<u8>, JsValue>
-```
-
-DKG protocol: the tfhe `ClientKey` is serialized to bytes with bincode, then split over the byte array using Shamir. Each authority receives one share. Reconstruction happens in JS using `recover_key` before calling `decrypt_sum`.
-
-### wasm/partial-decrypt/Cargo.toml
-Same deps as dkg (tfhe wasm + sharks).
-
-**API surface (`wasm/partial-decrypt/src/lib.rs`):**
-```rust
-// Decrypts a bincode-serialized Vec<Option<FheUint8>> (the cipher_sum from the server)
-// using a reconstructed ClientKey. Returns JSON-encoded Vec<u8> of plaintext tallies.
-#[wasm_bindgen]
-pub fn decrypt_sum(client_key_bytes: &[u8], cipher_sum_bytes: &[u8]) -> Result<String, JsValue>
-```
-
-This is the client-side equivalent of the server's `decrypt_sum` handler. The threshold protocol is in the JS layer: collect enough shares → call `recover_key` from wasm-dkg → call `decrypt_sum` here.
-
----
-
-## Step 5: Makefile
-
-```makefile
-.PHONY: all wasm wasm-encryption wasm-dkg wasm-partial-decrypt server clean
-
-all: wasm server
-
-wasm: wasm-encryption wasm-dkg wasm-partial-decrypt
-
-wasm-encryption:
-	wasm-pack build wasm/encryption --target web --release --out-dir ../../wasm-dist/encryption
-
-wasm-dkg:
-	wasm-pack build wasm/dkg --target web --release --out-dir ../../wasm-dist/dkg
-
-wasm-partial-decrypt:
-	wasm-pack build wasm/partial-decrypt --target web --release --out-dir ../../wasm-dist/partial-decrypt
-
-server:
-	cargo build --release -p rayshomar-core
-
-clean:
-	cargo clean
-	rm -rf wasm-dist/
-```
-
-Use `--dev` instead of `--release` during development — tfhe release WASM builds take 20–40 min on first compile.
-
----
-
-## Step 6: Dockerfile Update
-
-Build WASM on the host in CI/CD and copy the output into the image:
-```dockerfile
-COPY target/release/rayshomar-core /app/rayshomar-cryptoapi
-COPY wasm-dist/ /app/wasm-dist/
-```
-
-Use an absolute path in ServeDir to be safe: `ServeDir::new("/app/wasm-dist")` or ensure the server's working directory is `/app`.
-
----
-
-## Step 7: Prerequisites & `.gitignore`
-
-```bash
-rustup target add wasm32-unknown-unknown
-cargo install wasm-pack
-```
-
-Add to `.gitignore`:
-```
-/wasm-dist/
-wasm/*/pkg/
-```
-
----
-
-## Dependency Compatibility Matrix
-
-| Feature | `rayshomar-core` | WASM crates |
-|---|---|---|
-| `boolean`, `shortint`, `integer` | yes | yes |
-| `zk-pok` | **yes** (required for `CompactPkeCrs`) | **NO** (AVX2, wasm32 incompatible) |
-| `wasm` | not needed | **yes** (required) |
-| `getrandom/js` | not needed | **yes** (required for RNG in browser) |
-
-`resolver = "2"` in the workspace Cargo.toml ensures Cargo does NOT unify feature flags across crates built for different targets.
-
----
-
-## Critical Files
-
-| File | Change |
+| # | Principle |
 |---|---|
-| `Cargo.toml` | Full replacement: workspace manifest |
-| `rayshomar-core/Cargo.toml` | New file (was root Cargo.toml + `tower-http`, `bincode` added) |
-| `rayshomar-core/src/routes.rs` | Add `nest_service("/wasm", ServeDir::new(...))` |
-| `wasm/encryption/src/lib.rs` | New: `encrypt_votes` wasm-bindgen export |
-| `wasm/dkg/src/lib.rs` | New: `split_key` + `recover_key` wasm-bindgen exports |
-| `wasm/partial-decrypt/src/lib.rs` | New: `decrypt_sum` wasm-bindgen export |
-| `Makefile` | New: wasm-pack build targets |
-| `Dockerfile` | Add `COPY wasm-dist/ /app/wasm-dist/` |
+| W1 | **Secrets stay on the device.** An SSK, DSK share or plaintext choice never leaves the module's host unencrypted. |
+| W2 | **Pure modules (Proposed).** Modules perform no network I/O. The host (web app or CLI) fetches and sends data following the documented steps, so modules stay deterministic, testable and identical in browser and CLI. |
+| W3 | **One codebase.** Each module is a Rust crate built as both `rlib` (used natively by the CLI and tests) and `cdylib` (WASM). |
+| W4 | **Verify before use.** Modules check the EK, CRS and ballot parameters against the hashes recorded on the BBSC before using them. |
+| W5 | **Pinned code.** The SHA-256 digest of every module artifact used by an election is recorded on its BBSC ([ADR-0003 P4](../docs/adr/0003-core-design-principles.md)). |
 
----
+## 2. Modules at a glance
 
-## Verification
+| Module | Used by | Life-cycle state | Secrets handled | Status |
+|---|---|---|---|---|
+| [**signing**](#4-module-signing) | Aided voters, authorities | Ready (keygen, registration); later to sign UserOps | SSK | 📐 |
+| [**dkg**](#5-module-dkg) | Authorities (Core-API runs the same crate natively) | Starting | DSKᵢ | 📐 (dev backend, [ADR-0016](../docs/adr/0016-develop-on-insecure-dev-backend.md)) |
+| [**encryption**](#6-module-encryption) | Voters | InProgress | Plaintext choices | 📐 |
+| [**decryption**](#7-module-decryption) | Authorities (Core-API natively) | Finishing | DSKᵢ | 📐 (dev backend, [ADR-0016](../docs/adr/0016-develop-on-insecure-dev-backend.md)) |
 
-1. `cargo build -p rayshomar-core` — server compiles cleanly after workspace restructure
-2. `wasm-pack build wasm/encryption --target web --dev` — encryption WASM builds without errors (verify no `zk-pok` symbols leak in)
-3. `wasm-pack build wasm/dkg --target web --dev` — DKG WASM builds
-4. `wasm-pack build wasm/partial-decrypt --target web --dev` — partial decrypt WASM builds
-5. `cargo run -p rayshomar-core` — server starts; `curl http://localhost:4591/wasm/encryption/wasm_encryption_bg.wasm` returns binary with correct `Content-Type: application/wasm`
-6. Browser smoke test: load the JS glue, call `version()` from wasm-encryption, confirm it returns without panicking
+```mermaid
+flowchart LR
+    subgraph Ready
+        S1["signing:<br/>keygen + PoP"]
+    end
+    subgraph Starting
+        D["dkg:<br/>rounds → DSKᵢ"]
+    end
+    subgraph InProgress
+        E["encryption:<br/>ballot + proof"]
+        S2["signing:<br/>sign UserOp"]
+    end
+    subgraph Finishing
+        X["decryption:<br/>partial + proof"]
+    end
+    S1 --> D --> E --> S2 --> X
+```
 
----
+Self-pay voters skip the signing module. Their wallet signs the registration message and the ballot transaction.
 
-## Known Pitfalls
+## 3. Shared types and conventions
 
-- **`sharks` on Nexus proxy**: if not mirrored, vendor it with `cargo vendor` or substitute `vsss-rs` (more actively maintained Shamir SSS crate).
-- **`wasm-bindgen` version mismatch**: wasm-pack installs its own `wasm-bindgen-cli`; the crate version in `Cargo.toml` must match. Pin `wasm-bindgen = "0.2.92"` if the proxy has a specific version.
-- **`bincode` version**: must be `"1"` (not `"2"`) to match the format the server writes — the wire format changed completely in v2.
-- **`wasm-opt` binary**: `[package.metadata.wasm-pack.profile.release] wasm-opt = ["-Oz"]` requires binaryen installed. Omit if not available on the build machine.
+Types come from the shared **`protocol` crate** (in `protocol/`, [ADR-0029](../docs/adr/0029-repository-layout.md)), used by the modules, Core-API and the CLI.
+
+| Type | Content |
+|---|---|
+| `ElectionContext` | `chain_id`, `bbsc_address`, `attempt`, `ballot_type`, `params_hash`, `ek_hash`, `crs_hash`, `evk_hash`, `revote_policy`, `storage_strategy`, `tally_width`, read from the BBSC by the host |
+| `Credential` | `kind` (P-256 / secp256k1 / EOA) and `value` ([eligibility §1](../docs/protocols/eligibility.md#1-credentials)) |
+| `EligibilityProof` | `role`, `credential`, `weight`, `leaf`, `merkle_proof` |
+| `SealedSecret` | A secret (SSK or DSKᵢ) encrypted under a host-provided wrapping key, with a version header |
+| `BlobRef` | Large-data reference ([data formats §4](../docs/protocols/data-formats.md#4-large-data-and-blob-references)) |
+
+Conventions:
+- **Bytes** cross the JS boundary as `Uint8Array`. **Structured values** as plain JS objects (**Proposed:** `serde-wasm-bindgen`). TypeScript declarations are generated by `wasm-bindgen` from the rustdoc comments, which are the reference ([ADR-0002](../docs/adr/0002-documentation-structure.md)).
+- **Errors:** every function returns `Result<T, Error>`. In JS a failure throws an `Error` with a stable `code` (e.g. `HASH_MISMATCH`, `INVALID_CHOICES`, `UNSEALING_FAILED`) and a human-readable `message`.
+- **Unlocking secrets:** functions that use a `SealedSecret` also take the `unlock_key`. **Proposed:** the key is derived from a WebAuthn PRF output or a passphrase. The module never stores it.
+
+## 4. Module: signing
+
+**Purpose.** Create and use the participant's signing key pair (SSK/SPK) for registration ([eligibility](../docs/protocols/eligibility.md)) and for authenticating UserOps on the SAC ([ballot submission §2](../docs/protocols/ballot-submission.md#2-aided-path-erc-4337)).
+
+**Key backends** ([ADR-0010](../docs/adr/0010-signature-schemes-p256-and-secp256k1.md)):
+
+| Backend | Key lives in | Module's job |
+|---|---|---|
+| `webauthn` (preferred) | The passkey authenticator (P-256); the key never leaves it | Extract the SPK from the attestation; turn WebAuthn assertions into PoPs and SAC signatures |
+| `local` | A `SealedSecret` held by the host (P-256 or secp256k1) | Generate, seal, unseal and sign |
+
+| Function | Inputs | Output |
+|---|---|---|
+| `generate_keypair` | `kind` (`p256` / `secp256k1`), `wrapping_key` | `{ spk, sealed_ssk }` |
+| `spk_from_webauthn` | WebAuthn attestation (COSE public key) | `spk` (P-256 `x‖y`) |
+| `registration_message` | `core_instance_id`, `election_id`, `external_id`, `credential` | `reg_msg` (bytes32) |
+| `prove_possession` | `sealed_ssk`, `unlock_key`, `reg_msg` | `pop` |
+| `pop_from_webauthn` | WebAuthn assertion with `reg_msg` as the challenge | `pop` |
+| `user_op_hash` | UserOp, EntryPoint address, `chain_id` | `user_op_hash` (bytes32) |
+| `sign_user_op` | `sealed_ssk`, `unlock_key`, `user_op_hash` | signature bytes |
+| `signature_from_webauthn` | WebAuthn assertion with `user_op_hash` as the challenge | SAC-format signature (authenticator data, client data JSON, r, s) |
+| `sac_signature` | `EligibilityProof`, signature | the UserOp `signature` field |
+
+Errors: `UNSUPPORTED_KIND`, `UNSEALING_FAILED`, `INVALID_ATTESTATION`, `CHALLENGE_MISMATCH`.
+
+**Storage.** WebAuthn keys stay in the authenticator. `local` SSKs are stored sealed by the host (IndexedDB in the browser, the CLI keystore natively).
+- If an SSK is lost **before** Starting, the participant simply re-registers.
+- If it is lost **after** Starting, the voter cannot use the aided path in this attempt. There is **no recovery** ([ADR-0021](../docs/adr/0021-credential-lifecycle.md)), so web apps should prefer synced passkeys.
+
+## 5. Module: dkg
+
+**Purpose.** Let an authority take part in distributed key generation and keep its DSK share safe. The protocol is pluggable ([ADR-0005](../docs/adr/0005-pluggable-threshold-key-protocol.md)): development uses the `insecure-dev` backend until a production backend is chosen ([ADR-0016](../docs/adr/0016-develop-on-insecure-dev-backend.md)). It runs **in the browser** ([ADR-0017](../docs/adr/0017-key-holders-run-in-browser.md)); whether a production backend's key generation fits in a browser tab must be benchmarked, with `rayshomar-cli` as the fallback. This module implements the interface from [key generation §3](../docs/protocols/key-generation.md#3-module-interface).
+
+| Function | Inputs | Output |
+|---|---|---|
+| `dkg_init` | DKG parameters (session, backend, TFHE parameters, parties, *t*), own index, SSK signer | `state`, round-0 message (ephemeral encryption key, signed) |
+| `dkg_round` | `state`, the round's messages addressed to this party | `state`, outgoing message(s) or `done` |
+| `dkg_finalize` | `state`, `wrapping_key` | `{ sealed_dsk, public_outputs, transcript_hash }` |
+| `dkg_blame` | `state` | misbehaving parties with evidence |
+| `check_public_outputs` | own `public_outputs`, `ElectionContext` | OK, or `HASH_MISMATCH` |
+| `export_backup` | `sealed_dsk`, `unlock_key`, `passphrase` | Passphrase-encrypted backup file (memory-hard key derivation + authenticated encryption, bound to `session_id` and party index) |
+| `import_backup` | backup file, `passphrase`, `wrapping_key` | `sealed_dsk` |
+
+**Host loop:**
+1. Read parameters from the BBSC.
+2. `dkg_init`, then post the message.
+3. Each round: fetch the round's messages, check their on-chain hashes, `dkg_round`, post the outputs.
+4. `dkg_finalize`, store `sealed_dsk`, `check_public_outputs` once Core publishes the key references.
+
+`state` is serializable, so a browser tab can resume after a reload.
+
+**Storage.** `sealed_dsk` is stored by the host (**Proposed:** sealed under a WebAuthn-PRF-derived key). The authority SHOULD keep a **passphrase-encrypted backup** offline (`export_backup`) and MUST delete it when the attempt ends ([ADR-0019](../docs/adr/0019-passphrase-encrypted-share-backups.md)). Losing both reduces the number of available key holders (security model T8). A stolen backup is protected only by its passphrase (T20).
+
+The `insecure-dev` backend exists only behind a non-default build feature and MUST NOT be present in released artifacts.
+
+## 6. Module: encryption
+
+**Purpose.** Turn the voter's choices into a verifiable encrypted ballot and help the host submit and confirm it.
+
+| Function | Inputs | Output |
+|---|---|---|
+| `check_context` | `ElectionContext`, EK bytes, CRS bytes, ballot parameters | OK, or `HASH_MISMATCH` |
+| `validate_choices` | ballot type, parameters, `weight`, choices | OK, or `INVALID_CHOICES` with the reason |
+| `encrypt_ballot` | EK, CRS, ballot type, parameters, `weight`, choices, `chain_id`, `bbsc_address`, `leaf` | `{ ct, payload_hash }`: a proven compact ciphertext list bound to the metadata, safe-serialized |
+| `ballot_call` | `ElectionContext`, `leaf`, `ct` or `(payload_hash, uri)` | BBSC call data: `submitBallot` for aided, `submitBallotDirect` (+ Merkle proof) for self-pay |
+| `build_user_op` | SAC, nonce, call data, PSC data, gas fields | unsigned UserOp (signed with the [signing module](#4-module-signing)) |
+| `check_inclusion` | BBSC ballot record(s) for `leaf`, `payload_hash` | `included` / `mismatch` / `missing` |
+
+`encrypt_ballot` runs `validate_choices` itself and refuses invalid choices. Invalid ballots would otherwise be silently zeroed at tally time ([ADR-0004](../docs/adr/0004-homomorphic-ballot-sanitization.md)). Proofs use `ZkComputeLoad::Verify`, which keeps proving light on the device ([ADR-0031](../docs/adr/0031-zk-compute-load-verify.md)).
+
+**Benaloh hook.** A cast-as-intended "audit this encryption" mode is planned after v1 ([ADR-0025](../docs/adr/0025-v1-ballot-feature-scope.md)). The module keeps encoding, encryption and proving as separate internal steps so that mode can be added without changing the external API.
+
+**Host flow (aided)** ([full protocol](../docs/protocols/ballot-submission.md#2-aided-path-erc-4337)):
+1. Read the `ElectionContext` from the BBSC; fetch the EK and CRS; `check_context`.
+2. The voter chooses; `validate_choices`; `encrypt_ballot`.
+3. **Save** `ct` and `payload_hash` locally.
+4. With the `offchain` strategy, upload `ct` to IPFS first ([ADR-0027](../docs/adr/0027-ipfs-client-uploads.md)). Then `ballot_call` → `build_user_op`. Get the nonce from the EntryPoint with key `H(leaf)`. Sign with the signing module.
+5. Get a time-limited bundler API key from Core-API (through the Interface); send the UserOp to Core-API's bundler endpoint, which pre-verifies it and forwards it to a NaaS bundler ([ADR-0026](../docs/adr/0026-erc4337-infrastructure.md)). Any other compatible bundler also works.
+6. Wait for the receipt and get the transaction hash.
+7. Read the BBSC **directly from the chain** and call `check_inclusion`; show the result and, later, the verification flag.
+
+For **self-pay**, step 4 builds a transaction from `ballot_call` and step 5 sends it through the voter's wallet (EIP-1193).
+
+**Performance.** Building the ZK proof is the most expensive client-side step. TFHE-rs offers two browser parallelism modes:
+- *cross-origin isolated*: `SharedArrayBuffer` + `initThreadPool`; needs COOP/COEP headers;
+- *cross-origin worker*: a service-worker pool; needs no special headers, but its `coordinator.js` must be served from the web root.
+
+The web app should show progress.
+
+## 7. Module: decryption
+
+**Purpose.** Let an authority contribute its partial decryption of the cipher tally ([threshold decryption](../docs/protocols/threshold-decryption.md)).
+
+| Function | Inputs | Output |
+|---|---|---|
+| `check_tally_context` | `ElectionContext`, counted-ballot list, ballot records, cipher-tally `BlobRef` + bytes | OK, or a reason. Checks the hash, that only verified ballots are counted, at most one per leaf per the re-voting policy, and the tally's shape and width. |
+| `check_decryption_window` | `ElectionContext`, BBSC decryption state, `tally_hash` | OK only if the window is open for exactly this `tally_hash`, i.e. *k* verifier attestations exist |
+| `partial_decrypt` | `sealed_dsk`, `unlock_key`, cipher tally, `session_id` | `{ share, proof }` |
+| `verify_partial` | VKᵢ, cipher tally, `share`, `proof` | bool |
+| `combine` | ≥ *t* valid shares | plaintext tally |
+| `decode_result` | ballot type, parameters, plaintext tally | result JSON |
+
+The browser cannot recompute the homomorphic tally, because TFHE-rs's WASM API has no FHE computation. That check is done by **verifiers**, who attest on chain ([ADR-0018](../docs/adr/0018-tally-attestations-before-decryption.md)). `partial_decrypt` MUST be called only after both `check_tally_context` and `check_decryption_window` succeed. This protects against the decryption-oracle attack ([security model T18](../docs/security-model.md#4-threats-and-mitigations)).
+
+## 8. Building and serving
+
+**Crate layout** ([ADR-0029](../docs/adr/0029-repository-layout.md)):
+```
+Cargo.toml                 workspace (resolver = "2": native and wasm32 targets)
+src/                       Core-API (workspace root crate; legacy prototype today)
+protocol/                  shared types, ballot types, Merkle, hashing, formats
+wasm/signing/              rlib + cdylib
+wasm/dkg/                  rlib + cdylib  (backends behind features)
+wasm/encryption/           rlib + cdylib
+wasm/decryption/           rlib + cdylib
+cli/                       rayshomar-cli (native binary using the rlibs)
+wasm-dist/                 build output (git-ignored)
+```
+
+- Pure logic lives in the `rlib`. The `wasm-bindgen` exports sit in a thin layer compiled only for `wasm32`.
+- **TFHE-rs features (WASM):** the integer client API, `zk-pok`, and the client JS/WASM API features listed in TFHE-rs's *JS on WASM API* guide. The browser API covers key handling, encryption, decryption and proofs, **not** homomorphic computation, which stays native (Core-API, CLI).
+- **RNG:** `getrandom` must use its browser backend (the configuration is version-specific).
+- **Targets:** `wasm-pack build --target web` for browsers, `--target nodejs` for tests. Release builds of TFHE-rs for WASM are slow, so use `--dev` while iterating.
+- **TFHE-rs version and parameter set** are recorded on the BBSC, and modules MUST be built with the same version Core-API uses ([data formats §1](../docs/protocols/data-formats.md#1-principles)).
+
+**Serving and pinning:**
+1. CI builds every module, computes the SHA-256 of each artifact (`.wasm`, JS glue) and publishes them (**Proposed:** reproducible builds in a pinned toolchain image so anyone can rebuild and compare).
+2. Core-API serves artifacts to authenticated Main APIs (**Proposed** path `/wasm/<module>/<version>/<file>`) with their digests.
+3. Web apps load them with Subresource Integrity (`integrity="sha256-…"`).
+4. At Starting, Core-API writes the digests to the BBSC. Clients and auditors compare them with what they ran.
+
+## 9. Local use: `rayshomar-cli`
+
+`rayshomar-cli` ([ADR-0015](../docs/adr/0015-native-cli-for-direct-participation.md)) is a native binary built from the same crates. It lets participants take part without the Interface, auditors verify an election, and developers test end to end.
+
+| Command (Proposed) | What it does |
+|---|---|
+| `keygen --kind p256\|secp256k1` | Create an SSK/SPK in the local encrypted keystore |
+| `register --election … --external-id …` | Register the credential and PoP directly with Core-API using a one-time token from the Interface ([ADR-0030](../docs/adr/0030-cli-registration-tokens.md)), or output them for upload through the Interface |
+| `vote --rpc … --bbsc … --choices … [--self-pay]` | The full voting flow of §6, aided (bundler + API key) or self-pay (local wallet key) |
+| `dkg join --rpc … --bbsc …` | Take part in key generation as an authority |
+| `decrypt --rpc … --bbsc …` | Run `verify-tally`, then post a partial decryption |
+| `verify-tally --rpc … --bbsc …` | Recompute the sanitized cipher tally from on-chain ballots and the EvK, and compare it with the posted one |
+| `attest-tally --rpc … --bbsc …` | For designated verifiers: run `verify-tally` and, on a match, post the attestation ([ADR-0018](../docs/adr/0018-tally-attestations-before-decryption.md)) |
+| `verify --rpc … --bbsc …` | Full audit: leaf list → root, ballot proofs and flags, counted list, `verify-tally`, partial proofs, combine, result. Also flags the `insecure-dev` backend and unknown WASM digests. |
+| `inspect --rpc … --bbsc …` | Print the election's on-chain state |
+
+For **testing**, the CLI drives complete elections against a local Anvil chain or Core-API in no-chain mode.
+
+## 10. Testing
+- **Unit tests** run natively on the `rlib`s (fast; no browser).
+- **Browser tests** of the bindings with `wasm-bindgen-test` in a headless browser.
+- **Cross-implementation vectors:** Merkle roots versus OpenZeppelin's JS implementation; hashes and ABI encodings versus Solidity (consumed by `forge` tests); ballots encrypted in WASM, verified by Core-API.
+- **End to end:** CLI + Anvil + Core-API.
+
+## 11. Open questions
+- ❓ Browser feasibility of production key generation ([ADR-0017](../docs/adr/0017-key-holders-run-in-browser.md)): benchmark once a backend candidate exists.
+- ❓ Versioned format of the share backup file.
+- ❓ Maximum ballot size feasible on low-end phones (benchmark).

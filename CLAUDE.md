@@ -4,80 +4,88 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Rayshomar-Core is a blockchain-based secure voting system backend. It serves as:
-- **API Bridge** — Blockchain NaaS (Network as a Service) management
-- **Cryptography Utility Oracle** — Ballot validity, encryption/decryption, key generation, tally calculations
-- **Key Coordinator** — Manages WASM modules, key generation, election lifecycle
+Rayshomar-Core is the open-source cryptography and blockchain core of **Rayshomar**, an online voting system. Ballots are encrypted on the voter's device with TFHE (Zama's TFHE-rs) along with a ZK proof, posted to a blockchain bulletin board, and counted homomorphically. Only the tally is decrypted, by a threshold of key holders. The proprietary **Interface** (React apps, .NET Main API) uses Core; Core never depends on the Interface.
+
+**Status: design phase.** The design is documented in `docs/`. The code in `src/` is a **legacy prototype** (server-side FHE: it stores the full `ClientKey` and decrypts validity checks) that contradicts the design and will be replaced. Contracts and WASM modules are not implemented yet (only Foundry's `Counter` boilerplate exists).
+
+Start any design or implementation task by reading `docs/overview.md`, which also holds the glossary (BBSC, SAC, PSC, DSC, SPK/SSK, DSK, EK, EvK, CRS, …).
 
 ## Architecture
 
-### Core Modules
+| Part | Dir | Role | Design doc |
+|---|---|---|---|
+| WASM modules | `wasm/` | Client-side crypto on participants' devices: `signing`, `dkg`, `encryption`, `decryption` (+ shared crate `protocol/` and native `rayshomar-cli` in `cli/`, ADR-0029) | `wasm/Design.md` |
+| Smart contracts | `contracts/` (Foundry) | BBSC (bulletin board per election attempt), SAC (shared ERC-4337 account), PSC (paymaster), DSC (multisig deployer/treasury) | `contracts/Design.md` |
+| Core-API | `src/` (Rust, axum) | Orchestrates the election state machine, chain access via a `BulletinBoard` abstraction (EVM or DB), verifies ballots, sanitizes and tallies homomorphically, coordinates DKG and holds one key share, serves WASM | `src/Design.md` |
+| Core DB | `db/` (PostgreSQL) | Staging, cache of on-chain data, Core-owned state (outbox, jobs, registrations) | `db/Design.md` |
 
-- **src/** — Main Rust API (Axum web framework) with three layers:
-  - Authentication & Authorization
-  - Blockchain (account management, contract deployment/interaction, data fetching)
-  - Business Logic (election lifecycle, key generation, vote storage)
-  - Cryptography (TFHE-based encryption, ballot/decryption validity, tally operations)
+Election states: `Ready → Starting → InProgress → Stopped → Finishing → Finished`, plus terminal `Cancelled` / `Failed` per **attempt** (a re-run is a new attempt with a fresh BBSC). See `docs/overview.md` §8.
 
-- **contracts/** — Smart contract definitions (see `contracts/Design.md` for details)
+### Hard rules (ADR-0003; changing one needs a new ADR)
+- **P1 No PII in Core:** only opaque external IDs from the Interface.
+- **P2 Chain is the source of truth:** the DB is staging/cache and must be rebuildable from the chain.
+- **P3 Core can't decrypt alone:** Core holds at most one DSK share; threshold `t ≥ 2`; never decrypt an individual ballot.
+- **P4 Pinned WASM hashes** on the BBSC.
+- Ballot rules are enforced by **homomorphic sanitization** (ADR-0004), not by decrypting.
+- **Decryption only after tally attestations:** *k* designated verifiers (never Core) must attest the cipher tally on chain before any partial decryption (ADR-0018).
+- Key backend: build against the `insecure-dev` backend; it must never ship in release builds (ADR-0016).
+- Untrusted TFHE data is read only with TFHE-rs **safe (size-limited, conformant) deserialization**, never raw bincode.
 
-- **wasm/** — WebAssembly modules served by the API (see `wasm/Design.md` for details)
+## Documentation map and conventions
 
-- **database/** — PostgreSQL schemas and migrations (Docker setup via `docker-compose.yml`)
+- `docs/overview.md`: big picture, life cycle, glossary. `docs/security-model.md`: trust, threats T1–T20. `docs/adr/`: decisions (index and how ADRs are used: `docs/adr/README.md`; new decisions are new ADRs, never edits of accepted ones). `docs/protocols/`: cross-cutting specs (ballot types, eligibility, ballot submission, key generation, threshold decryption, data formats). `*/Design.md`: per-part design. `*/README.md`: build/run/test how-to. `docs/reference/tfhe-rs/`: copies of upstream TFHE-rs pages.
+- Explanation lives in docs. **Reference lives in code**: utoipa → Swagger (`/docs`), rustdoc (→ wasm-bindgen `.d.ts`), Solidity NatSpec (→ `forge doc`), SQL `COMMENT ON`. Don't duplicate signatures in docs once code exists; link instead.
+- Status markers: ✅ Implemented · 🚧 In progress · 📐 Designed · ❓ Open question; **Proposed** = not yet confirmed. Keep them accurate when implementing.
+- RFC 2119 words (MUST/SHOULD/MAY) only in `docs/protocols/` and `docs/security-model.md`. Diagrams are Mermaid (the repo is on GitLab). Avoid `&` in headings that are linked to (GitLab collapses the double hyphen in anchors), and avoid `;` inside sequence-diagram messages.
+- The project owner wants proposals and questions before assumptions: record unconfirmed ideas as **Proposed** / ❓, and settled decisions as ADRs.
 
-### Election Flow
-
-1. **Prepare** — Generate public keys for voters, deploy necessary contracts, initialize data
-2. **Election Start** — Fetch election data from MainAPI, save to DB, deploy contracts
-3. **Voting** — Voters submit encrypted ballots via blockchain contracts
-4. **Tally** — Partial decryption and tally calculation using cryptographic operations
+### When you change X, update Y
+| Change | Update |
+|---|---|
+| A design decision (anything an ADR decided) | New ADR superseding the old one + affected docs |
+| Election states or transitions | `docs/overview.md` §8 (diagram + table), `contracts/Design.md` §2.2, `src/Design.md` §5, `db/Design.md` enums |
+| A ballot type | `docs/protocols/ballot-types.md` |
+| Credential / Merkle leaf format | `docs/protocols/eligibility.md`, `contracts/Design.md` §3 |
+| Hash domains, serialization, BlobRef | `docs/protocols/data-formats.md` |
+| A WASM module function | rustdoc; `wasm/Design.md` tables until the module is ✅ |
+| A contract function / event | NatSpec; `contracts/Design.md` §2.3 while 📐 |
+| An endpoint | utoipa annotations (Swagger); `src/Design.md` §4 only if the group changes |
+| A DB table / column | Migration with `COMMENT ON` + `db/Design.md` in the same merge request |
+| New abbreviation | Glossary in `docs/overview.md` §12 |
 
 ## Development Commands
 
 ```bash
-# Build
+# Core-API (legacy prototype) — needs DATABASE_URL (also at build time for sqlx::query!)
 cargo build
-
-# Run
-cargo run
-
-# Tests
+cargo run                     # 0.0.0.0:4591, Swagger UI at /docs
 cargo test
-cargo test --lib
-cargo test --test <test-name>
+cargo test --test integration_test -- --nocapture   # needs DB + running server
+cargo fmt && cargo clippy
 
-# Format
-cargo fmt
+# Database (PostgreSQL + pgAdmin)
+cd db && docker compose up -d
+# target: sqlx migrations in db/migrations/ (sqlx migrate add -r <name> / sqlx migrate run --source db/migrations)
 
-# Lint
-cargo clippy
+# Contracts
+cd contracts && forge build && forge test && forge fmt
 
-# Database setup
-cd database && docker-compose up -d
+# WASM (once modules exist)
+rustup target add wasm32-unknown-unknown && cargo install wasm-pack
+wasm-pack build wasm/<module> --target web --dev --out-dir ../../wasm-dist/<module>
 ```
+
+`.cargo/config.toml` redirects crates.io to a private Nexus mirror. Outside that network, cargo needs an override.
 
 ## Key Dependencies
 
-- **axum** — Web framework
-- **tokio** — Async runtime
-- **sqlx** — Database access with PostgreSQL driver
-- **tfhe** — Homomorphic encryption (boolean, shortint, integer, zk-pok features)
-- **utoipa** — OpenAPI/Swagger documentation
-- **serde/serde_json** — Serialization
-
-## Database
-
-PostgreSQL instance defined in `database/docker-compose.yml`. Environment variables for connection are loaded via `dotenvy`.
-
-## Design Documents
-
-- `src/Design.md` — API and core logic architecture
-- `contracts/Design.md` — Smart contract design
-- `wasm/Design.md` — WASM module design
+- **axum** (web), **tokio** (async), **sqlx** (PostgreSQL), **utoipa** + utoipa-swagger-ui (OpenAPI), **serde/serde_json**
+- **tfhe** 1.8.x with `boolean`, `shortint`, `integer`, `zk-pok`. `zk-pok` also works for wasm32 (browser proof generation), but the TFHE-rs WASM API has **no homomorphic computation**: sanitization, tally and tally verification are native only. `set_server_key` is thread-local.
+- Planned: alloy (EVM), wasm-bindgen / wasm-pack, OpenZeppelin + ERC-4337 base contracts.
 
 ## Testing
 
-Tests are in `tests/`. Expected test values documented in `tests/EXPECTED_VALUES.md`.
+Legacy integration test in `tests/` (`tests/README.md`, `tests/EXPECTED_VALUES.md`); it still refers to the old `devDB/` path. Planned (see `wasm/Design.md` §10): native unit tests on module rlibs, `wasm-bindgen-test`, cross-implementation vectors (Merkle/hash/ABI between Rust and Solidity), and end-to-end runs with `rayshomar-cli` + Anvil.
 
 ## graphify
 

@@ -1,4 +1,206 @@
-Contract
-Test
-..
-ok shod
+# Smart Contracts — Design
+
+> **Status:** 📐 Designed (only Foundry's `Counter` boilerplate exists today) · **Scope:** BBSC, SAC, PSC, DSC and their use of ERC-4337 · **Last updated:** 2026-10-11
+>
+> Read [docs/overview.md](../docs/overview.md) first. Protocols used here: [eligibility](../docs/protocols/eligibility.md), [ballot submission](../docs/protocols/ballot-submission.md), [key generation](../docs/protocols/key-generation.md), [threshold decryption](../docs/protocols/threshold-decryption.md), [data formats](../docs/protocols/data-formats.md). Function-level reference will live in NatSpec (`forge doc`).
+
+Four contracts make up Rayshomar's on-chain side. The **BBSC** is the public record of an election. The **SAC** and **PSC** let voters vote without paying fees. The **DSC** deploys everything and holds the money. The contracts are chain-agnostic EVM: they run on public L2s, L1 and permissioned chains ([ADR-0008](../docs/adr/0008-multi-target-bulletin-board.md)). In no-chain mode none of them is deployed.
+
+---
+
+## 1. How the contracts fit together
+
+```mermaid
+flowchart TB
+    subgraph OFF["Off chain"]
+        CORE["Core-API<br/>(operator key)"]
+        OWN["DSC owners<br/>(multisig signers)"]
+        VOTER["Voter"]
+        BUN["Bundler"]
+        VER["Tally verifiers"]
+    end
+    SAFE["Safe multisig<br/>(treasury)"]
+    DSC["DSC module<br/>deployer logic"]
+    BBSC["BBSC<br/>one per attempt"]
+    SAC["SAC<br/>shared smart account(s)"]
+    PSC["PSC<br/>paymaster"]
+    EP["EntryPoint<br/>(ERC-4337)"]
+
+    OWN -- "govern, fund, withdraw, swap module" --> SAFE
+    SAFE -- "enables" --> DSC
+    CORE -- "operator: deploy, configure" --> DSC
+    DSC -- "CREATE2 deploy + init" --> BBSC
+    DSC -- "deploy / register election root" --> SAC
+    DSC -- "deploy / set budget" --> PSC
+    DSC -- "deposit + stake" --> EP
+    CORE -- "operator: transitions, verification, tally, result" --> BBSC
+    VOTER -- "UserOp" --> BUN --> EP
+    EP -- "validateUserOp / execute" --> SAC
+    EP -- "validatePaymasterUserOp / postOp" --> PSC
+    SAC -- "submitBallot / authority calls" --> BBSC
+    VOTER -. "self-pay: submitBallotDirect" .-> BBSC
+    VER -- "attestTally" --> BBSC
+```
+
+| Contract | Instances | Deployed by | Lifetime | Upgradeable |
+|---|---|---|---|---|
+| **BBSC** | One per election attempt | DSC (CREATE2) | Permanent public record | **No.** The record must be immutable. |
+| **SAC** | One or more per DSC (each serves a batch of voters) | DSC | Reused across elections | No (**Proposed**: deploy a new version instead) |
+| **PSC** | One per DSC, with per-election budgets inside ([ADR-0026](../docs/adr/0026-erc4337-infrastructure.md)) | DSC | Reused across elections | No (**Proposed**) |
+| **DSC** | One per scope: organization, election or operator ([ADR-0011](../docs/adr/0011-configurable-deployer-scope.md)) | Its owners | Long-lived | The logic is a Safe module the owners can swap; the funds stay in the Safe ([ADR-0023](../docs/adr/0023-dsc-safe-module-budgeted-operator.md)) |
+| EntryPoint | One per chain (external) | Canonical deployment; on permissioned chains, the operator | — | — |
+
+## 2. BBSC: Bulletin Board Smart Contract
+
+**Role.** The authoritative, public record of one election attempt ([P2](../docs/overview.md#10-design-principles)). Everything needed to verify the election is stored here or referenced from here by hash.
+
+### 2.1 State
+| Group | Contents | Written |
+|---|---|---|
+| **Configuration** | Election reference (`keccak256(core_instance_id, election_id, attempt)`), name, start/end time, ballot type `id` + `params_hash` (params as BlobRef), tally width, re-voting policy, storage strategy, protocol version, TFHE-rs version + parameter set, DKG `backend_id`, `ZkComputeLoad`, `report_invalid`, WASM artifact digests, operator address, DSC address, registered SACs, **verifier set + k** ([ADR-0018](../docs/adr/0018-tally-attestations-before-decryption.md)) | At deployment; frozen at unlock |
+| **Eligibility** | `eligibility_root`, leaf-list BlobRef, voter and authority counts | At deployment |
+| **Key holders** | Ordered party list (authority leaves + Core operator), *t* | At deployment |
+| **Keys** | BlobRefs for EK, EvK, CRS; VKᵢ; DKG transcript hash | Starting |
+| **DKG transcript** | Messages `(round, from, to, BlobRef)` | Starting |
+| **Ballots** | Records `(leaf, BlobRef/payload hash, block, status)`; per-leaf latest index; counters | InProgress (status also later) |
+| **Tally** | Counted-ballot list (hash + BlobRef), cipher-tally BlobRef | Finishing |
+| **Attestations** | Verifier attestations per `tally_hash`; decryption-window flag and deadline | Finishing |
+| **Decryption** | Partials `(party, BlobRef, status)` | Finishing |
+| **Result** | Result bytes + hash | Finishing → Finished |
+| **Phase** | See §2.2 | Every transition |
+
+### 2.2 Phases
+The BBSC mirrors the attempt's state ([overview §8](../docs/overview.md#8-election-life-cycle)) in its own phase machine. Phases only move forward.
+
+| BBSC phase | Core state | Entered by |
+|---|---|---|
+| `Locked` | Starting | Deployment |
+| `Open` | InProgress | `unlock()` by the operator, once keys are published |
+| `Closed` | Stopped | `stop()` (early stop) or `close()` (once `block.timestamp ≥ end`), both **operator only** ([ADR-0022](../docs/adr/0022-transition-permissions.md)). Ballots after `end` are rejected even before `close()`. |
+| `Tallying` | Finishing | `postTally()` by the operator, after every ballot has a verification status. Inside this phase the **decryption window** opens only after *k* verifier attestations for the posted tally. |
+| `Finished` | Finished | `postResult()` by the operator |
+| `Cancelled` | Cancelled | `cancel()` by the operator from `Locked` or `Open` only, never after voting ends ([ADR-0022](../docs/adr/0022-transition-permissions.md)) |
+| `Failed` | Failed | `fail()` by the operator from `Tallying` after the attestation or decryption deadline ([ADR-0022](../docs/adr/0022-transition-permissions.md)) |
+
+### 2.3 Functions (conceptual)
+| Function | Caller | Phase | Effect |
+|---|---|---|---|
+| `initialize(config)` | DSC | — | Sets configuration, eligibility and key holders; phase `Locked` |
+| `postDkgMessage(round, to, data)` | Key holders (authorities via SAC, Core via operator) | `Locked` | Appends a transcript message |
+| `publishKeys(ek, evk, crs, vks, transcriptHash)` | Operator | `Locked` | Records key BlobRefs |
+| `unlock()` | Operator | `Locked → Open` | Requires keys published |
+| `submitBallot(leaf, data)` | Registered SAC | `Open`, inside window | Records a ballot per the re-voting policy; under `single` a new ballot is accepted only if all earlier ones of the leaf were rejected ([ADR-0024](../docs/adr/0024-ballot-rejection-and-invalid-count.md)) |
+| `submitBallotDirect(weight, proof, data)` | EOA voter | `Open`, inside window | Verifies `leaf(voter, EOA, msg.sender, weight)`, then the same as above |
+| `postVerification(indices, statuses)` | Operator | `Open`, `Closed` | Sets `verified` / `rejected(reason)` |
+| `stop()` / `close()` | Operator | `Open → Closed` | Stops accepting ballots |
+| `postTally(countedList, cipherTally)` | Operator | `Closed → Tallying` | Requires no pending ballot |
+| `attestTally(tallyHash)` | Registered verifier (never the operator) | `Tallying` | Records an attestation for the posted tally; *k* distinct ones open the decryption window |
+| `postPartialDecryption(data)` | Key holders (authorities via SAC) | `Tallying`, window open | Appends a partial |
+| `postPartialVerification(party, valid)` | Operator | `Tallying` | Records the verification result |
+| `postResult(result)` | Operator | `Tallying → Finished` | Requires ≥ *t* valid partials |
+| `cancel()` / `fail(reason)` | Operator | see §2.2 | Terminal |
+
+Every function emits an event carrying everything an indexer needs, including the data itself when the strategy is `calldata` ([data formats §4](../docs/protocols/data-formats.md#4-large-data-and-blob-references)).
+
+### 2.4 Invariants
+- No ballot is accepted outside `[start, end)` or outside phase `Open`.
+- Configuration, eligibility and key-holder data never change after `unlock()`.
+- At most one ballot per leaf is *counted*: under `single` a further ballot is accepted only after rejections; under `last_counts` earlier ones are marked superseded and the latest verified one counts ([ADR-0012](../docs/adr/0012-configurable-revoting-policy.md), [ADR-0024](../docs/adr/0024-ballot-rejection-and-invalid-count.md)).
+- No partial decryption is accepted before *k* distinct verifiers have attested to the currently posted tally hash.
+- `postResult` requires at least *t* partials marked valid.
+- The ballot type, storage strategy and WASM digests cannot be changed by anyone, the operator included, once ballots can be cast.
+
+## 3. SAC: Smart Account Contract
+
+**Role.** An ERC-4337 account shared by a batch of aided voters (and authorities). It authenticates each UserOp with eligibility data instead of a single owner key.
+
+**State.** Owner (its DSC); `roots[bbsc] → eligibility_root`, registered by the DSC per election; **Proposed** `eligible[leaf]` cache.
+
+**`validateUserOp`** MUST check, in order ([ballot submission §2.2](../docs/protocols/ballot-submission.md#22-what-each-contract-must-check)):
+1. decode `signature` = `(role, kind, credential, weight, merkle_proof, sig)` and compute the leaf;
+2. Merkle proof of the leaf against `roots[target BBSC]`;
+3. `sig` over `userOpHash`: P-256 raw or WebAuthn (precompile when available, Solidity fallback), or secp256k1;
+4. `callData` is `execute(BBSC, f(leaf, …))`, where `f` is `submitBallot` for voters, or an authority function for authorities, **with the same leaf**;
+5. the nonce key equals `uint192(keccak256(leaf))` (2D nonces let many voters share the account).
+
+**`execute`** only accepts calls from the EntryPoint, to a registered BBSC, with the allowed selectors. The SAC can never send value or call anything else, so it cannot be drained ([security model T12](../docs/security-model.md#4-threats-and-mitigations)).
+
+**ERC-7562 notes.** Validation reads only the SAC's own storage and precompiles. A shared sender submits many UserOps concurrently, and bundlers limit unstaked senders, so the SAC SHOULD be **staked** at the EntryPoint. Voters are spread over SACs of a batch size set by benchmarks ([ADR-0026](../docs/adr/0026-erc4337-infrastructure.md)).
+
+## 4. PSC: Paymaster Smart Contract
+
+**Role.** Sponsors gas for authenticated UserOps of its DSC's SACs.
+
+- **`validatePaymasterUserOp`:** the sender is one of the DSC's SACs; the target is an active BBSC with a sponsorship budget; the per-election budget and per-leaf submission limit are not exceeded.
+- **`postOp`:** charges the actual cost to the election's budget.
+- **Funding:** the DSC deposits to the EntryPoint on the PSC's behalf and can withdraw the remainder. The PSC keeps per-election and per-leaf accounting in its own storage, so it MUST be **staked** (ERC-7562).
+
+## 5. DSC: Deployer Smart Contract
+
+**Role.** Deploys and configures the other contracts and pays the PSC. The funds are held by a **Safe** multisig owned by the DSC owners, and the DSC logic is a **Safe module** that the owners can replace ([ADR-0023](../docs/adr/0023-dsc-safe-module-budgeted-operator.md)).
+
+| Capability | Who ([ADR-0023](../docs/adr/0023-dsc-safe-module-budgeted-operator.md)) |
+|---|---|
+| Change owners / threshold, withdraw funds, approve per-election budgets, replace the module, revoke the operator | **Owners** (Safe multisig, M-of-N) |
+| Deploy BBSC/SAC/PSC with CREATE2, register election roots on SACs, fund the PSC deposit within an approved budget | **Operator** (Core-API) |
+
+- **Deterministic addresses:** CREATE2 lets Core-API know the BBSC address before deployment, which ballot metadata and DKG session IDs need.
+- **Batching:** deploy + initialize + register + fund in one transaction.
+- **Fee check:** at Starting, Core-API compares its fee estimate with the DSC balance and approved budget ([overview §8.3](../docs/overview.md#83-starting)).
+- **Budgets first:** an election can start only after the owners have approved a budget that covers Core's fee estimate.
+
+## 6. Deployment at Starting
+
+```mermaid
+sequenceDiagram
+    participant C as Core-API (operator)
+    participant D as DSC
+    participant B as BBSC
+    participant S as SAC
+    participant P as PSC
+    participant E as EntryPoint
+    C->>D: deployElection(config, root, parties, budget) — one batched tx
+    D->>B: CREATE2 + initialize (phase Locked)
+    D->>S: register roots[BBSC] (deploy new SAC if needed)
+    D->>P: activate BBSC with budget
+    D->>E: depositTo(PSC)
+    Note over B: DKG runs (see key generation)
+    C->>B: publishKeys(...)
+    C->>B: unlock() → Open
+```
+
+## 7. Deployment targets
+
+| Target | Notes |
+|---|---|
+| Public L2 | Canonical EntryPoint and public bundlers available; P-256 precompile (RIP-7212) on many rollups |
+| Public L1 | P-256 precompile via EIP-7951; high gas, so prefer the `offchain` storage strategy for large data |
+| Permissioned EVM | Operator deploys the EntryPoint and runs a bundler; P-256 may need the Solidity fallback; check EVM version compatibility |
+| No-chain | No contracts; Core-API's DB board takes the BBSC's role ([data formats §6](../docs/protocols/data-formats.md#6-no-chain-board-entries)) |
+
+## 8. Gas and storage
+- Storage strategy dominates cost ([ADR-0009](../docs/adr/0009-configurable-ballot-data-storage.md)). `calldata` pays for the bytes once and keeps only 32-byte hashes in storage; `storage` pays for every 32-byte word; `offchain` pays only for the reference.
+- Merkle verification costs about `log₂(N)` hashes. The **Proposed** eligibility cache makes re-votes cheaper.
+- P-256 verification costs a few thousand gas with a precompile but hundreds of thousands with the Solidity fallback, and WebAuthn adds parsing on top. Fee estimation must use the target chain's real numbers.
+- Verification flags are posted in **batches**.
+
+## 9. Repository layout and conventions (Proposed)
+```
+contracts/
+  src/BulletinBoard.sol      BBSC
+  src/SmartAccount.sol       SAC
+  src/Paymaster.sol          PSC
+  src/Deployer.sol           DSC
+  src/interfaces/  src/libraries/
+  test/                      forge tests (incl. cross-implementation vectors from Rust)
+  script/                    deployment scripts
+```
+- Dependencies (**Proposed**): ERC-4337 reference account/paymaster base contracts; OpenZeppelin (`MerkleProof`, P-256/WebAuthn verification, `Create2`).
+- Every external function, event and error carries **NatSpec** (`@notice`, `@dev`, `@param`, `@return`); `forge doc` generates the reference.
+- The `Counter` example contract, script and test are to be removed.
+
+## 10. Open questions
+Deferred to implementation:
+- ❓ SAC batch size (benchmark).
+- ❓ Solidity version and EntryPoint version(s) to support.
+- ❓ How verifiers submit attestations (**Proposed:** their own accounts) and the attestation deadline.

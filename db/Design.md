@@ -1,0 +1,472 @@
+# Core DB — Design
+
+> **Status:** 📐 Designed. The existing `init.sql` is the **legacy** prototype schema (§7). · **Scope:** Core-API's PostgreSQL schema, the life cycle of its rows, retention and migrations · **Last updated:** 2026-10-11
+>
+> Read [docs/overview.md](../docs/overview.md) first. Once migrations exist they become the reference: every table and column carries a SQL `COMMENT ON` matching this document, and this document is updated in the same merge request as the migration.
+
+---
+
+## 1. Principles
+
+- **No PII** ([P1](../docs/overview.md#10-design-principles)). The only identifiers of people are opaque external IDs from the Interface; no column may hold names, emails, phone numbers or national IDs.
+- **Chain first** ([P2](../docs/overview.md#10-design-principles)). Tables fall into two classes:
+  - **Core-owned:** state that exists only in Core, such as configuration before deployment, registrations, API keys, Core's key share, the outbox and job state. It must be backed up.
+  - **Mirror:** copies of on-chain data (contracts, ballots, DKG messages, tally, partials, results) that the indexer can **rebuild from the chain**. In no-chain mode, `board_entry` is the bulletin board itself and is Core-owned.
+- **Secrets are encrypted or hashed.** Core's DSK share is envelope-encrypted; API keys are stored as hashes.
+- **IDs:** UUID primary keys (**Proposed:** v7). On-chain values are stored as raw `bytea`: addresses 20 bytes, hashes 32 bytes.
+
+## 2. Entity-relationship overview
+
+**Tenancy, configuration and eligibility:**
+
+```mermaid
+erDiagram
+    organization ||--o{ election : owns
+    organization ||--o{ deployer : owns
+    deployer ||--o{ election : funds
+    deployer ||--o{ contract : deploys
+    election ||--|{ election_attempt : "runs as"
+    election ||--o{ participant : lists
+    election_attempt ||--o{ eligibility : commits
+    participant ||--o{ eligibility : "appears in"
+    election_attempt ||--o{ attempt_contract : uses
+    contract ||--o{ attempt_contract : "used by"
+    participant ||--o{ api_key : holds
+    election_attempt ||--o{ api_key : issues
+    participant ||--o{ registration_token : "registers with"
+```
+
+**Protocol data of one attempt:**
+
+```mermaid
+erDiagram
+    election_attempt ||--o{ ballot : receives
+    election_attempt ||--o| dkg_session : "keys via"
+    dkg_session ||--o{ dkg_message : exchanges
+    election_attempt ||--o{ key_material : holds
+    election_attempt ||--o| tally : "sums into"
+    election_attempt ||--o{ partial_decryption : "decrypted by"
+    election_attempt ||--o| result : publishes
+    election_attempt ||--o{ chain_tx : sends
+    election_attempt ||--o{ board_entry : "logs (no-chain)"
+    election_attempt ||--o{ state_transition : audits
+    election_attempt ||--o{ tally_attestation : "attested by"
+```
+
+Also: `ballot.participant_id → participant`. `indexer_cursor` and `wasm_artifact` stand alone.
+
+## 3. Enumerated types
+
+| Type | Values |
+|---|---|
+| `deployer_scope` | `organization`, `election`, `operator` |
+| `deployment_target` | `evm`, `none` |
+| `revote_policy` | `single`, `last_counts` |
+| `storage_strategy` | `calldata`, `storage`, `offchain` |
+| `attempt_state` | `ready`, `starting`, `in_progress`, `stopped`, `finishing`, `finished`, `cancelled`, `failed` |
+| `participant_role` | `voter`, `authority` |
+| `credential_kind` | `p256`, `secp256k1`, `eoa` |
+| `contract_kind` | `bbsc`, `sac`, `psc` |
+| `ballot_source` | `core_bundler`, `external` |
+| `ballot_status` | `staged`, `submitted`, `on_chain`, `verified`, `rejected`, `superseded`, `failed` |
+| `dkg_status` | `open`, `completed`, `aborted` |
+| `key_kind` | `ek`, `evk`, `crs`, `vk`, `core_dsk_share` |
+| `partial_status` | `posted`, `valid`, `invalid` |
+| `tx_status` | `pending`, `sent`, `mined`, `confirmed`, `failed`, `replaced` |
+
+A `BlobRef` column (`jsonb`) holds `{strategy, hash, size, uri, locator}` as in [data formats §4](../docs/protocols/data-formats.md#4-large-data-and-blob-references).
+
+## 4. Tables
+
+### 4.1 `organization` (Core-owned)
+A tenant: the organization an election belongs to ([ADR-0011](../docs/adr/0011-configurable-deployer-scope.md)).
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `id` | uuid | no | Primary key |
+| `external_id` | text | no | Opaque organization ID from the Interface; unique |
+| `created_at`, `updated_at` | timestamptz | no | Timestamps |
+
+**Life cycle:** created by the Interface before its first election; never deleted while elections reference it.
+
+### 4.2 `deployer` (Core-owned, address mirrored)
+A DSC and its scope.
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `id` | uuid | no | Primary key |
+| `organization_id` | uuid → organization | yes | Owner organization; null for `operator` scope |
+| `scope` | deployer_scope | no | Organization, election or operator |
+| `chain_id` | bigint | no | Chain where it lives |
+| `address` | bytea(20) | no | DSC address; unique with `chain_id` |
+| `multisig` | jsonb | yes | Owners (addresses) and threshold, as configured on chain |
+| `created_at` | timestamptz | no | |
+
+**Life cycle:** registered in Ready (or earlier for organization/operator scopes). Its balance is read live from the chain, not stored.
+
+### 4.3 `election` (Core-owned)
+The stable identity and configuration of an election across attempts.
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `id` | uuid | no | Primary key; part of registration messages |
+| `organization_id` | uuid → organization | no | Tenant |
+| `external_id` | text | no | Opaque ID from the Interface; unique per organization |
+| `name` | text | no | Election title (published on the BBSC) |
+| `ballot_type` | text | no | Ballot type `id`, e.g. `multi_choice/v1` ([ballot types](../docs/protocols/ballot-types.md)) |
+| `ballot_params` | jsonb | no | Ballot type parameters (candidates, groups, weighting, …) |
+| `start_at`, `end_at` | timestamptz | no | Voting window |
+| `threshold` | smallint | no | *t*; `CHECK (threshold >= 2)` |
+| `revote_policy` | revote_policy | no | [ADR-0012](../docs/adr/0012-configurable-revoting-policy.md) |
+| `storage_strategy` | storage_strategy | no | [ADR-0009](../docs/adr/0009-configurable-ballot-data-storage.md) |
+| `verifier_set` | jsonb | no | Addresses of the tally verifiers; must not include Core's operator ([ADR-0018](../docs/adr/0018-tally-attestations-before-decryption.md)) |
+| `attestations_required` | smallint | no | *k*; `CHECK (attestations_required >= 1)` |
+| `report_invalid` | boolean | no | Whether the result includes the invalid-ballot count ([ADR-0024](../docs/adr/0024-ballot-rejection-and-invalid-count.md)) |
+| `mapping_retention_days` | integer | no | Days after Finished before the identity mapping is erased; 0 = at Finished ([ADR-0021](../docs/adr/0021-credential-lifecycle.md)) |
+| `target` | deployment_target | no | `evm` or `none` (no-chain mode) |
+| `chain_id` | bigint | yes | Required when `target = evm` |
+| `deployer_id` | uuid → deployer | yes | DSC funding it; required when `target = evm` |
+| `current_attempt_id` | uuid → election_attempt | yes | The latest attempt |
+| `created_at`, `updated_at` | timestamptz | no | |
+
+**Life cycle:** created with attempt 1 in Ready. Editable only while the current attempt is in Ready.
+
+### 4.4 `election_attempt` (Core-owned state + mirrored references)
+One run of an election ([ADR-0013](../docs/adr/0013-election-attempts-and-terminal-states.md)).
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `id` | uuid | no | Primary key |
+| `election_id` | uuid → election | no | Parent |
+| `attempt_no` | integer | no | 1, 2, …; unique with `election_id` |
+| `state` | attempt_state | no | Current state |
+| `bbsc_address` | bytea(20) | yes | Set when deployed (known in advance via CREATE2) |
+| `eligibility_root` | bytea(32) | yes | Set when participants are frozen at Starting |
+| `leaf_list_ref` | jsonb (BlobRef) | yes | Published leaf list |
+| `tally_width` | smallint | yes | *W* computed at Starting ([ballot types §1.2](../docs/protocols/ballot-types.md#12-widening-and-overflow)) |
+| `wasm_pins` | jsonb | yes | Module → SHA-256 digests recorded on the BBSC |
+| `protocol_version`, `tfhe_version`, `tfhe_params` | text | yes | Versions recorded on the BBSC |
+| `failure_reason` | text | yes | For `failed` and for returns from Starting to Ready |
+| `registrations_reset` | boolean | no | For attempts after the first: whether the Interface asked to reset registrations ([ADR-0021](../docs/adr/0021-credential-lifecycle.md)) |
+| `state_changed_at`, `created_at`, `updated_at` | timestamptz | no | |
+
+**Life cycle:** created in Ready; moves through the states. Terminal attempts are kept forever (small, and part of the audit history).
+
+### 4.5 `participant` (Core-owned)
+A voter or authority of an election, by opaque ID, with their credential.
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `id` | uuid | no | Primary key |
+| `election_id` | uuid → election | no | Election |
+| `external_id` | text | no | Opaque voter/authority ID from the Interface; unique with `(election_id, role)` |
+| `role` | participant_role | no | Voter or authority |
+| `weight` | bigint | no | Default 1; used by weighted ballot types; 0 for authorities |
+| `credential_kind` | credential_kind | yes | Null until registered |
+| `credential` | bytea | yes | SPK (64 B) or address (20 B); unique per election when not null |
+| `pop` | bytea | yes | Proof of possession that was verified |
+| `registered_at` | timestamptz | yes | Last registration time |
+| `party_index` | smallint | yes | Authorities only: index in the key-holder list |
+| `created_at`, `updated_at` | timestamptz | no | |
+
+**Life cycle:**
+- Rows are created and removed by the Interface while the current attempt is in Ready. Credentials are set and replaced during Ready.
+- Participants without a credential at Starting are simply not included in `eligibility`.
+- When a new attempt opens with `registrations_reset = true`, `credential_kind`, `credential`, `pop` and `registered_at` are cleared. Otherwise they carry over and remain replaceable during Ready ([ADR-0021](../docs/adr/0021-credential-lifecycle.md)).
+- After Finished plus `election.mapping_retention_days`, the Cleanup worker clears `credential`, `pop` and `registered_at`, and replaces `external_id` with a random placeholder, so the link between person and credential is gone ([ADR-0021](../docs/adr/0021-credential-lifecycle.md)).
+
+### 4.6 `eligibility` (Core-owned; root mirrored)
+Each included participant's leaf and Merkle proof for one attempt ([eligibility](../docs/protocols/eligibility.md)).
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `attempt_id` | uuid → election_attempt | no | Primary key, part 1 |
+| `participant_id` | uuid → participant | no | Primary key, part 2 |
+| `leaf` | bytea(32) | no | Leaf hash; unique per attempt |
+| `leaf_index` | integer | no | Position in the sorted leaf list |
+| `proof` | bytea[] | no | Sibling hashes |
+| `created_at` | timestamptz | no | |
+
+**Life cycle:** written once, when participants are frozen at Starting; never updated.
+
+### 4.7 `contract` and `attempt_contract` (mirror)
+Deployed BBSC/SAC/PSC contracts, and which attempts use which reusable contract.
+
+| `contract` column | Type | Null | Meaning |
+|---|---|---|---|
+| `id` | uuid | no | Primary key |
+| `deployer_id` | uuid → deployer | no | Deploying DSC |
+| `kind` | contract_kind | no | BBSC, SAC or PSC |
+| `chain_id`, `address` | bigint, bytea(20) | no | Unique together |
+| `version` | text | no | Contract version |
+| `deploy_tx` | bytea(32) | yes | Deployment transaction |
+| `deployed_block` | bigint | yes | |
+| `created_at` | timestamptz | no | |
+
+`attempt_contract(attempt_id → election_attempt, contract_id → contract)` links an attempt to its BBSC and to the SACs/PSC it uses. Its primary key is both columns.
+
+**Life cycle:** inserted when deployments confirm (Starting); never deleted.
+
+### 4.8 `ballot` (mirror, plus staging)
+Every ballot of an attempt, from staging through verification ([ballot submission](../docs/protocols/ballot-submission.md)).
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `id` | uuid | no | Primary key |
+| `attempt_id` | uuid → election_attempt | no | Attempt |
+| `leaf` | bytea(32) | no | Submitting credential's leaf |
+| `participant_id` | uuid → participant | yes | Resolved from `leaf` |
+| `board_index` | bigint | yes | Index on the BBSC; unique per attempt when set |
+| `payload_hash` | bytea(32) | no | keccak256 of the ballot bytes |
+| `payload` | bytea | yes | Cached ballot bytes (purgeable once on chain or DA) |
+| `payload_ref` | jsonb (BlobRef) | yes | Where the bytes live |
+| `source` | ballot_source | no | Through Core's bundler or external (self-pay / other bundler) |
+| `status` | ballot_status | no | See below |
+| `reject_reason` | text | yes | For `rejected` / `failed` |
+| `user_op_hash` | bytea(32) | yes | Aided path |
+| `tx_hash`, `block_number`, `log_index` | bytea(32), bigint, integer | yes | Inclusion |
+| `verification_tx_id` | uuid → chain_tx | yes | Transaction that posted the flag |
+| `created_at`, `updated_at` | timestamptz | no | |
+
+**Status flow:** `staged → submitted → on_chain → verified | rejected`. With `last_counts`, an older ballot becomes `superseded`. `failed` means it never reached the chain. External ballots start at `on_chain`.
+
+**Indexes:** `(attempt_id, status)` for the verifier; `(attempt_id, leaf)` for re-voting.
+
+**Life cycle:** InProgress and Stopped. `staged` / `failed` rows of a Cancelled attempt are deleted.
+
+### 4.9 `dkg_session` and `dkg_message` (mirror, plus coordinator state)
+DKG sessions and their transcript ([key generation](../docs/protocols/key-generation.md)).
+
+| `dkg_session` column | Type | Null | Meaning |
+|---|---|---|---|
+| `id` | uuid | no | Primary key |
+| `attempt_id` | uuid → election_attempt | no | Unique: one session per attempt (a retry within Starting replaces it) |
+| `session_id` | bytea(32) | no | On-chain session ID |
+| `backend` | text | no | DKG backend ID |
+| `round` | integer | no | Current round |
+| `round_deadline` | timestamptz | yes | |
+| `status` | dkg_status | no | |
+| `transcript_hash` | bytea(32) | yes | Final transcript hash |
+| `blame` | jsonb | yes | Misbehaving parties, if aborted |
+| `created_at`, `updated_at` | timestamptz | no | |
+
+| `dkg_message` column | Type | Null | Meaning |
+|---|---|---|---|
+| `id` | uuid | no | Primary key |
+| `session_id` | uuid → dkg_session | no | Session |
+| `round` | integer | no | Round |
+| `from_party` | smallint | no | Sender index |
+| `to_party` | smallint | yes | Recipient index; null = broadcast |
+| `payload_hash` | bytea(32) | no | |
+| `payload_ref` | jsonb (BlobRef) | no | |
+| `tx_hash`, `block_number` | bytea(32), bigint | yes | Inclusion |
+| `created_at` | timestamptz | no | |
+
+Unique: `(session_id, round, from_party, to_party)`. **Life cycle:** Starting only.
+
+### 4.10 `key_material` (mirror for public keys; Core-owned for the share)
+References to the public keys and Core's own encrypted share.
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `id` | uuid | no | Primary key |
+| `attempt_id` | uuid → election_attempt | no | Attempt |
+| `kind` | key_kind | no | EK, EvK, CRS, VKᵢ, or Core's DSK share |
+| `party_index` | smallint | yes | For `vk` and `core_dsk_share` |
+| `hash` | bytea(32) | no | Hash recorded on the BBSC (for the share: hash of its ciphertext) |
+| `ref` | jsonb (BlobRef) | yes | Public objects' location |
+| `data` | bytea | yes | Cached public object, or the **envelope-encrypted** share |
+| `kek_id` | text | yes | Which key-encryption key sealed the share |
+| `destroyed_at` | timestamptz | yes | When the share was crypto-shredded |
+| `created_at` | timestamptz | no | |
+
+**Life cycle:**
+- Written at the end of the DKG (Starting).
+- The `core_dsk_share` row's `data` is set to NULL and `destroyed_at` is set when the attempt reaches Finished, Cancelled or Failed.
+- Cached public objects (`data` for EK/EvK/CRS) may be purged at any time and re-fetched by `ref`.
+
+### 4.11 `tally`, `partial_decryption`, `result` (mirror)
+
+| `tally` column | Type | Null | Meaning |
+|---|---|---|---|
+| `attempt_id` | uuid → election_attempt | no | Primary key |
+| `counted_list_hash` | bytea(32) | no | Hash of the counted-ballot index list |
+| `counted_count` | integer | no | Number of counted ballots |
+| `cipher_tally_hash` | bytea(32) | no | |
+| `cipher_tally_ref` | jsonb (BlobRef) | no | |
+| `computed_at` | timestamptz | no | |
+| `posted_tx_id` | uuid → chain_tx | yes | |
+
+| `partial_decryption` column | Type | Null | Meaning |
+|---|---|---|---|
+| `id` | uuid | no | Primary key |
+| `attempt_id` | uuid → election_attempt | no | Unique with `party_index` |
+| `party_index` | smallint | no | Key holder |
+| `share_hash` | bytea(32) | no | Hash of share + proof |
+| `share_ref` | jsonb (BlobRef) | no | |
+| `status` | partial_status | no | Posted, then valid/invalid after Core's check |
+| `tx_hash` | bytea(32) | yes | |
+| `created_at`, `updated_at` | timestamptz | no | |
+
+| `result` column | Type | Null | Meaning |
+|---|---|---|---|
+| `attempt_id` | uuid → election_attempt | no | Primary key |
+| `result` | jsonb | no | Decoded result per ballot type |
+| `result_hash` | bytea(32) | no | Hash posted on the BBSC |
+| `posted_tx_id` | uuid → chain_tx | yes | |
+| `created_at` | timestamptz | no | |
+
+**Life cycle:** Finishing; kept forever.
+
+### 4.12 `chain_tx` (Core-owned) — transaction outbox
+Every transaction Core sends, so work survives crashes and nonces stay consistent.
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `id` | uuid | no | Primary key |
+| `chain_id` | bigint | no | |
+| `attempt_id` | uuid → election_attempt | yes | Related attempt, if any |
+| `purpose` | text | no | e.g. `deploy_election`, `post_verification`, `post_tally` |
+| `from_address`, `to_address` | bytea(20) | no | Operator account; target |
+| `calldata` | bytea | no | |
+| `value` | numeric | no | Native value (usually 0) |
+| `nonce` | bigint | yes | Assigned when sent; unique with `(chain_id, from_address)` |
+| `gas` | jsonb | yes | Limits and fees used, including bumps |
+| `status` | tx_status | no | |
+| `tx_hash` | bytea(32) | yes | Latest hash |
+| `tries` | integer | no | Send attempts |
+| `last_error` | text | yes | |
+| `created_at`, `updated_at` | timestamptz | no | |
+
+**Life cycle:** enqueued inside the transition's DB transaction; finished rows kept for audit (pruning policy deferred to implementation).
+
+### 4.13 `indexer_cursor` (Core-owned)
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `chain_id`, `contract_address` | bigint, bytea(20) | no | Primary key |
+| `last_block` | bigint | no | Last fully processed block |
+| `last_block_hash` | bytea(32) | no | For reorg detection |
+| `updated_at` | timestamptz | no | |
+
+### 4.14 `api_key` (Core-owned)
+Time-limited bundler API keys ([ballot submission §2.3](../docs/protocols/ballot-submission.md#23-bundler-api-keys)).
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `id` | uuid | no | Primary key |
+| `attempt_id` | uuid → election_attempt | no | Scope: attempt |
+| `participant_id` | uuid → participant | no | Scope: credential holder |
+| `key_hash` | bytea(32) | no | Hash of the key; the key itself is never stored |
+| `expires_at` | timestamptz | no | |
+| `revoked_at` | timestamptz | yes | |
+| `last_used_at` | timestamptz | yes | |
+| `created_at` | timestamptz | no | |
+
+**Life cycle:** InProgress; all revoked at the attempt's terminal state; deleted after expiry (grace period deferred to implementation).
+
+### 4.15 `wasm_artifact` (Core-owned)
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `id` | uuid | no | Primary key |
+| `module` | text | no | `signing`, `dkg`, `encryption`, `decryption` |
+| `version` | text | no | Release version |
+| `file` | text | no | Artifact file name |
+| `sha256` | bytea(32) | no | Digest pinned on BBSCs and used for SRI |
+| `size` | bigint | no | |
+| `published_at` | timestamptz | no | |
+
+Unique: `(module, version, file)`.
+
+### 4.16 `board_entry` (Core-owned; no-chain mode only)
+The bulletin board itself when `target = none` ([data formats §6](../docs/protocols/data-formats.md#6-no-chain-board-entries)).
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `attempt_id` | uuid → election_attempt | no | Primary key, part 1 |
+| `seq` | bigint | no | Primary key, part 2 |
+| `prev_hash` | bytea(32) | no | Previous entry hash |
+| `kind` | text | no | Event kind |
+| `payload` | bytea | no | ABI-encoded event fields |
+| `created_at` | timestamptz | no | Core's timestamp (part of the hash) |
+| `entry_hash` | bytea(32) | no | |
+| `signature` | bytea | no | Core operator signature |
+
+**Append-only:** no updates or deletes. **Proposed:** enforced by a trigger and by DB permissions.
+
+### 4.17 `state_transition` (Core-owned) — audit trail
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `id` | bigserial | no | Primary key |
+| `attempt_id` | uuid → election_attempt | no | |
+| `from_state`, `to_state` | attempt_state | no | |
+| `actor` | text | no | `interface`, `scheduler` or `core` |
+| `reason` | text | yes | e.g. `funds_insufficient`, `dkg_aborted`, `threshold_not_reached` |
+| `request_id` | text | yes | Correlates with the Main API request |
+| `chain_tx_id` | uuid → chain_tx | yes | On-chain transition, if any |
+| `created_at` | timestamptz | no | |
+
+**Append-only;** kept forever.
+
+### 4.18 `registration_token` (Core-owned)
+One-time tokens for direct registration, e.g. from `rayshomar-cli` ([ADR-0030](../docs/adr/0030-cli-registration-tokens.md)).
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `id` | uuid | no | Primary key |
+| `participant_id` | uuid → participant | no | The participant the token registers |
+| `token_hash` | bytea(32) | no | Hash of the token; the token itself is never stored |
+| `expires_at` | timestamptz | no | |
+| `used_at` | timestamptz | yes | Set on first (and only) use |
+| `created_at` | timestamptz | no | |
+
+**Life cycle:** issued by the Interface while the attempt is in Ready; consumed once; deleted after expiry.
+
+### 4.19 `tally_attestation` (mirror)
+Verifier attestations of the cipher tally ([ADR-0018](../docs/adr/0018-tally-attestations-before-decryption.md)).
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `attempt_id` | uuid → election_attempt | no | Primary key, part 1 |
+| `verifier` | bytea(20) | no | Primary key, part 2: verifier address |
+| `tally_hash` | bytea(32) | no | The attested cipher-tally hash |
+| `tx_hash` | bytea(32) | no | Attestation transaction |
+| `block_number` | bigint | no | |
+| `created_at` | timestamptz | no | |
+
+**Life cycle:** Finishing; kept forever.
+
+## 5. Data across the life cycle
+
+| State | Created | Updated | Deleted / destroyed |
+|---|---|---|---|
+| Ready | organization, deployer, election, election_attempt, participant, registration_token | participant credentials, election config | participants removed by the Interface; credentials cleared on a reset |
+| Starting | eligibility, contract, attempt_contract, dkg_session, dkg_message, key_material, chain_tx | election_attempt (root, BBSC, pins, versions) | dkg_session replaced on retry |
+| InProgress | ballot, api_key, chain_tx | ballot status | — |
+| Stopped | chain_tx | ballot status | — |
+| Finishing | tally, tally_attestation, partial_decryption, result, chain_tx | partial status | — |
+| Finished | — | — | Core's DSK share destroyed; API keys revoked; cached payloads purgeable; identity mapping erased after the retention period |
+| Cancelled / Failed | — | — | Core's DSK share destroyed; API keys revoked; never-published (`staged` / `failed`) ballots deleted |
+
+Every transition also appends to `state_transition`.
+
+**Retention:**
+- Public data (everything mirrored from chain) MAY be purged and re-indexed at any time.
+- Core-owned audit data (`state_transition`, `chain_tx`, `board_entry`) is kept.
+- The `external_id ↔ credential` mapping in `participant` is erased after the election's `mapping_retention_days` ([ADR-0021](../docs/adr/0021-credential-lifecycle.md), [security model T13](../docs/security-model.md#4-threats-and-mitigations)).
+
+## 6. Migrations
+- Migrations live in `db/migrations/` and are managed with **sqlx** (`sqlx migrate add -r <name>` creates reversible up/down files; `sqlx migrate run` applies them). Core-API MAY also run them at startup with `sqlx::migrate!`.
+- Every `CREATE TABLE` / `ALTER` is accompanied by `COMMENT ON TABLE` / `COMMENT ON COLUMN` matching §4, so `\d+` in `psql` shows the documentation.
+- Compile-time-checked queries (`sqlx::query!`) need a database or offline metadata: run `cargo sqlx prepare` and commit the `.sqlx/` directory so builds work without a live DB.
+- A migration that changes a table MUST update this document in the same merge request.
+
+## 7. Legacy schema
+[`init.sql`](init.sql) is the prototype's schema. Its `election` table holds the full `secret_key`; that is incompatible with [P3](../docs/overview.md#10-design-principles) and is not carried over. `init.sql` stays only for the legacy prototype and integration test, and will be removed when the first migration lands.
+
+## 8. Open questions
+Deferred to implementation:
+- ❓ Pruning policy for `chain_tx`; grace period for expired `api_key` and `registration_token` rows.
+- ❓ Whether `board_entry` is also used as a local journal in EVM mode.
