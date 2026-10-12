@@ -1,8 +1,8 @@
 # Ballot Types
 
-> **Status:** 📐 Designed · **Scope:** encoding, validity and tally of ballots; shared by WASM modules, Core-API and the CLI · **Last updated:** 2026-10-11
+> **Status:** 📐 Designed · **Scope:** encoding, validity and tally of ballots; shared by WASM modules, Core-API and the CLI · **Last updated:** 2026-10-12
 >
-> Decisions: [ADR-0004](../adr/0004-homomorphic-ballot-sanitization.md) (sanitization), [ADR-0007](../adr/0007-extensible-ballot-type-registry.md) (registry), [ADR-0024](../adr/0024-ballot-rejection-and-invalid-count.md) (invalid count), [ADR-0025](../adr/0025-v1-ballot-feature-scope.md) (v1 scope), [ADR-0043](../adr/0043-everyone-checks-tally-width.md) (tally width checks), [ADR-0048](../adr/0048-performance-targets-before-v1.md) (size limits). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
+> Decisions: [ADR-0004](../adr/0004-homomorphic-ballot-sanitization.md) (sanitization), [ADR-0007](../adr/0007-extensible-ballot-type-registry.md) (registry), [ADR-0024](../adr/0024-ballot-rejection-and-invalid-count.md) (invalid count), [ADR-0025](../adr/0025-v1-ballot-feature-scope.md) (v1 scope), [ADR-0043](../adr/0043-everyone-checks-tally-width.md) (tally width checks), [ADR-0048](../adr/0048-performance-targets-before-v1.md) (size limits), [ADR-0056](../adr/0056-accepted-v1-privacy-limits.md) (public weights). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
 
 A **ballot type** defines how a voter's choices become an encrypted ballot, what makes a ballot valid, and how ballots add up to a result. Rayshomar intends to support every standard ballot type eventually. This document defines the framework every type follows and the initial catalog.
 
@@ -26,9 +26,15 @@ Every ballot type is a module in the shared `protocol` crate (**Proposed** locat
 Requirements:
 - The BBSC MUST store the ballot type `id` and the `params_hash`. Every client MUST check them before encoding.
 - `encode` MUST produce exactly the number and types of entries the type declares for the given parameters. Core-API rejects any other shape during proof verification ([ballot submission](ballot-submission.md)).
-- The encryption module MUST run `validate` before encrypting. Sanitization silently zeroes invalid ballots ([ADR-0004](../adr/0004-homomorphic-ballot-sanitization.md)), so honest mistakes have to be caught on the client.
+- The encryption module MUST run `validate` before encrypting. Sanitization silently zeroes invalid ballots ([ADR-0004](../adr/0004-homomorphic-ballot-sanitization.md)), so honest mistakes have to be caught on the client. Nobody tells the voter that a ballot was zeroed. A third-party client that validates or encodes differently can therefore lose votes unnoticed, so clients MUST use this crate's `validate` and `encode` ([client obligations §2](client-obligations.md#2-ballot-validation)). With `report_invalid`, a rise in zeroed ballots at least shows in the result (§1.4).
 - `Valid` and the tally MUST be deterministic functions of the public inputs: parameters, the voter's weight from the eligibility leaf, the ciphertexts and the EvK. That way anyone can recompute the cipher tally. ❓ Verifiers compare tallies by hash, so the computation must also be bit-identical across machines; whether TFHE-rs guarantees that across CPU types and backends is open ([review FEAS-03](../reviews/2026-10-11-security-ux-review.md#feas-03-tally-recomputation-must-be-bit-exact)).
 - Types MUST choose entry types so the ZK proof's range guarantee does as much work as possible. For example, 0/1 entries are encrypted as `FheBool`, so the proof alone ensures each is 0 or 1 and `Valid` only checks sums.
+- **Integer entries are block-aligned.** TFHE-rs encrypts an integer as blocks of `message_modulus` values each, for example 2 bits per block with `MESSAGE_2_CARRY_2` parameters. Expanding a proven list forces each boolean block to 0 or 1 and each integer block to be carry-free, so a block holds a value in `[0, message_modulus)`. An integer entry of *b* blocks can therefore hold any value up to `message_modulus^b − 1`, not just up to the type's declared maximum ([review CONS-04](../reviews/2026-10-11-security-ux-review.md#cons-04-integer-entry-ranges-are-block-aligned)). Hence:
+  - entry widths are whole blocks: `FheUint<k>` below means the smallest block-aligned width with at least *k* bits;
+  - `Valid` MUST always check the declared upper bound of every integer entry, so a malicious client cannot give a higher value;
+  - Core-API and verifiers MUST expand ballots in the sanitizing mode, with the casting key from the EvK. The mode without casting skips the block checks.
+
+  These rules also make `value_max` a true bound for the tally-width check (§1.2).
 
 ### 1.1 From ballot to tally
 
@@ -55,7 +61,7 @@ W ≥ ⌈log₂(N_max · weight_max · value_max + 1)⌉
 
 ### 1.3 Weighting
 
-Every type accepts a `weighting` parameter. The voter's weight `w` comes from their eligibility leaf ([eligibility](eligibility.md)), so it is public and authenticated.
+Every type accepts a `weighting` parameter. The voter's weight `w` comes from their eligibility leaf ([eligibility](eligibility.md)), so it is public and authenticated. The published leaf list therefore reveals each credential's weight, for example a shareholder's holding. The Interface MAY round weights into buckets before sending them to Core-API, trading precision for privacy; nothing else changes ([ADR-0056](../adr/0056-accepted-v1-privacy-limits.md)).
 
 | `weighting` | Meaning | Effect |
 |---|---|---|
@@ -88,16 +94,16 @@ Every type accepts a `report_invalid` parameter (configured per election, [ADR-0
 
 ### 2.2 `multi_choice/v1`
 - **Parameters:** `groups: [{ candidates: n_g, min: a_g, max: b_g }]`, `weighting`.
-- **Encoding:** for `weighting ≠ budget`, one `FheBool` per candidate, groups concatenated in order. For `budget`, one `FheUint<k>` per candidate, with `k` the smallest width holding `weight_max`.
-- **Validity:** for every group *g*, `a_g ≤ Σ_{i∈g} m_i ≤ b_g`. With `budget`, the upper bound is `min(b_g, w)`.
+- **Encoding:** for `weighting ≠ budget`, one `FheBool` per candidate, groups concatenated in order. For `budget`, one `FheUint<k>` per candidate, with `k` the smallest block-aligned width holding `weight_max` (§1).
+- **Validity:** for every group *g*, `a_g ≤ Σ_{i∈g} m_i ≤ b_g`. With `budget`, the upper bound is `min(b_g, w)`, and every entry is also checked to be at most `w` (§1).
 - **Tally:** element-wise sum (scaled by *w* when `scale`). **Result:** count (or points) per candidate per group.
 - Approval voting is one group with `min = 0, max = n`. "Choose exactly *k*" is `min = max = k`.
 - Legacy mapping: the prototype's `election_type = 0` is this type with `weighting = none`. `election_type = 1` (entries bounded by `share_count`) is `weighting = budget`.
 
 ### 2.3 `score/v1`
 - **Parameters:** `candidates` *n*, `score_min`, `score_max`, `weighting`.
-- **Encoding:** one `FheUint<k>` per candidate, with `k = ⌈log₂(score_max + 1)⌉`.
-- **Validity:** `score_min ≤ m_i ≤ score_max` for every *i*. The upper bound needs a check only when `score_max < 2ᵏ − 1`.
+- **Encoding:** one `FheUint<k>` per candidate, with `k = ⌈log₂(score_max + 1)⌉` rounded up to whole blocks (§1).
+- **Validity:** `score_min ≤ m_i ≤ score_max` for every *i*. The upper bound is always checked, because a block-aligned entry can hold values above `score_max` (§1). The lower bound needs a check only when `score_min > 0`.
 - **Tally:** element-wise sum. **Result:** total score per candidate. The average is total ÷ counted ballots, and the count of counted ballots is public.
 
 ### 2.4 `ranked/v1` (positional)

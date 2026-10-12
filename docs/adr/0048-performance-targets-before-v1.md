@@ -1,6 +1,6 @@
 # ADR-0048: Performance targets for voter devices and verifiers, set by benchmarks before v1
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0053](0053-deadline-schedule.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Refines:** [ADR-0031](0031-zk-compute-load-verify.md) (its "benchmark both settings" follow-up)

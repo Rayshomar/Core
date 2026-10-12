@@ -1,8 +1,8 @@
 # Key Generation (DKG)
 
-> **Status:** 📐 Interface designed · protocol: `insecure-dev` backend for development; production backend chosen before the first production election ([ADR-0016](../adr/0016-develop-on-insecure-dev-backend.md)) · **Scope:** creating the election keys in state `Starting` · **Last updated:** 2026-10-11
+> **Status:** 📐 Interface designed · protocol: `insecure-dev` backend for development; production backend chosen before the first production election ([ADR-0016](../adr/0016-develop-on-insecure-dev-backend.md)) · **Scope:** creating the election keys in state `Starting` · **Last updated:** 2026-10-12
 >
-> Decisions: [ADR-0005](../adr/0005-pluggable-threshold-key-protocol.md) (pluggable, protocol TBD), [ADR-0006](../adr/0006-core-api-holds-one-key-share.md) (Core holds one share), [ADR-0004](../adr/0004-homomorphic-ballot-sanitization.md) (EvK needed), [ADR-0032](../adr/0032-native-key-holder-agent.md) (key-holder agent), [ADR-0019](../adr/0019-passphrase-encrypted-share-backups.md) (share backups), [ADR-0034](../adr/0034-authorities-approve-verifiers.md) (verifier set in the session), [ADR-0038](../adr/0038-dkg-abort-ends-attempt.md) (abort ends the attempt). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
+> Decisions: [ADR-0005](../adr/0005-pluggable-threshold-key-protocol.md) (pluggable, protocol TBD), [ADR-0006](../adr/0006-core-api-holds-one-key-share.md) (Core holds one share), [ADR-0004](../adr/0004-homomorphic-ballot-sanitization.md) (EvK needed), [ADR-0032](../adr/0032-native-key-holder-agent.md) (key-holder agent), [ADR-0019](../adr/0019-passphrase-encrypted-share-backups.md) (share backups), [ADR-0034](../adr/0034-authorities-approve-verifiers.md) (verifier set in the session), [ADR-0038](../adr/0038-dkg-abort-ends-attempt.md) (abort ends the attempt), [ADR-0049](../adr/0049-party-bound-calls-write-once-statuses.md) (leaf-bound messages), [ADR-0052](../adr/0052-chain-operators-and-sequencers.md) and [ADR-0053](../adr/0053-deadline-schedule.md) (submission and deadlines). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
 
 This document defines **what** distributed key generation must produce and **how its messages flow** through the bulletin board. It does not fix the cryptographic protocol. The DKG module, Core-API and the BBSC are built against this interface, so a concrete protocol (a "backend") can be plugged in later.
 
@@ -31,11 +31,11 @@ Party indices are fixed by the order in the BBSC configuration. Core-API is alwa
 | **CRS**: `CompactPkeCrs` | Public | Proving and verifying ballot ZK proofs | BBSC per storage strategy; hash on BBSC |
 | **VKᵢ**: per-party verification data | Public | Verifying partial decryptions ([threshold decryption](threshold-decryption.md)) | BBSC |
 | **Transcript hash** | Public | Binds all of the above to the messages exchanged | BBSC |
-| **DSKᵢ** | Secret, party *i* only | Partial decryption | Party *i*'s device / Core's encrypted store |
+| **DSKᵢ** | Secret, party *i* only | Partial decryption | Party *i*'s key-holder agent ([ADR-0032](../adr/0032-native-key-holder-agent.md)) / Core's encrypted store |
 
 Security requirements on any backend:
-- No coalition of fewer than *t* parties MAY learn anything about the full DSK.
-- No single party MAY know the CRS's secret randomness (trapdoor). Otherwise it could forge ballot proofs. CRS generation MUST therefore be part of the distributed ceremony or an equivalent multi-party setup.
+- A coalition of fewer than *t* parties MUST NOT be able to learn anything about the full DSK. ❓ The bound a backend actually achieves may be lower (§8).
+- A single party MUST NOT be able to learn the CRS's secret randomness (trapdoor). Otherwise it could forge ballot proofs. CRS generation MUST therefore be part of the distributed ceremony or an equivalent multi-party setup.
 - The public outputs MUST be verifiably derived from the published transcript. Each party checks this before accepting the outputs.
 - The full DSK MUST NOT exist at any point, not even briefly at a dealer. This excludes the legacy "split the ClientKey with Shamir" plan.
 
@@ -63,7 +63,7 @@ sequenceDiagram
     P->>P: check own SPK in party list, show fingerprints, approve verifiers
     P->>B: round 0: ephemeral encryption key + session parameters, signed with SSK
     loop rounds 1..R
-        P->>B: postDkgMessage(round, to, payload or hash + URI)
+        P->>B: postDkgMessage(leaf, round, to, payload or hash + URI)
         C->>B: own messages (as one party)
         B-->>P: messages of this round (read from chain / via Core index)
         C->>B: close round when all messages are present or the deadline passes
@@ -78,9 +78,12 @@ sequenceDiagram
 - Large payloads follow the attempt's storage strategy ([ADR-0009](../adr/0009-configurable-ballot-data-storage.md)). With `offchain`, the sender uploads to IPFS itself ([ADR-0027](../adr/0027-ipfs-client-uploads.md)). The BBSC always stores the hash.
 - Core-API indexes messages and MAY serve them to parties for convenience, but parties MUST check them against the on-chain hashes, read through an RPC endpoint they trust.
 - Authority messages reach the BBSC through the aided path (SAC/PSC) with `role = authority`, signed by the agent ([ADR-0026](../adr/0026-erc4337-infrastructure.md), [ADR-0032](../adr/0032-native-key-holder-agent.md), [eligibility](eligibility.md)). Core-API posts its own messages with its operator key.
+  - Each call carries the authority's leaf, and the BBSC records the message under that leaf's party index ([ADR-0049](../adr/0049-party-bound-calls-write-once-statuses.md)).
+  - The PSC sponsors each authority's messages up to the backend's count per party ([ADR-0051](../adr/0051-paymaster-checks-bbsc-state.md)).
+  - The agent MUST submit through a bundler its operator chooses, with fallbacks, and not only through Core-API's endpoint ([ADR-0052](../adr/0052-chain-operators-and-sequencers.md)).
 
 ## 5. Coordination and failure
-- Core-API opens the session, sets a deadline per round, and closes a round when every expected message is present or the deadline passes.
+- Core-API opens the session, sets a deadline per round (`dkg_round_secs`, longer than the chain's forced-inclusion delay; [ADR-0052](../adr/0052-chain-operators-and-sequencers.md), [ADR-0053](../adr/0053-deadline-schedule.md)), and closes a round when every expected message is present or the deadline passes.
 - If a round cannot complete (missing or invalid messages beyond what the backend tolerates, or an authority that does not approve the session parameters), Core-API aborts the session and calls `abort(reason)` on the BBSC. The attempt becomes `Failed` with the blame output recorded, and the election may open a new attempt ([ADR-0038](../adr/0038-dkg-abort-ends-attempt.md), [overview §8.3](../overview.md#83-starting)). Each attempt has exactly one DKG session.
 - Every authority MUST take part in every round before its deadline. The design accepts that a dropout fails the attempt; an unattended agent mode stays **Proposed**, and the production backend is not required to tolerate dropouts ([ADR-0047](../adr/0047-accepted-v1-limitations.md)).
 - Before using the outputs, every party MUST check that the published EK, EvK and CRS hashes match what its own `dkg_finalize` produced.

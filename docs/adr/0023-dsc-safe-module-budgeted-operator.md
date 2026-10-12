@@ -1,6 +1,6 @@
 # ADR-0023: DSC as a Safe module with a budgeted operator
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0054](0054-readiness-report-and-organizer-guide.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Refines:** [ADR-0011](0011-configurable-deployer-scope.md)

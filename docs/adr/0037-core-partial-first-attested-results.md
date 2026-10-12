@@ -1,6 +1,6 @@
 # ADR-0037: Core posts its partial first; results are posted with verifier attestations
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0049](0049-party-bound-calls-write-once-statuses.md), [ADR-0052](0052-chain-operators-and-sequencers.md), [ADR-0053](0053-deadline-schedule.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Refines:** [ADR-0022](0022-transition-permissions.md) (when `fail()` is allowed)

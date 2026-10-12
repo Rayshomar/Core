@@ -1,6 +1,6 @@
 # ADR-0045: Core's key share is excluded from backups; no everlasting privacy
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0055](0055-client-obligations-and-mapping-retention.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Refines:** [ADR-0028](0028-pluggable-secret-backends.md)

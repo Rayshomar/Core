@@ -1,6 +1,6 @@
 # ADR-0036: Registration integrity — authenticated replacement, statistics, token-only elections
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0050](0050-registration-bound-to-attempt.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Refines:** [ADR-0030](0030-cli-registration-tokens.md), [ADR-0020](0020-eligibility-root-publish-only.md)

@@ -1,6 +1,6 @@
 # ADR-0025: v1 scope — no elimination methods; Benaloh challenge later
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0058](0058-seeded-encryption-for-benaloh.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Refines:** [ADR-0007](0007-extensible-ballot-type-registry.md)

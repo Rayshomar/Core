@@ -1,6 +1,6 @@
 # ADR-0040: Per-credential ballot cap, newest-first verification and a Stopped deadline
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0053](0053-deadline-schedule.md) · Amended by [ADR-0049](0049-party-bound-calls-write-once-statuses.md), [ADR-0051](0051-paymaster-checks-bbsc-state.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Amends:** [ADR-0024](0024-ballot-rejection-and-invalid-count.md) ("a rejected ballot never costs the vote" becomes "does not cost the vote up to the cap")

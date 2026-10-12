@@ -1,6 +1,6 @@
 # Smart Contracts — Design
 
-> **Status:** 📐 Designed (only Foundry's `Counter` boilerplate exists today) · **Scope:** BBSC, SAC, PSC, DSC and their use of ERC-4337 · **Last updated:** 2026-10-11
+> **Status:** 📐 Designed (only Foundry's `Counter` boilerplate exists today) · **Scope:** BBSC, SAC, PSC, DSC and their use of ERC-4337 · **Last updated:** 2026-10-12
 >
 > Read [docs/overview.md](../docs/overview.md) first. Protocols used here: [eligibility](../docs/protocols/eligibility.md), [ballot submission](../docs/protocols/ballot-submission.md), [key generation](../docs/protocols/key-generation.md), [threshold decryption](../docs/protocols/threshold-decryption.md), [data formats](../docs/protocols/data-formats.md). Function-level reference will live in NatSpec (`forge doc`).
 
@@ -57,15 +57,15 @@ flowchart TB
 ### 2.1 State
 | Group | Contents | Written |
 |---|---|---|
-| **Configuration** | Election reference (`keccak256(core_instance_id, election_id, attempt)`), name, start/end time, ballot type `id` + `params_hash` (params as BlobRef), tally width, re-voting policy, storage strategy, protocol version, TFHE-rs version + parameter set, DKG `backend_id`, `ZkComputeLoad`, `report_invalid`, WASM artifact digests (from a signed release manifest, [ADR-0044](../docs/adr/0044-signed-release-manifest.md)), operator address, DSC address, registered SACs, **verifier set + k + `min_counted`** (approved by the authorities in DKG round 0; [ADR-0018](../docs/adr/0018-tally-attestations-before-decryption.md), [ADR-0033](../docs/adr/0033-attestations-re-verify-every-ballot.md), [ADR-0034](../docs/adr/0034-authorities-approve-verifiers.md)), `max_ballots_per_leaf` ([ADR-0040](../docs/adr/0040-per-credential-ballot-cap.md)) | At deployment; frozen at unlock |
+| **Configuration** | Election reference (`keccak256(core_instance_id, election_id, attempt)`), name, start/end time, ballot type `id` + `params_hash` (params as BlobRef), tally width, re-voting policy, storage strategy, protocol version, TFHE-rs version + parameter set, DKG `backend_id`, `ZkComputeLoad`, `report_invalid`, WASM artifact digests (from a signed release manifest, [ADR-0044](../docs/adr/0044-signed-release-manifest.md)), operator address, DSC address, registered SACs, **verifier set + k + `min_counted`** (approved by the authorities in DKG round 0; [ADR-0018](../docs/adr/0018-tally-attestations-before-decryption.md), [ADR-0033](../docs/adr/0033-attestations-re-verify-every-ballot.md), [ADR-0034](../docs/adr/0034-authorities-approve-verifiers.md)), `max_ballots_per_leaf` ([ADR-0040](../docs/adr/0040-per-credential-ballot-cap.md)), the deadline durations ([ADR-0053](../docs/adr/0053-deadline-schedule.md)), the permissioned-chain label ([ADR-0052](../docs/adr/0052-chain-operators-and-sequencers.md)) | At deployment; frozen at unlock |
 | **Eligibility** | `eligibility_root`, leaf-list BlobRef, registration-statistics BlobRef ([ADR-0036](../docs/adr/0036-registration-integrity.md)), voter and authority counts | At deployment |
-| **Key holders** | Ordered party list (authority leaves + Core operator), *t* | At deployment |
+| **Key holders** | Ordered party list (authority leaves + Core operator), mapping each authority leaf to its party index; *t* | At deployment |
 | **Keys** | BlobRefs for EK, EvK, CRS; VKᵢ; DKG transcript hash | Starting |
 | **DKG transcript** | Messages `(round, from, to, BlobRef)` | Starting |
-| **Ballots** | Records `(leaf, BlobRef/payload hash, block, status)`; per-leaf latest index and submission count; counters | InProgress (status also later) |
+| **Ballots** | Records `(leaf, BlobRef/payload hash, block, status)`, with status `pending` until Core posts one final status: `verified`, `rejected(reason)` or `skipped` ([ADR-0049](../docs/adr/0049-party-bound-calls-write-once-statuses.md)); per-leaf ballot indices and submission count; counters | InProgress (status also later) |
 | **Tally** | Counted-ballot list (hash + BlobRef), cipher-tally BlobRef | Finishing |
 | **Attestations** | Verifier attestations per `tally_hash` and per `result_hash` ([ADR-0037](../docs/adr/0037-core-partial-first-attested-results.md)); decryption-window flag and deadlines | Finishing |
-| **Decryption** | Partials `(party, BlobRef, status)`; the operator's partial first | Finishing |
+| **Decryption** | Partials `(party, BlobRef, status)`, at most one per party; the operator's partial first | Finishing |
 | **Result** | Result bytes + hash | Finishing → Finished |
 | **Phase** | See §2.2 | Every transition |
 
@@ -86,17 +86,17 @@ The BBSC mirrors the attempt's state ([overview §8](../docs/overview.md#8-elect
 | Function | Caller | Phase | Effect |
 |---|---|---|---|
 | `initialize(config)` | DSC | — | Sets configuration, eligibility and key holders; phase `Locked` |
-| `postDkgMessage(round, to, data)` | Key holders (authorities via SAC, Core via operator) | `Locked` | Appends a transcript message |
+| `postDkgMessage(leaf, round, to, data)` | Key holders (authorities via SAC with their leaf, Core via operator) | `Locked` | Appends a transcript message from the leaf's party; the leaf must be in the party list ([ADR-0049](../docs/adr/0049-party-bound-calls-write-once-statuses.md)) |
 | `publishKeys(ek, evk, crs, vks, transcriptHash)` | Operator | `Locked` | Records key BlobRefs |
 | `abort(reason)` | Operator | `Locked → Failed` | The DKG cannot complete; records the reason and blame ([ADR-0038](../docs/adr/0038-dkg-abort-ends-attempt.md)) |
 | `unlock()` | Operator | `Locked → Open` | Requires keys published |
-| `submitBallot(leaf, data)` | Registered SAC | `Open`, inside window | Records a ballot per the re-voting policy, if the leaf is below `max_ballots_per_leaf` ([ADR-0040](../docs/adr/0040-per-credential-ballot-cap.md)); under `single` a new ballot is accepted only if all earlier ones of the leaf were rejected ([ADR-0024](../docs/adr/0024-ballot-rejection-and-invalid-count.md)) |
+| `submitBallot(leaf, data)` | Registered SAC | `Open`, inside window | Records a `pending` ballot per the re-voting policy, if the leaf is not in the party list ([ADR-0049](../docs/adr/0049-party-bound-calls-write-once-statuses.md)) and is below `max_ballots_per_leaf` ([ADR-0040](../docs/adr/0040-per-credential-ballot-cap.md)); under `single` a new ballot is accepted only if all earlier ones of the leaf were rejected ([ADR-0024](../docs/adr/0024-ballot-rejection-and-invalid-count.md)) |
 | `submitBallotDirect(weight, proof, data)` | EOA voter | `Open`, inside window | Verifies `leaf(voter, EOA, msg.sender, weight)`, then the same as above |
-| `postVerification(indices, statuses)` | Operator | `Open`, `Closed` | Sets `verified` / `rejected(reason)` |
+| `postVerification(indices, statuses, witnesses)` | Operator | `Open`, `Closed` | Sets each `pending` ballot's final status: `verified`, `rejected(reason)`, or `skipped` with the index of a newer `verified` ballot of the same leaf as witness (`last_counts` only). A final status never changes ([ADR-0049](../docs/adr/0049-party-bound-calls-write-once-statuses.md)) |
 | `stop()` / `close()` | Operator | `Open → Closed` | Stops accepting ballots |
 | `postTally(countedList, cipherTally)` | Operator | `Closed → Tallying` | Requires no pending ballot |
 | `attestTally(tallyHash)` | Verifier of the approved set (never the operator) | `Tallying` | Records an attestation for the posted counted list and tally, made after re-verifying the ballots ([ADR-0033](../docs/adr/0033-attestations-re-verify-every-ballot.md)); *k* distinct ones open the decryption window if the counted list has at least `min_counted` entries |
-| `postPartialDecryption(data)` | Key holders: the operator first, then authorities via SAC | `Tallying`, window open | Appends a partial; authority partials are accepted only after the operator's ([ADR-0037](../docs/adr/0037-core-partial-first-attested-results.md)) |
+| `postPartialDecryption(leaf, data)` | Key holders: the operator first, then authorities via SAC with their leaf | `Tallying`, window open | Records the party's partial, at most one per party; authority partials are accepted only after the operator's ([ADR-0037](../docs/adr/0037-core-partial-first-attested-results.md), [ADR-0049](../docs/adr/0049-party-bound-calls-write-once-statuses.md)) |
 | `postPartialVerification(party, valid)` | Operator | `Tallying` | Records Core's verification result (informational) |
 | `attestResult(resultHash)` | Verifier of the approved set | `Tallying` | Records that the verifier checked the partials and combined them into this result ([ADR-0037](../docs/adr/0037-core-partial-first-attested-results.md)) |
 | `postResult(result)` | Anyone | `Tallying → Finished` | Requires *k* distinct result attestations for `keccak256(result)` |
@@ -107,7 +107,9 @@ Every function emits an event carrying everything an indexer needs, including th
 ### 2.4 Invariants
 - No ballot is accepted outside `[start, end)` or outside phase `Open`.
 - Configuration, eligibility and key-holder data never change after `unlock()`.
-- At most one ballot per leaf is *counted*: under `single` a further ballot is accepted only after rejections; under `last_counts` earlier ones are marked superseded and the latest verified one counts ([ADR-0012](../docs/adr/0012-configurable-revoting-policy.md), [ADR-0024](../docs/adr/0024-ballot-rejection-and-invalid-count.md)).
+- At most one ballot per leaf is *counted*: under `single` a further ballot is accepted only after rejections; under `last_counts` the newest verified one counts and the leaf's other ballots are *superseded*. "Counted" and "superseded" are derived from the statuses, never stored ([ADR-0012](../docs/adr/0012-configurable-revoting-policy.md), [ADR-0024](../docs/adr/0024-ballot-rejection-and-invalid-count.md), [ADR-0049](../docs/adr/0049-party-bound-calls-write-once-statuses.md)).
+- A ballot's status changes only from `pending`, and only once.
+- Authority functions accept only party-list leaves, and ballots are never accepted from them. Each party posts at most one partial, and partials are counted by party ([ADR-0049](../docs/adr/0049-party-bound-calls-write-once-statuses.md)).
 - No partial decryption is accepted before *k* distinct verifiers of the approved set have attested to the posted tally hash, nor when the counted list has fewer than `min_counted` entries. No authority partial is accepted before the operator's partial.
 - `postResult` requires *k* distinct result attestations for the posted result.
 - No leaf submits more than `max_ballots_per_leaf` ballots.
@@ -124,7 +126,7 @@ Every function emits an event carrying everything an indexer needs, including th
 1. decode `signature` = `(role, kind, credential, weight, merkle_proof, sig)` and compute the leaf;
 2. Merkle proof of the leaf against `roots[target BBSC]`;
 3. `sig` over `userOpHash`: P-256 raw or WebAuthn (precompile when available, Solidity fallback), or secp256k1;
-4. `callData` is `execute(BBSC, f(leaf, …))`, where `f` is `submitBallot` for voters, or an authority function for authorities, **with the same leaf**;
+4. `callData` is `execute(BBSC, f(leaf, …))`, where `f` is `submitBallot` for voters, or an authority function for authorities, **with the same leaf** (authority functions take it as their first argument, [ADR-0049](../docs/adr/0049-party-bound-calls-write-once-statuses.md));
 5. the nonce key equals `uint192(keccak256(leaf))` (2D nonces let many voters share the account).
 
 **`execute`** only accepts calls from the EntryPoint, to a registered BBSC, with the allowed selectors. The SAC can never send value or call anything else, so it cannot be drained ([security model T12](../docs/security-model.md#4-threats-and-mitigations)).
@@ -135,8 +137,14 @@ Every function emits an event carrying everything an indexer needs, including th
 
 **Role.** Sponsors gas for authenticated UserOps of its DSC's SACs.
 
-- **`validatePaymasterUserOp`:** the sender is one of the DSC's SACs; the target is an active BBSC with a sponsorship budget; the per-election budget and the per-leaf submission limit, which equals `max_ballots_per_leaf` ([ADR-0040](../docs/adr/0040-per-credential-ballot-cap.md)), are not exceeded.
+- **`validatePaymasterUserOp`** ([ADR-0051](../docs/adr/0051-paymaster-checks-bbsc-state.md)):
+  - the sender is one of the DSC's SACs, and the target is an active BBSC with a sponsorship budget;
+  - the BBSC's state allows the call (read-only storage access, which ERC-7562 STO-033 allows a staked paymaster): phase `Open` for ballots, `Locked` for DKG messages, `Tallying` with an open window for partials; under `single`, no pending or verified ballot of the leaf; an authority partial only after the operator's and only once per party;
+  - per-role allowances, by the called function and the leaf in the call data: voter leaves up to `max_ballots_per_leaf` ([ADR-0040](../docs/adr/0040-per-credential-ballot-cap.md)); authority leaves up to the DKG backend's messages per party plus one partial;
+  - the per-election budget is not exceeded;
+  - it returns `validUntil`: the end time for ballots, the current deadline for authority calls (`TIMESTAMP` is banned during validation).
 - **`postOp`:** charges the actual cost to the election's budget.
+- **Budget:** voters × `max_ballots_per_leaf` plus authorities × the authority allowance, priced at the target chain's gas.
 - **Funding:** the DSC deposits to the EntryPoint on the PSC's behalf and can withdraw the remainder. The PSC keeps per-election and per-leaf accounting in its own storage, so it MUST be **staked** (ERC-7562).
 
 ## 5. DSC: Deployer Smart Contract
@@ -177,9 +185,9 @@ sequenceDiagram
 
 | Target | Notes |
 |---|---|
-| Public L2 | Canonical EntryPoint and public bundlers available; P-256 precompile (RIP-7212) on many rollups |
+| Public L2 | Canonical EntryPoint and public bundlers available; P-256 precompile (RIP-7212) on many rollups. Every deadline must exceed the chain's forced-inclusion delay ([ADR-0052](../docs/adr/0052-chain-operators-and-sequencers.md)) |
 | Public L1 | P-256 precompile via EIP-7951; high gas. Ballots still go in calldata ([ADR-0042](../docs/adr/0042-ballots-stay-on-chain.md)), so prefer the `offchain` strategy for the other large data |
-| Permissioned EVM | Operator deploys the EntryPoint and runs a bundler; P-256 may need the Solidity fallback; check EVM version compatibility |
+| Permissioned EVM | Operator deploys the EntryPoint and runs a bundler; P-256 may need the Solidity fallback; check EVM version compatibility. Elections are labelled as giving no privacy or integrity guarantee against the chain operator ([ADR-0052](../docs/adr/0052-chain-operators-and-sequencers.md)) |
 | No-chain | No contracts; Core-API's DB board takes the BBSC's role ([data formats §6](../docs/protocols/data-formats.md#6-no-chain-board-entries)) |
 
 ## 8. Gas and storage
@@ -207,5 +215,13 @@ contracts/
 Deferred to implementation:
 - ❓ SAC batch size (benchmark).
 - ❓ Solidity version and EntryPoint version(s) to support.
-- ❓ How verifiers submit attestations (**Proposed:** their own accounts), and the attestation, decryption and result deadlines.
+- ❓ How verifiers submit attestations (**Proposed:** their own accounts, through an RPC endpoint they choose, [ADR-0052](../docs/adr/0052-chain-operators-and-sequencers.md)), and the default deadline values ([ADR-0053](../docs/adr/0053-deadline-schedule.md)).
 - ❓ The `min_counted` floor and the `max_ballots_per_leaf` default ([ADR-0033](../docs/adr/0033-attestations-re-verify-every-ballot.md), [ADR-0040](../docs/adr/0040-per-credential-ballot-cap.md)).
+- ❓ The authority allowance per DKG backend and its retry margin ([ADR-0051](../docs/adr/0051-paymaster-checks-bbsc-state.md)).
+- ❓ The forced-inclusion delay and timestamp drift of each supported public chain ([ADR-0052](../docs/adr/0052-chain-operators-and-sequencers.md)).
+- ❓ ERC-4337 compatibility, checked per target chain and bundler before v1 ([review FEAS-05](../docs/reviews/2026-10-11-security-ux-review.md#feas-05-erc-4337-validation-constraints)):
+  - availability of the P-256 precompile, and whether bundlers allow it;
+  - limits for heavily shared staked senders (the SAC);
+  - staked-paymaster reads of BBSC storage during validation (STO-033, [ADR-0051](../docs/adr/0051-paymaster-checks-bbsc-state.md));
+  - size limits for UserOps that carry a ballot in calldata ([ADR-0042](../docs/adr/0042-ballots-stay-on-chain.md));
+  - the gas cost of the Solidity P-256 fallback.

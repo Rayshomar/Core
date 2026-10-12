@@ -1,8 +1,8 @@
 # Eligibility and Credentials
 
-> **Status:** 📐 Designed · **Scope:** who may submit to a BBSC, and how that is proven on chain · **Last updated:** 2026-10-11
+> **Status:** 📐 Designed · **Scope:** who may submit to a BBSC, and how that is proven on chain · **Last updated:** 2026-10-12
 >
-> Decisions: [ADR-0010](../adr/0010-signature-schemes-p256-and-secp256k1.md) (signature schemes), [ADR-0003 P1](../adr/0003-core-design-principles.md) (no PII), [ADR-0030](../adr/0030-cli-registration-tokens.md) (tokens), [ADR-0032](../adr/0032-native-key-holder-agent.md) (authorities register with tokens), [ADR-0036](../adr/0036-registration-integrity.md) (replacement, statistics, token-only), [ADR-0039](../adr/0039-authority-exclusion-needs-confirmation.md) (authority exclusion), [ADR-0041](../adr/0041-registration-stays-before-starting.md) (register early). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
+> Decisions: [ADR-0010](../adr/0010-signature-schemes-p256-and-secp256k1.md) (signature schemes), [ADR-0003 P1](../adr/0003-core-design-principles.md) (no PII), [ADR-0030](../adr/0030-cli-registration-tokens.md) (tokens), [ADR-0032](../adr/0032-native-key-holder-agent.md) (authorities register with tokens), [ADR-0036](../adr/0036-registration-integrity.md) (replacement, statistics, token-only), [ADR-0039](../adr/0039-authority-exclusion-needs-confirmation.md) (authority exclusion), [ADR-0041](../adr/0041-registration-stays-before-starting.md) (register early), [ADR-0050](../adr/0050-registration-bound-to-attempt.md) (attempt-bound registration), [ADR-0055](../adr/0055-client-obligations-and-mapping-retention.md) (mapping retention). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
 
 The Interface decides **who** is eligible, by opaque external ID. This document defines how each eligible participant gets a **credential**, how the credentials are committed into a Merkle tree at Starting, and how the contracts check membership.
 
@@ -18,6 +18,7 @@ The Interface decides **who** is eligible, by opaque external ID. This document 
 
 - A participant has **exactly one** credential per attempt and chooses its kind, and so their payment mode, at registration.
 - A credential value MUST NOT be registered for two participants of the same election.
+- The same external ID MAY be both a voter and an authority of one election, for example a committee member who also votes. Each role is then a separate participant with its own credential. On chain, authority calls name their leaf and ballots from party-list leaves are refused, so the roles stay apart ([ADR-0049](../adr/0049-party-bound-calls-write-once-statuses.md)).
 - Authorities MUST use an SPK (kind 1 or 2), generated in their key-holder agent and registered with a one-time token ([ADR-0032](../adr/0032-native-key-holder-agent.md)).
 
 ## 2. Registration (state `Ready`)
@@ -48,13 +49,17 @@ Voter registration normally goes through the Interface. A participant may also r
   - `interface_or_token` (default): both paths above;
   - `token_only`: Core-API accepts only one-time tokens, which the organizer distributes through its own channel. **Proposed:** Core-API then returns the tokens encrypted to an organizer-supplied public key, so the Interface relays them without being able to read them.
 
-The **registration message** binds the credential to one participant of one election:
+The **registration message** binds the credential to one participant of one attempt of one election ([ADR-0050](../adr/0050-registration-bound-to-attempt.md)):
 
 ```
 reg_msg = keccak256( "rayshomar/register/v1"
-                   ‖ core_instance_id ‖ election_id ‖ external_id
+                   ‖ core_instance_id ‖ election_id ‖ attempt_no ‖ external_id
                    ‖ kind ‖ credential )
 ```
+
+- Core-API MUST accept a new registration or a replacement only with a PoP made for the current `attempt_no`.
+- A registration carried over to a new attempt keeps its original PoP. Core-API stores the attempt number the PoP was made for and verifies the PoP against it.
+- After a reset, old PoPs therefore cannot be replayed.
 
 | Kind | Proof of possession (PoP) |
 |---|---|
@@ -63,7 +68,7 @@ reg_msg = keccak256( "rayshomar/register/v1"
 | EOA | EIP-191 `personal_sign` of `reg_msg` by the wallet |
 
 - Core-API MUST verify the PoP before storing a credential.
-- A participant MAY replace their credential while the attempt is in `Ready`. Once a credential is registered, Core-API MUST accept a replacement only with either a signature by the currently registered credential over the new `reg_msg`, or a fresh one-time token. The Interface's bearer token alone can register a first credential but cannot replace one ([ADR-0036](../adr/0036-registration-integrity.md)). **Proposed:** the signature is over `keccak256("rayshomar/replace/v1" ‖ reg_msg_new)`, made the same way as the PoP for the old credential's kind. The last valid registration wins.
+- A participant MAY replace their credential while the attempt is in `Ready`. Once a credential is registered, Core-API MUST accept a replacement only with either a signature by the currently registered credential over the new `reg_msg`, or a fresh one-time token. The Interface's bearer token alone can register a first credential but cannot replace one ([ADR-0036](../adr/0036-registration-integrity.md)). **Proposed:** the signature is over `keccak256("rayshomar/replace/v1" ‖ reg_msg_new)`, made the same way as the PoP for the old credential's kind; `reg_msg_new` includes the attempt number, so the authorization cannot be replayed in another attempt. The last valid registration wins.
 - Voters without a credential when Starting begins are **excluded** from the attempt.
 - Authorities without a credential are excluded only after the Interface confirms it, having been shown the resulting *n*, *t* and collusion bound. Core-API refuses a start with missing authorities until then, and refuses any configuration with *t* > *n* ([ADR-0039](../adr/0039-authority-exclusion-needs-confirmation.md)).
 - Registration stays before Starting. Clients SHOULD register participants at invitation time, remind them before the freeze, and show them their registration status ([ADR-0041](../adr/0041-registration-stays-before-starting.md)).
@@ -108,7 +113,7 @@ leaf = keccak256( keccak256( abi.encode(uint8 role, uint8 kind, bytes credential
 | Path | Checked by | Check |
 |---|---|---|
 | Aided voter ballot | SAC `validateUserOp` | Merkle proof of `leaf(voter, kind 1/2, SPK, w)` + signature by that SPK over `userOpHash` + call data carries the same leaf ([ballot submission](ballot-submission.md)) |
-| Authority message (DKG, partial decryption) | SAC `validateUserOp` | Same as above with `role = authority`; the call must target an authority function on the BBSC ([ADR-0026](../adr/0026-erc4337-infrastructure.md)) |
+| Authority message (DKG, partial decryption) | SAC `validateUserOp`, then BBSC | Same as above with `role = authority`; the call must target an authority function on the BBSC ([ADR-0026](../adr/0026-erc4337-infrastructure.md)). The BBSC checks that the call's leaf is in its party list, and refuses ballots from party-list leaves ([ADR-0049](../adr/0049-party-bound-calls-write-once-statuses.md)) |
 | Self-pay ballot | BBSC | Merkle proof of `leaf(voter, kind 3, msg.sender, w)` |
 | Core-API actions | BBSC | `msg.sender` holds the BBSC's operator role ([ADR-0014](../adr/0014-interface-driven-governance.md)) |
 
@@ -118,7 +123,8 @@ leaf = keccak256( keccak256( abi.encode(uint8 role, uint8 kind, bytes credential
 ## 5. Privacy notes
 - Leaves contain public keys and addresses only. The mapping `external_id ↔ credential` exists only in the Core DB and at the Interface ([P1](../overview.md#10-design-principles)).
 - On chain a voter is **pseudonymous**: their credential is visible whenever they submit, but their ballot content is not.
-- Core erases the `external_id ↔ credential` mapping after a **retention period configured per election** (0 = at `Finished`) ([ADR-0021](../adr/0021-credential-lifecycle.md)).
+- Core erases the `external_id ↔ credential` mapping after a **retention period configured per election** (0 = at `Finished`) ([ADR-0021](../adr/0021-credential-lifecycle.md)). Core's DB backups keep it until they expire, so the effective retention is the period plus the backup retention. Clients, the Interface included, MUST NOT keep credentials after registration and MUST erase their own link between person and credential within the same period ([ADR-0055](../adr/0055-client-obligations-and-mapping-retention.md), [client obligations §3](client-obligations.md#3-registration-and-the-identity-mapping)).
+- In weighted elections, each leaf carries the voter's weight, so the published leaf list reveals it. The Interface MAY round weights into buckets ([ADR-0056](../adr/0056-accepted-v1-privacy-limits.md)).
 - A credential reused in several elections, for example one passkey, links the voter's participation across them. Clients may register a new credential per election; nothing requires it ([ADR-0047](../adr/0047-accepted-v1-limitations.md)).
 
 ## 6. Open questions

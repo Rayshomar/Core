@@ -1,6 +1,6 @@
 # Core-API — Design
 
-> **Status:** 📐 Designed. The code currently in `src/` is a **legacy prototype** (§12) that will be replaced. · **Scope:** the Core-API service: its role, internal structure and relationships · **Last updated:** 2026-10-11
+> **Status:** 📐 Designed. The code currently in `src/` is a **legacy prototype** (§12) that will be replaced. · **Scope:** the Core-API service: its role, internal structure and relationships · **Last updated:** 2026-10-12
 >
 > Read [docs/overview.md](../docs/overview.md) first. Endpoint-level reference is the Swagger UI served at `/docs` (generated from utoipa annotations). This document does not repeat it.
 
@@ -72,11 +72,11 @@ flowchart TB
 
 | Group | Caller | Purpose |
 |---|---|---|
-| Elections | Main API | Create, edit (only in Ready), read; request transitions: start, stop, cancel, new attempt |
+| Elections | Main API | Create, edit (only in Ready), read; request transitions: start, stop, cancel, new attempt; readiness report and fee estimate during Ready ([ADR-0054](../docs/adr/0054-readiness-report-and-organizer-guide.md)) |
 | Participants | Main API; clients holding a registration token | Add/remove voters and authorities by external ID (Ready); issue one-time registration tokens; register credentials with PoP (voters via the Main API or with a token; authorities only with a token, [ADR-0032](../docs/adr/0032-native-key-holder-agent.md)); replace credentials (with the current key's signature or a fresh token, [ADR-0036](../docs/adr/0036-registration-integrity.md)); registration progress and statistics; fetch a participant's eligibility proof |
 | Voting support | Main API (for a voter), voter clients | Issue bundler API keys; bundler JSON-RPC; ballot status by leaf |
 | Key holders | Key-holder agents ([ADR-0032](../docs/adr/0032-native-key-holder-agent.md)); Main API (status only) | DKG and decryption session status, message index, deadlines |
-| Election data | Main API | Cached on-chain data: configuration, counts, verification progress, results, verification reports |
+| Election data | Main API, verifiers, auditors | Cached on-chain data: configuration (including the permissioned-chain label), counts, verification progress, results, verification reports; the attempt archive ([ADR-0057](../docs/adr/0057-verifiers-pin-and-attempt-archive.md)); the effective mapping retention ([ADR-0055](../docs/adr/0055-client-obligations-and-mapping-retention.md)) |
 | WASM | Main API | Module list, versions, digests, downloads |
 | Operations | Operators | Health, readiness, metrics |
 
@@ -88,21 +88,21 @@ Every transition runs as **one DB transaction**: it validates the guard, changes
 
 | State | What Core-API does |
 |---|---|
-| Ready | Accept configuration edits and registrations; validate PoPs and replacement authorizations ([ADR-0036](../docs/adr/0036-registration-integrity.md)); check DSC presence and an approved budget ([ADR-0023](../docs/adr/0023-dsc-safe-module-budgeted-operator.md)); on a start request, refuse if authorities are missing unless the Interface confirms their exclusion ([ADR-0039](../docs/adr/0039-authority-exclusion-needs-confirmation.md)); on a new attempt, keep or reset registrations as the Interface requests ([ADR-0021](../docs/adr/0021-credential-lifecycle.md)) |
+| Ready | Accept configuration edits and registrations; validate PoPs (made for the current attempt, [ADR-0050](../docs/adr/0050-registration-bound-to-attempt.md)) and replacement authorizations ([ADR-0036](../docs/adr/0036-registration-integrity.md)); refuse deadlines below the chain's lower bound ([ADR-0052](../docs/adr/0052-chain-operators-and-sequencers.md), [ADR-0053](../docs/adr/0053-deadline-schedule.md)); serve the readiness report ([ADR-0054](../docs/adr/0054-readiness-report-and-organizer-guide.md)); check DSC presence and an approved budget ([ADR-0023](../docs/adr/0023-dsc-safe-module-budgeted-operator.md)); on a start request, refuse if authorities are missing unless the Interface confirms their exclusion ([ADR-0039](../docs/adr/0039-authority-exclusion-needs-confirmation.md)); on a new attempt, keep or reset registrations as the Interface requests ([ADR-0021](../docs/adr/0021-credential-lifecycle.md)) |
 | Starting | Fee estimate vs. DSC balance (wait / timeout → Ready); freeze participants; Merkle tree + proofs; publish leaf list and registration statistics; deploy via DSC (with verifier set, *k*, `min_counted`, ballot cap); run DKG as coordinator and party; on a DKG failure, `abort()` the BBSC → Failed ([ADR-0038](../docs/adr/0038-dkg-abort-ends-attempt.md)); publish key references and WASM digests; unlock |
-| InProgress | Bundler endpoint with pre-verification; index ballots; verify proofs (newest first per leaf under `last_counts`, [ADR-0040](../docs/adr/0040-per-credential-ballot-cap.md)); post flags in batches; honor the re-voting policy |
+| InProgress | Bundler endpoint with pre-verification; index ballots; verify proofs (newest first per leaf under `last_counts`, [ADR-0040](../docs/adr/0040-per-credential-ballot-cap.md)); post final statuses in batches: `verified`, `rejected` or `skipped` with its witness ([ADR-0049](../docs/adr/0049-party-bound-calls-write-once-statuses.md)); honor the re-voting policy |
 | Stopped | Close at end time (or on request); finish verifying pending ballots within the verification window ([ADR-0040](../docs/adr/0040-per-credential-ballot-cap.md)) |
 | Finishing | Build the counted-ballot list; sanitize and tally (plus the invalid count when `report_invalid`); publish; wait for *k* verifier attestations ([ADR-0018](../docs/adr/0018-tally-attestations-before-decryption.md), [ADR-0033](../docs/adr/0033-attestations-re-verify-every-ballot.md)); post own partial **first**; verify partials (informational); combine; post the result once *k* result attestations exist ([ADR-0037](../docs/adr/0037-core-partial-first-attested-results.md)); mark `Failed` only under ADR-0037's conditions |
-| Finished / Cancelled / Failed | Destroy Core's DSK share; revoke API keys; erase the identity mapping after the election's retention period ([ADR-0021](../docs/adr/0021-credential-lifecycle.md)); apply retention rules ([db/Design.md](../db/Design.md)) |
+| Finished / Cancelled / Failed | Destroy Core's DSK share; revoke API keys; if a BBSC was deployed, export and pin the attempt archive ([ADR-0057](../docs/adr/0057-verifiers-pin-and-attempt-archive.md)); erase the identity mapping after the election's retention period ([ADR-0021](../docs/adr/0021-credential-lifecycle.md)); apply retention rules ([db/Design.md](../db/Design.md)) |
 
 ## 6. Background workers
 
 | Worker | Job |
 |---|---|
 | **Indexer** | Follows each BBSC/SAC/PSC per chain from a stored cursor; treats events as final only after a per-chain number of confirmations; handles reorgs; mirrors data into the DB |
-| **Verifier** | Takes unverified ballots (newest first per leaf under `last_counts`), fetches payloads, checks hashes, safe-deserializes, verifies proofs; batches results into `postVerification` |
-| **Scheduler** | Deadlines: start and end time, funding timeout, DKG rounds, verification window, attestation, decryption and result deadlines, retention expiry |
-| **Pinner** | Pins every IPFS object referenced by Core's elections (DKG messages, keys, leaf list, registration statistics, tally, partials); ballots are on chain ([ADR-0042](../docs/adr/0042-ballots-stay-on-chain.md)) |
+| **Verifier** | Takes pending ballots (newest first per leaf under `last_counts`), fetches payloads, checks hashes, safe-deserializes, verifies proofs; batches final statuses into `postVerification`, marking a leaf's older pending ballots `skipped` once a newer one is verified ([ADR-0049](../docs/adr/0049-party-bound-calls-write-once-statuses.md)) |
+| **Scheduler** | Deadlines: start and end time, funding timeout, and the schedule of [ADR-0053](../docs/adr/0053-deadline-schedule.md) (DKG rounds, verification, attestation, decryption and result windows); retention expiry |
+| **Pinner** | Pins every IPFS object referenced by Core's elections (DKG messages, keys, leaf list, registration statistics, tally, partials); ballots are on chain ([ADR-0042](../docs/adr/0042-ballots-stay-on-chain.md)). At an attempt's end, exports and pins its archive ([ADR-0057](../docs/adr/0057-verifiers-pin-and-attempt-archive.md)) |
 | **Tally** | In Finishing: sanitizes and adds the counted ballots in parallel (tree reduction), checks the result against the counted list |
 | **Outbox sender** | Signs and sends queued transactions per chain and operator account; tracks nonces, gas bumping and receipts |
 | **Cleanup** | Crypto-shredding, API-key and registration-token expiry, identity-mapping erasure, cache purging |
@@ -129,6 +129,8 @@ Every transition runs as **one DB transaction**: it validates the guard, changes
 
 Secrets, plaintext keys and external IDs never appear in logs.
 
+**Backups.** DB backups never contain Core's DSK share ([ADR-0045](../docs/adr/0045-key-material-excluded-from-backups.md)). Backups that contain the identity mapping are kept for at most the backup retention period *B*, so an election's effective mapping retention is `mapping_retention_days` + *B*. Core-API reports it to the Interface ([ADR-0055](../docs/adr/0055-client-obligations-and-mapping-retention.md)). **Proposed:** *B* ≤ 30 days.
+
 ## 9. Compute and performance
 - FHE work is CPU-heavy. It runs on a dedicated blocking thread pool (e.g. `spawn_blocking` / rayon), never on the async executor's threads.
 - TFHE-rs's `set_server_key` is **thread-local**: each compute thread must set the EvK it needs. (The legacy handlers set it inside async handlers, which is fragile.)
@@ -143,14 +145,15 @@ Secrets, plaintext keys and external IDs never appear in logs.
 | `BIND_ADDR` | Listen address (legacy: `0.0.0.0:4591`) |
 | `CORE_INSTANCE_ID` | Unique ID of this deployment ([data formats §5](../docs/protocols/data-formats.md#5-api-and-identifier-conventions)) |
 | `MAIN_API_TOKENS` | Accepted Bearer tokens (or a reference to them) |
-| `CHAINS` | Per chain: RPC/NaaS URLs, bundler URLs, EntryPoint, confirmations, operator key reference |
+| `CHAINS` | Per chain: RPC/NaaS URLs, bundler URLs, EntryPoint, confirmations, operator key reference; public or permissioned; forced-inclusion delay ([ADR-0052](../docs/adr/0052-chain-operators-and-sequencers.md)) |
+| `BACKUP_RETENTION_DAYS` | *B*: how long DB backups are kept ([ADR-0055](../docs/adr/0055-client-obligations-and-mapping-retention.md)) |
 | `KEK_REF` | Where the key-encryption key for Core's share lives |
 | `DA_ENDPOINTS` | Off-chain storage endpoints |
 | `WASM_DIST_DIR` | Directory of built module artifacts |
 | `RUST_LOG` | Log level |
 
 ## 11. Observability
-- Structured logs (**Proposed:** `tracing`) with request and attempt IDs.
+- Structured logs (**Proposed:** `tracing`) with request and attempt IDs. The bundler endpoint does not log client IP addresses, and request logs are kept briefly (**Proposed:** at most 7 days; [ADR-0056](../docs/adr/0056-accepted-v1-privacy-limits.md)).
 - Metrics (**Proposed:** Prometheus): queue depths, verification throughput, outbox status, indexer lag.
 - The `state_transition` table is the audit trail of every transition and its actor.
 
@@ -180,4 +183,6 @@ Deferred to implementation:
 - ❓ Fee-estimation formula for Starting.
 - ❓ When Core-API gets its own bundler ([ADR-0026](../docs/adr/0026-erc4337-infrastructure.md)).
 - ❓ Which IPFS pinning services to use.
+- ❓ Default deadline values, and the forced-inclusion delay of each supported chain ([ADR-0052](../docs/adr/0052-chain-operators-and-sequencers.md), [ADR-0053](../docs/adr/0053-deadline-schedule.md)).
+- ❓ Schema of the readiness report ([ADR-0054](../docs/adr/0054-readiness-report-and-organizer-guide.md)) and format of the attempt archive ([ADR-0057](../docs/adr/0057-verifiers-pin-and-attempt-archive.md)).
 - ❓ Bit-identical tally computation across machines ([review FEAS-03](../docs/reviews/2026-10-11-security-ux-review.md#feas-03-tally-recomputation-must-be-bit-exact)), and the verification and tally benchmarks of [ADR-0048](../docs/adr/0048-performance-targets-before-v1.md).

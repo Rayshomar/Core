@@ -1,6 +1,6 @@
 # ADR-0041: Registration stays before Starting; clients prompt early
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0054](0054-readiness-report-and-organizer-guide.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 

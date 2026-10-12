@@ -1214,7 +1214,7 @@ These were examined and found sound, so the next reviewer need not repeat them:
 
 ## 9. Resolution
 
-Decisions taken with the maintainers on 2026-10-11, for every Critical, High and Medium finding. The ADRs carry the details; anything they mark **Proposed** is still open.
+Decisions taken with the maintainers: on 2026-10-11 for every Critical, High and Medium finding, and on 2026-10-12 for every Low and Info finding. The ADRs carry the details; anything they mark **Proposed** is still open.
 
 ### 9.1 Critical and High findings
 
@@ -1250,16 +1250,48 @@ The Medium round came after the decisions in §9.1, which changed two recommenda
 | UX-04, FEAS-04 | Option 1 each: device and verifier targets, ballot-size limits and the `ZkComputeLoad` choice set by benchmarks; hosting requirements published | [ADR-0048](../adr/0048-performance-targets-before-v1.md) |
 | FEAS-03 | Option 3: research first | ❓ in [ballot types §1](../protocols/ballot-types.md#1-the-ballot-type-framework), [threshold decryption §6](../protocols/threshold-decryption.md#6-open-questions) and src/Design.md §13 |
 
-### 9.3 Partly addressed and still open
+### 9.3 Low and Info findings
 
-Partly addressed by these decisions:
-- CONS-07: the security-model statements tied to the decisions above were updated;
-- CONS-08: columns for the new settings were added to the DB design;
-- CONS-09: glossary entries for the new terms were added;
-- UX-09: the verification window exists; the other deadlines remain ❓;
-- FEAS-06: ballots no longer depend on pinning (ADR-0042); the remaining public objects still do.
+Before deciding, each Low and Info finding was re-checked against ADRs 0032–0048. The earlier decisions changed several of them:
 
-Still open, in this report only: SEC-14 to SEC-18, PRIV-04 to PRIV-07, UX-05 to UX-08, CONS-02, CONS-04 to CONS-06, FEAS-05 to FEAS-07 (all Low or Info).
+- **Worse or wider:**
+  - SEC-14: ADR-0037 makes the BBSC count partials, which needs per-party attribution. It now rates Medium.
+  - SEC-17: ADR-0037 and ADR-0040 added deadlines, so whoever controls inclusion can hold back authority partials after seeing them and force a re-run.
+  - UX-08: ADR-0032 to ADR-0039 added organizer steps. It now rates Medium.
+  - CONS-04: ADR-0043's width check relies on `Valid` bounding every entry.
+- **New conflict:** ADR-0040 set the PSC's per-leaf limit equal to the ballot cap for every leaf, which would stall an authority's DKG messages (recorded with CONS-02).
+- **Smaller:**
+  - SEC-15: ADR-0033 verifiers catch a flipped flag.
+  - PRIV-06: since ADR-0042, voters no longer upload to IPFS.
+  - UX-05: ADR-0044 rules out modules that differ from Core's.
+  - UX-06: T21 already covers the page.
+- **Mostly resolved:** CONS-06 and CONS-07 were fixed with the edits for §9.1 and §9.2. Only the remainders were done in this round.
+
+| Finding | Decision | Recorded in |
+|---|---|---|
+| SEC-14 | Option 1: authority calls carry the leaf; one partial per party; no ballots from party-list leaves | [ADR-0049](../adr/0049-party-bound-calls-write-once-statuses.md) |
+| SEC-15 | Option 1: write-once statuses (`pending` → `verified` \| `rejected` \| `skipped` with witness); "counted" and "superseded" derived | [ADR-0049](../adr/0049-party-bound-calls-write-once-statuses.md) |
+| SEC-16 | Option 1: `reg_msg` includes the attempt number | [ADR-0050](../adr/0050-registration-bound-to-attempt.md) |
+| SEC-17 | Option 2 for permissioned chains (labelled, no guarantee against the operator), plus option 1's rules for public chains: key holders and verifiers submit through routes they choose; deadlines exceed the forced-inclusion delay; new threat T32 | [ADR-0052](../adr/0052-chain-operators-and-sequencers.md) |
+| SEC-18, CONS-02 | Option 1: the PSC reads BBSC state during validation; per-role allowances (voters up to the cap, authorities up to their DKG messages plus one partial); T12 rewritten | [ADR-0051](../adr/0051-paymaster-checks-bbsc-state.md) |
+| UX-09 | Option 1: one deadline schedule now; default values set by benchmarks | [ADR-0053](../adr/0053-deadline-schedule.md) |
+| UX-08 | Option 1, extended: a readiness report in Core-API, the fee estimate throughout Ready, and an organizer guide once the values are known | [ADR-0054](../adr/0054-readiness-report-and-organizer-guide.md) |
+| PRIV-04 | Option 1: published client obligations; mapping retention includes backups (effective retention = period + backup retention) | [ADR-0055](../adr/0055-client-obligations-and-mapping-retention.md), [client obligations](../protocols/client-obligations.md) |
+| UX-07 | Option 1 as a recommendation: T9 states the limit; clients should offer two bundlers | [ADR-0055](../adr/0055-client-obligations-and-mapping-retention.md) |
+| PRIV-05, PRIV-06, PRIV-07 | Option 1 each: limits stated, with guidance (weight buckets, no IP logging, fresh self-pay address) | [ADR-0056](../adr/0056-accepted-v1-privacy-limits.md) |
+| FEAS-06 | Option 1: verifiers pin what they check; Core-API archives each attempt | [ADR-0057](../adr/0057-verifiers-pin-and-attempt-archive.md) |
+| FEAS-07 | ADR-0025's follow-up closed | [ADR-0058](../adr/0058-seeded-encryption-for-benaloh.md) |
+| UX-05 | Option 3: documented only; `report_invalid` keeps no default | [ballot types §1](../protocols/ballot-types.md#1-the-ballot-type-framework), [client obligations §2](../protocols/client-obligations.md#2-ballot-validation) |
+| UX-06 | Option 1: the client shows a receipt; docs say the check uses the page's RPC; `rayshomar-cli check-ballot` | [ballot submission §5](../protocols/ballot-submission.md#5-verification-and-inclusion), [client obligations §5](../protocols/client-obligations.md#5-receipts-and-inclusion) |
+| FEAS-05 | Option 2: listed as an open question, checked before v1 | ❓ in [contracts/Design.md §10](../../contracts/Design.md#10-open-questions) |
+| CONS-04 | Fix applied: block-aligned widths; `Valid` always checks the declared maximum; sanitizing expansion required | [ballot types §1](../protocols/ballot-types.md#1-the-ballot-type-framework) |
+| CONS-05 | Fix applied: "MUST NOT be able to learn"; DSKᵢ in the key-holder agent | [key generation §2](../protocols/key-generation.md#2-outputs) |
+| CONS-06 | Fix applied: the "Finishing → Failed" edge now reads "deadline missed" | [overview §8](../overview.md#8-election-life-cycle) |
+| CONS-07 | Remaining statements updated: T9, T12, T13, the chain rows of §2 | [security model](../security-model.md) |
+| CONS-08 | Fix applied: deadline columns, `params_hash`, `zk_compute_load`, `backend_id` on the attempt, `registrations_reset` default; one person may be voter and authority (two rows, separate credentials) | [db/Design.md §4](../../db/Design.md#4-tables), [eligibility §1](../protocols/eligibility.md#1-credentials) |
+| CONS-09 | Fix applied: glossary entries added | [overview §12.3](../overview.md#123-terms) |
+
+No finding of this report is left without a decision. The remaining open items are values and formats marked ❓ or **Proposed** in the ADRs.
 
 ## 10. Sources
 

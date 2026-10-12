@@ -1,6 +1,6 @@
 # ADR-0008: One bulletin-board abstraction for EVM chains and no-chain mode
 
-- **Status:** Accepted · Refined by [ADR-0026](0026-erc4337-infrastructure.md) · Amended by [ADR-0035](0035-no-chain-mode-for-tests-only.md)
+- **Status:** Accepted · Refined by [ADR-0026](0026-erc4337-infrastructure.md) · Amended by [ADR-0035](0035-no-chain-mode-for-tests-only.md), [ADR-0052](0052-chain-operators-and-sequencers.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 

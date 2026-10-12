@@ -1,6 +1,6 @@
 # ADR-0021: Credential life cycle — carry-over, loss and retention
 
-- **Status:** Accepted · Refined by [ADR-0039](0039-authority-exclusion-needs-confirmation.md)
+- **Status:** Accepted · Refined by [ADR-0039](0039-authority-exclusion-needs-confirmation.md), [ADR-0050](0050-registration-bound-to-attempt.md), [ADR-0055](0055-client-obligations-and-mapping-retention.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Refines:** [ADR-0013](0013-election-attempts-and-terminal-states.md)

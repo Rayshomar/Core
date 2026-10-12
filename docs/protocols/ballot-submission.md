@@ -1,8 +1,8 @@
 # Ballot Submission
 
-> **Status:** 📐 Designed · **Scope:** from an encrypted ballot on the voter's device to a verified ballot on the bulletin board · **Last updated:** 2026-10-11
+> **Status:** 📐 Designed · **Scope:** from an encrypted ballot on the voter's device to a verified ballot on the bulletin board · **Last updated:** 2026-10-12
 >
-> Decisions: [ADR-0009](../adr/0009-configurable-ballot-data-storage.md) (storage), [ADR-0010](../adr/0010-signature-schemes-p256-and-secp256k1.md) (signatures), [ADR-0012](../adr/0012-configurable-revoting-policy.md) (re-voting), [ADR-0024](../adr/0024-ballot-rejection-and-invalid-count.md) (rejections), [ADR-0040](../adr/0040-per-credential-ballot-cap.md) (ballot cap, verification order), [ADR-0042](../adr/0042-ballots-stay-on-chain.md) (ballots on chain), [ADR-0046](../adr/0046-revoting-coercion-limits.md) and [ADR-0047](../adr/0047-accepted-v1-limitations.md) (stated limits). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
+> Decisions: [ADR-0009](../adr/0009-configurable-ballot-data-storage.md) (storage), [ADR-0010](../adr/0010-signature-schemes-p256-and-secp256k1.md) (signatures), [ADR-0012](../adr/0012-configurable-revoting-policy.md) (re-voting), [ADR-0024](../adr/0024-ballot-rejection-and-invalid-count.md) (rejections), [ADR-0040](../adr/0040-per-credential-ballot-cap.md) (ballot cap, verification order), [ADR-0042](../adr/0042-ballots-stay-on-chain.md) (ballots on chain), [ADR-0049](../adr/0049-party-bound-calls-write-once-statuses.md) (write-once statuses), [ADR-0051](../adr/0051-paymaster-checks-bbsc-state.md) (sponsorship), [ADR-0055](../adr/0055-client-obligations-and-mapping-retention.md) (bundlers, [client obligations](client-obligations.md)), [ADR-0046](../adr/0046-revoting-coercion-limits.md) and [ADR-0047](../adr/0047-accepted-v1-limitations.md) (stated limits). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
 
 There are two paths to the BBSC: **aided** (an ERC-4337 UserOp sponsored by the organizer) and **self-pay** (a normal transaction from the voter's wallet). Both produce the same ballot record and go through the same verification.
 
@@ -54,7 +54,7 @@ sequenceDiagram
     C->>BU: forward UserOp
     BU->>EP: handleOps
     EP->>SAC: validateUserOp (Merkle proof, signature, call data, nonce)
-    EP->>PSC: validatePaymasterUserOp (known SAC, active BBSC, budget)
+    EP->>PSC: validatePaymasterUserOp (known SAC, BBSC state, allowance, budget)
     EP->>SAC: execute
     SAC->>B: submitBallot(leaf, ballot data)
     B->>B: check phase, time window, re-vote policy, store, emit BallotSubmitted
@@ -79,16 +79,18 @@ sequenceDiagram
   - the signature by the credential;
   - **that `callData` targets the BBSC's `submitBallot` (or, for `role = authority`, an authority function) with the same `leaf`**. Without this check, voter A could submit as voter B or call arbitrary contracts;
   - the nonce key equals `H(leaf)`.
-- **PSC:** the sender is a known SAC, the call targets the active BBSC, the election's sponsorship budget is not exceeded, and the leaf is below the ballot cap.
+- **PSC** ([ADR-0051](../adr/0051-paymaster-checks-bbsc-state.md)): the sender is a known SAC, the call targets the active BBSC, the BBSC's state allows the call (phase, and under `single` no pending or verified ballot of the leaf), the election's sponsorship budget is not exceeded, and the leaf is below its allowance: the ballot cap for voter leaves.
 - **BBSC:**
   - the caller is a registered SAC;
+  - the leaf is not in the party list ([ADR-0049](../adr/0049-party-bound-calls-write-once-statuses.md));
   - the attempt is `InProgress` and `block.timestamp` is inside the voting window;
   - the leaf has submitted fewer than `max_ballots_per_leaf` ballots in this attempt, rejected ones included ([ADR-0040](../adr/0040-per-credential-ballot-cap.md));
   - the re-voting policy (§4).
 
 ### 2.3 Bundler API keys
 - Issued by Core-API through the Interface, scoped to one election and one credential, short-lived, and rate-limited.
-- They gate access to Core-API's bundler endpoint. For now that endpoint pre-verifies ballots and forwards them to NaaS bundlers; Core-API will run its own bundler later ([ADR-0026](../adr/0026-erc4337-infrastructure.md)). Permissioned chains need a bundler provided by the chain operator until then. A voter MAY instead use any public bundler that supports the EntryPoint in use ([security model T9](../security-model.md#4-threats-and-mitigations)).
+- They gate access to Core-API's bundler endpoint. For now that endpoint pre-verifies ballots and forwards them to NaaS bundlers; Core-API will run its own bundler later ([ADR-0026](../adr/0026-erc4337-infrastructure.md)). Permissioned chains need a bundler provided by the chain operator until then.
+- A voter MAY instead use any public bundler that supports the EntryPoint in use. Most public bundlers need an account or API key, so for most voters this is not a practical way around a censoring relay ([security model T9](../security-model.md#4-threats-and-mitigations)). Clients SHOULD therefore offer at least two independent bundlers, and SHOULD tell voters that they can switch to self-pay by re-registering before the freeze ([client obligations §4](client-obligations.md#4-submission-paths)).
 
 ## 3. Self-pay path
 
@@ -113,10 +115,12 @@ The voter pays gas. Everything after submission is the same as on the aided path
 
 The BBSC keeps, per leaf, the list of that credential's ballot indices and the index of the latest one.
 
+**Statuses are write-once** ([ADR-0049](../adr/0049-party-bound-calls-write-once-statuses.md)). A ballot is `pending` from submission. Core-API then posts exactly one final status: `verified`, `rejected(reason)`, or, under `last_counts` only, `skipped` (not verified because a newer ballot of the same leaf is already verified). The BBSC refuses any change to a final status. Which ballot counts is derived from the final statuses with the rule below. "Counted" and "superseded" are never stored.
+
 | `revote_policy` | BBSC behavior | Ballot counted |
 |---|---|---|
-| `single` | Rejects a further submission from the same leaf **unless every earlier ballot of that leaf is `rejected`**, and always once the cap is reached | The leaf's verified ballot |
-| `last_counts` | Accepts until the cap is reached; marks the earlier ballot *superseded* | The latest **verified** ballot of each leaf; if the latest is rejected, the previous verified one counts |
+| `single` | Rejects a further submission from the same leaf **unless every earlier ballot of that leaf is `rejected`**, and always once the cap is reached | The leaf's `verified` ballot (at most one exists) |
+| `last_counts` | Accepts until the cap is reached | The newest `verified` ballot of each leaf; the leaf's other ballots are *superseded* |
 
 **A rejected ballot does not cost the vote, up to the ballot cap** ([ADR-0024](../adr/0024-ballot-rejection-and-invalid-count.md), [ADR-0040](../adr/0040-per-credential-ballot-cap.md)). The BBSC counts every submission of a leaf, rejected ones included, against `max_ballots_per_leaf` (**Proposed** default: 10). Verification is asynchronous, so under `single` a voter whose ballot is still pending must wait for its flag before retrying. A ballot still pending, or rejected after the end time, cannot be retried; voters and self-pay clients should vote well before the end ([ADR-0047](../adr/0047-accepted-v1-limitations.md)).
 
@@ -128,20 +132,22 @@ Re-votes are visible per credential on chain. A coercer who learns the credentia
 1. The chain indexer sees `BallotSubmitted(leaf, index, payload_hash, …)`.
 2. Core fetches `ct` according to the storage strategy and checks `keccak256(ct) == payload_hash`.
 3. Core safe-deserializes it with size and conformance limits ([data formats](data-formats.md)), then runs `verify_and_expand(crs, ek, metadata)` with the metadata rebuilt from the chain ID, the BBSC and the submitting leaf.
-4. Core posts `verified` or `rejected(reason)` to the BBSC in batches (`postVerification`), using its operator role.
+4. Core posts the final status, `verified` or `rejected(reason)`, to the BBSC in batches (`postVerification`), using its operator role.
 
 When the ballot came through Core-API's bundler endpoint, step 3 already ran before forwarding, so step 4 can follow inclusion directly.
 
-**Order and deadline** ([ADR-0040](../adr/0040-per-credential-ballot-cap.md)):
-- Under `last_counts`, Core verifies each leaf's ballots from newest to oldest. Once one is verified, the leaf's older ballots are marked `superseded` without verification.
-- Verification MUST finish within `verification_window` after the end time. **Proposed:** otherwise `fail()` is allowed with reason `verification_timeout`.
+**Order and deadline** ([ADR-0040](../adr/0040-per-credential-ballot-cap.md), [ADR-0049](../adr/0049-party-bound-calls-write-once-statuses.md), [ADR-0053](../adr/0053-deadline-schedule.md)):
+- Under `last_counts`, Core verifies each leaf's ballots from newest to oldest. Once one is verified, the leaf's older pending ballots are marked `skipped` without verification, each with the newer verified ballot's index as witness.
+- Every ballot MUST have a final status within `verification_window_secs` after the end time. **Proposed:** otherwise `fail()` is allowed with reason `verification_timeout`.
 
 **Re-verification.** Before attesting the tally, every verifier repeats steps 2–3 for every ballot that can affect the counted list, and does not rely on Core's flags ([ADR-0033](../adr/0033-attestations-re-verify-every-ballot.md)). Anyone else can do the same with the CLI.
 
-**Inclusion check by the voter (recorded-as-cast).** After inclusion the client reads the BBSC record for its leaf directly from the chain (not through Core-API) and compares the stored `payload_hash` with the one it kept. It then shows the voter the result and, once Core has posted it, the verification flag.
+**Inclusion check by the voter (recorded-as-cast).**
+- After inclusion, the client reads the BBSC record for its leaf from the chain, not through Core-API's API, and compares the stored `payload_hash` with the one it kept. It then shows the voter the result and, once Core has posted it, the ballot's status.
+- In a browser, that read goes through the RPC endpoint the page uses, so a dishonest page or provider could fake it (security model T21). The client therefore MUST show the voter a **receipt**: the payload hash and the transaction hash, in a form the voter can copy and look up with a block explorer or tool of their choice, for example `rayshomar-cli check-ballot` ([client obligations §5](client-obligations.md#5-receipts-and-inclusion)).
 
 ## 6. Staging and indexing in the Core DB
-- Ballots relayed through Core-API are written to the DB as `staged` *before* forwarding, so a crash cannot lose them, and then follow `submitted → on_chain → verified / rejected / superseded`.
+- Ballots relayed through Core-API are written to the DB as `staged` *before* forwarding, so a crash cannot lose them, and then follow `submitted → on_chain → verified / rejected / skipped`.
 - Ballots that bypass Core (self-pay, third-party bundlers) are created directly as `on_chain` by the indexer.
 - The DB is a cache of the BBSC ([P2](../overview.md#10-design-principles)); the indexer can rebuild it. See [db/Design.md](../../db/Design.md).
 
@@ -153,10 +159,10 @@ For development and tests only ([ADR-0035](../adr/0035-no-chain-mode-for-tests-o
 
 ## 8. Limits
 - Core-API MUST enforce a maximum payload size per ballot type and parameter set. The BBSC SHOULD enforce the same limit for `calldata` and `storage`.
-- The BBSC MUST enforce `max_ballots_per_leaf` on every submission path: aided, self-pay and third-party bundlers ([ADR-0040](../adr/0040-per-credential-ballot-cap.md)). The PSC's per-leaf sponsorship limit equals it.
-- Core-API's endpoint additionally applies rate limits per API key and per leaf.
+- The BBSC MUST enforce `max_ballots_per_leaf` on every submission path: aided, self-pay and third-party bundlers ([ADR-0040](../adr/0040-per-credential-ballot-cap.md)). The PSC sponsors voter leaves up to the same cap; authority leaves have their own allowance ([ADR-0051](../adr/0051-paymaster-checks-bbsc-state.md)).
+- Core-API's endpoint additionally applies rate limits per API key and per leaf. It does not log client IP addresses ([ADR-0056](../adr/0056-accepted-v1-privacy-limits.md)).
 
 ## 9. Open questions
-- ❓ Values of `max_ballots_per_leaf` and `verification_window` ([ADR-0040](../adr/0040-per-credential-ballot-cap.md)).
+- ❓ The value of `max_ballots_per_leaf` ([ADR-0040](../adr/0040-per-credential-ballot-cap.md)), and the default of `verification_window_secs`, set by benchmarks ([ADR-0053](../adr/0053-deadline-schedule.md)).
 
 Earlier open questions were settled in [ADR-0024](../adr/0024-ballot-rejection-and-invalid-count.md), [ADR-0027](../adr/0027-ipfs-client-uploads.md) and [ADR-0031](../adr/0031-zk-compute-load-verify.md).

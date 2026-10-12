@@ -1,8 +1,8 @@
 # Threshold Decryption
 
-> **Status:** 📐 Interface designed · protocol: development backend now, production backend to be chosen ([ADR-0016](../adr/0016-develop-on-insecure-dev-backend.md)) · **Scope:** turning the cipher tally into a public result in state `Finishing` · **Last updated:** 2026-10-11
+> **Status:** 📐 Interface designed · protocol: development backend now, production backend to be chosen ([ADR-0016](../adr/0016-develop-on-insecure-dev-backend.md)) · **Scope:** turning the cipher tally into a public result in state `Finishing` · **Last updated:** 2026-10-12
 >
-> Decisions: [ADR-0005](../adr/0005-pluggable-threshold-key-protocol.md), [ADR-0006](../adr/0006-core-api-holds-one-key-share.md), [ADR-0018](../adr/0018-tally-attestations-before-decryption.md) (tally attestations), [ADR-0032](../adr/0032-native-key-holder-agent.md) (key-holder agent), [ADR-0033](../adr/0033-attestations-re-verify-every-ballot.md) (re-verification, minimum counted set), [ADR-0034](../adr/0034-authorities-approve-verifiers.md) (verifier set), [ADR-0035](../adr/0035-no-chain-mode-for-tests-only.md) (chain data), [ADR-0037](../adr/0037-core-partial-first-attested-results.md) (Core first, attested results). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
+> Decisions: [ADR-0005](../adr/0005-pluggable-threshold-key-protocol.md), [ADR-0006](../adr/0006-core-api-holds-one-key-share.md), [ADR-0018](../adr/0018-tally-attestations-before-decryption.md) (tally attestations), [ADR-0032](../adr/0032-native-key-holder-agent.md) (key-holder agent), [ADR-0033](../adr/0033-attestations-re-verify-every-ballot.md) (re-verification, minimum counted set), [ADR-0034](../adr/0034-authorities-approve-verifiers.md) (verifier set), [ADR-0035](../adr/0035-no-chain-mode-for-tests-only.md) (chain data), [ADR-0037](../adr/0037-core-partial-first-attested-results.md) (Core first, attested results), [ADR-0049](../adr/0049-party-bound-calls-write-once-statuses.md) (partials per party), [ADR-0052](../adr/0052-chain-operators-and-sequencers.md) (independent submission), [ADR-0053](../adr/0053-deadline-schedule.md) (deadlines), [ADR-0057](../adr/0057-verifiers-pin-and-attempt-archive.md) (pinning). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
 
 Only the **cipher tally** is ever decrypted, never an individual ballot. Before decryption may start, independent **verifiers** re-verify the ballots and attest on chain that the posted tally is genuine. Then each key holder contributes a *partial decryption* with a proof that it is correct, Core-API first. The verifiers check the partials, combine them and attest the result, which anyone can then post and anyone can redo.
 
@@ -35,7 +35,7 @@ sequenceDiagram
     K->>B: read T and window state through own RPC
     K->>K: check hash, window, approved verifiers, min_counted
     K->>K: partial_decrypt(DSK_i, T) → d_i, π_i
-    K->>B: postPartialDecryption(d_i, π_i) via SAC/PSC
+    K->>B: postPartialDecryption(leaf, d_i, π_i) via SAC/PSC, own bundler
     VF->>VF: verify_partial for each, combine t valid, decode
     VF->>B: attestResult(result_hash)
     C->>B: postResult(result) → Finished (anyone may)
@@ -43,9 +43,9 @@ sequenceDiagram
 
 1. **Cipher tally.** Core-API computes `T` by sanitizing and summing the counted ballots ([ballot types](ballot-types.md)), adding the invalid-ballot count entry if the election enables `report_invalid` ([ADR-0024](../adr/0024-ballot-rejection-and-invalid-count.md)). It publishes `T` under the storage strategy, with its hash and the list of counted ballot indices on the BBSC.
 2. **Tally attestations** (§3). Verifiers re-verify, recompute and attest. After *k* attestations for the posted `tally_hash`, and only if the counted list has at least `min_counted` entries, the BBSC opens the decryption window with a deadline.
-3. **Partials.** Core-API posts its own partial first, with its operator key. Then each authority's agent fetches `T`, checks its hash and the open window, computes `(dᵢ, πᵢ)` and posts them through the SAC/PSC path ([ADR-0026](../adr/0026-erc4337-infrastructure.md)).
+3. **Partials.** Core-API posts its own partial first, with its operator key. Then each authority's agent fetches `T`, checks its hash and the open window, computes `(dᵢ, πᵢ)` and posts them through the SAC/PSC path ([ADR-0026](../adr/0026-erc4337-infrastructure.md)), with its leaf, through a bundler its operator chooses ([ADR-0049](../adr/0049-party-bound-calls-write-once-statuses.md), [ADR-0052](../adr/0052-chain-operators-and-sequencers.md)).
 4. **Result** (§4). Verifiers run `verify_partial` on every posted partial, combine *t* valid ones, decode the result per ballot type and attest it. Once *k* result attestations exist, anyone may post the result, and the attempt becomes `Finished`. Core-API also verifies partials and may record its findings (`postPartialVerification`), but they are informational.
-5. **Failure.** If the tally attestations are missing at their deadline, or fewer than *t* partials were posted by the decryption deadline, Core-API marks the attempt `Failed` ([ADR-0022](../adr/0022-transition-permissions.md), [ADR-0037](../adr/0037-core-partial-first-attested-results.md)).
+5. **Failure.** If the tally attestations are missing at their deadline, or fewer than *t* partials were posted by the decryption deadline, Core-API marks the attempt `Failed` ([ADR-0022](../adr/0022-transition-permissions.md), [ADR-0037](../adr/0037-core-partial-first-attested-results.md)). The deadlines are part of one schedule ([ADR-0053](../adr/0053-deadline-schedule.md)).
 
 ## 3. Tally attestations
 
@@ -57,7 +57,8 @@ A threshold decryption service can be misused as a **decryption oracle**. If the
   2. derives the counted list from its own results and the re-voting policy, without relying on Core's flags;
   3. computes the minimum tally width from the published leaf list and the ballot parameters, and refuses if the recorded width is smaller ([ADR-0043](../adr/0043-everyone-checks-tally-width.md));
   4. recomputes sanitization and the sum with the EvK;
-  5. posts `attestTally(tally_hash)` only if its counted list and its tally hash both equal the posted ones.
+  5. posts `attestTally(tally_hash)` only if its counted list and its tally hash both equal the posted ones, through an RPC endpoint it chooses ([ADR-0052](../adr/0052-chain-operators-and-sequencers.md));
+  6. pins the off-chain objects it fetched ([ADR-0057](../adr/0057-verifiers-pin-and-attempt-archive.md)).
 - **Proposed:** a verifier that disagrees with a flag publishes a signed report of its own result per ballot index.
 - The BBSC MUST NOT accept partial decryptions until *k* distinct verifiers of the approved set have attested to the posted `tally_hash`, and MUST NOT open the window if the counted list has fewer than `min_counted` entries.
 - The key-holder agent MUST check, through an RPC endpoint its operator trusts ([ADR-0035](../adr/0035-no-chain-mode-for-tests-only.md)), that:
@@ -75,6 +76,8 @@ A threshold decryption service can be misused as a **decryption oracle**. If the
 Core-API holds one share and could otherwise see the result first and then turn the attempt into a failure ([security model T24](../security-model.md#4-threats-and-mitigations)). So ([ADR-0037](../adr/0037-core-partial-first-attested-results.md)):
 
 - The BBSC MUST accept authority partials only after Core-API's own partial is recorded.
+- Each authority partial carries the authority's leaf. The BBSC MUST record at most one partial per party and MUST count partials by party ([ADR-0049](../adr/0049-party-bound-calls-write-once-statuses.md)).
+- The key-holder agent MUST submit its partial through a bundler its operator chooses, with fallbacks, and retry another route if it is not included in time. The decryption deadline exceeds the chain's forced-inclusion delay, so neither Core-API's endpoint nor a sequencer can hold a partial back past it after seeing it ([ADR-0052](../adr/0052-chain-operators-and-sequencers.md), [security model T32](../security-model.md#4-threats-and-mitigations)). On a permissioned chain, the chain operator still can; such elections are labelled.
 - Verifiers run `verify_partial` on every posted partial, `combine` *t* valid ones, decode the result and post `attestResult(result_hash)`.
 - Once *k* distinct verifiers of the approved set have attested the same `result_hash`, **anyone** MAY call `postResult(result)`. The BBSC checks the hash and moves to `Finished`.
 - After the decryption deadline, `fail()` is allowed only if fewer than *t* partials were posted. **Proposed:** if *t* or more were posted but no result reaches *k* attestations, because too many partials are invalid, `fail()` becomes allowed after a further result deadline with reason `invalid_partials`.
@@ -93,6 +96,7 @@ Using only the BBSC (and referenced IPFS data), anyone can:
 ## 6. Open questions
 - ❓ Production backend, share format and proof system for `πᵢ` (it must be publicly verifiable): chosen with the backend ([ADR-0016](../adr/0016-develop-on-insecure-dev-backend.md)).
 - ❓ Robustness: tolerating malicious partials beyond simply discarding them.
-- ❓ How verifiers submit their attestations (**Proposed:** their own accounts) and the length of the attestation, decryption and result deadlines.
+- ❓ How verifiers submit their attestations (**Proposed:** their own accounts, through an RPC endpoint they choose).
+- ❓ The default lengths of the attestation, decryption and result windows, set by benchmarks ([ADR-0053](../adr/0053-deadline-schedule.md)).
 - ❓ The protocol-wide floor for `min_counted` ([ADR-0033](../adr/0033-attestations-re-verify-every-ballot.md)).
 - ❓ Whether the sanitized tally is bit-identical across machines, CPU types and backends, as comparing `tally_hash` needs. To be settled by benchmarks before the tally is implemented ([review FEAS-03](../reviews/2026-10-11-security-ux-review.md#feas-03-tally-recomputation-must-be-bit-exact)).

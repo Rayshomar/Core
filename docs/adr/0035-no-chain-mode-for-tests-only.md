@@ -1,6 +1,6 @@
 # ADR-0035: No-chain mode for development and tests only; key holders choose their RPC
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0052](0052-chain-operators-and-sequencers.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Amends:** [ADR-0008](0008-multi-target-bulletin-board.md) (no-chain mode is no longer offered for low-stakes elections)

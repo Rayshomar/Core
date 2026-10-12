@@ -33,12 +33,14 @@ Election states: `Ready → Starting → InProgress → Stopped → Finishing �
 - **No-chain mode is for development and tests only** (ADR-0035).
 - **Ballot bytes always on chain** (calldata or storage); IPFS only for large public objects (ADR-0042).
 - **Core's DSK share never enters a DB backup** (ADR-0045).
+- **Ballot statuses are write-once** (`pending` → `verified` | `rejected` | `skipped`); authority calls carry the caller's leaf and partials are counted per party (ADR-0049).
+- **Every on-chain deadline exceeds the chain's forced-inclusion delay**; key holders and verifiers submit through routes they choose, never only Core's bundler; permissioned-chain elections are labelled (ADR-0052, 0053).
 - Key backend: build against the `insecure-dev` backend; it must never ship in release builds (ADR-0016).
 - Untrusted TFHE data is read only with TFHE-rs **safe (size-limited, conformant) deserialization**, never raw bincode.
 
 ## Documentation map and conventions
 
-- `docs/overview.md`: big picture, life cycle, glossary. `docs/security-model.md`: trust, threats T1–T20. `docs/adr/`: decisions (index and how ADRs are used: `docs/adr/README.md`; new decisions are new ADRs, never edits of accepted ones). `docs/reviews/`: design reviews whose finding IDs (`SEC-nn`, …) ADRs cite. `docs/protocols/`: cross-cutting specs (ballot types, eligibility, ballot submission, key generation, threshold decryption, data formats). `*/Design.md`: per-part design. `*/README.md`: build/run/test how-to. `docs/reference/tfhe-rs/`: copies of upstream TFHE-rs pages.
+- `docs/overview.md`: big picture, life cycle, glossary. `docs/security-model.md`: trust, threats T1–T32. `docs/adr/`: decisions (index and how ADRs are used: `docs/adr/README.md`; new decisions are new ADRs, never edits of accepted ones). `docs/reviews/`: design reviews whose finding IDs (`SEC-nn`, …) ADRs cite. `docs/protocols/`: cross-cutting specs (ballot types, eligibility, ballot submission, key generation, threshold decryption, data formats, client obligations). `*/Design.md`: per-part design. `*/README.md`: build/run/test how-to. `docs/reference/tfhe-rs/`: copies of upstream TFHE-rs pages.
 - Explanation lives in docs. **Reference lives in code**: utoipa → Swagger (`/docs`), rustdoc (→ wasm-bindgen `.d.ts`), Solidity NatSpec (→ `forge doc`), SQL `COMMENT ON`. Don't duplicate signatures in docs once code exists; link instead.
 - Status markers: ✅ Implemented · 🚧 In progress · 📐 Designed · ❓ Open question; **Proposed** = not yet confirmed. Keep them accurate when implementing.
 - RFC 2119 words (MUST/SHOULD/MAY) only in `docs/protocols/` and `docs/security-model.md`. Diagrams are Mermaid (the repo is on GitLab). Avoid `&` in headings that are linked to (GitLab collapses the double hyphen in anchors), and avoid `;` inside sequence-diagram messages.
@@ -57,6 +59,8 @@ Election states: `Ready → Starting → InProgress → Stopped → Finishing �
 | An endpoint | utoipa annotations (Swagger); `src/Design.md` §4 only if the group changes |
 | A DB table / column | Migration with `COMMENT ON` + `db/Design.md` in the same merge request |
 | New abbreviation | Glossary in `docs/overview.md` §12 |
+| A requirement on the Interface or other clients | `docs/protocols/client-obligations.md` |
+| A deadline | New ADR (the schedule is ADR-0053); BBSC configuration in `contracts/Design.md` §2.1; `db/Design.md` §4.3 |
 
 ## Development Commands
 

@@ -1,8 +1,8 @@
 # Data Formats
 
-> **Status:** 📐 Designed · **Scope:** serialization, hashing, identifiers and large-data references used across all parts · **Last updated:** 2026-10-11
+> **Status:** 📐 Designed · **Scope:** serialization, hashing, identifiers and large-data references used across all parts · **Last updated:** 2026-10-12
 >
-> Decisions: [ADR-0009](../adr/0009-configurable-ballot-data-storage.md) (storage strategies), [ADR-0008](../adr/0008-multi-target-bulletin-board.md) (no-chain board), [ADR-0027](../adr/0027-ipfs-client-uploads.md) (IPFS), [ADR-0042](../adr/0042-ballots-stay-on-chain.md) (ballots on chain), [ADR-0044](../adr/0044-signed-release-manifest.md) (release manifest). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
+> Decisions: [ADR-0009](../adr/0009-configurable-ballot-data-storage.md) (storage strategies), [ADR-0008](../adr/0008-multi-target-bulletin-board.md) (no-chain board), [ADR-0027](../adr/0027-ipfs-client-uploads.md) (IPFS), [ADR-0042](../adr/0042-ballots-stay-on-chain.md) (ballots on chain), [ADR-0044](../adr/0044-signed-release-manifest.md) (release manifest), [ADR-0050](../adr/0050-registration-bound-to-attempt.md) (registration message), [ADR-0057](../adr/0057-verifiers-pin-and-attempt-archive.md) (pinning and archive). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
 
 ---
 
@@ -30,7 +30,7 @@ The hash function is **keccak256** everywhere data is referenced on chain, so co
 
 | Tag | Used for | Defined in |
 |---|---|---|
-| `rayshomar/register/v1` | Registration message signed as proof of possession | [eligibility](eligibility.md#2-registration-state-ready) |
+| `rayshomar/register/v1` | Registration message signed as proof of possession; bound to the attempt ([ADR-0050](../adr/0050-registration-bound-to-attempt.md)) | [eligibility](eligibility.md#2-registration-state-ready) |
 | `rayshomar/replace/v1` (**Proposed**) | Authorization of a credential replacement, signed by the currently registered credential ([ADR-0036](../adr/0036-registration-integrity.md)) | [eligibility](eligibility.md#2-registration-state-ready) |
 | *(OpenZeppelin standard leaf, no tag)* | Eligibility leaves | [eligibility](eligibility.md#3-the-eligibility-tree-state-starting) |
 | `rayshomar/ballot/v1` | ZK proof metadata of a ballot | [ballot submission](ballot-submission.md#1-the-ballot-payload) |
@@ -70,6 +70,10 @@ For `calldata`, the bytes are located through the event that carries them (trans
 Every consumer MUST check `keccak256(bytes) == hash` before using fetched bytes.
 
 Before a step uses an off-chain object, its availability MUST be checked ([ADR-0042](../adr/0042-ballots-stay-on-chain.md)): a DKG message that cannot be fetched counts as missing for its round, keys that cannot be fetched block `unlock()`, and verifiers do not attest a tally or result whose inputs they cannot fetch.
+
+Off-chain objects stay available beyond Core-API's own pinning ([ADR-0057](../adr/0057-verifiers-pin-and-attempt-archive.md)):
+- verifiers pin every object they fetch for attestation;
+- when an attempt reaches a terminal state after deployment, Core-API exports and pins an **archive** of every off-chain object its BBSC references (**Proposed:** IPFS's CAR format). Each object in it is checked against its BlobRef hash, so the archive needs no on-chain reference.
 
 ## 5. API and identifier conventions
 - **JSON over HTTP** (Core-API). Hashes, addresses, public keys and signatures are `0x`-prefixed lowercase hex; addresses MAY use EIP-55 checksums. Large binary objects are transferred as `application/octet-stream` or referenced by URI, never embedded in JSON.

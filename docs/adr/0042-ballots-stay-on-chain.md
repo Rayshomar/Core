@@ -1,6 +1,6 @@
 # ADR-0042: Ballots stay on chain; IPFS only for large public objects
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0057](0057-verifiers-pin-and-attempt-archive.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Refines:** [ADR-0009](0009-configurable-ballot-data-storage.md), [ADR-0027](0027-ipfs-client-uploads.md)
