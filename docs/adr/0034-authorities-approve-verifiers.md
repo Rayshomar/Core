@@ -1,6 +1,6 @@
 # ADR-0034: Authorities approve the verifier set; at least two attestations
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0061](0061-authorities-approve-the-election-parameters.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Amends:** [ADR-0018](0018-tally-attestations-before-decryption.md) (*k* ≥ 1 becomes *k* ≥ 2; the verifier set is confirmed by the authorities instead of chosen by the Interface alone)

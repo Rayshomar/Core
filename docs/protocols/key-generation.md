@@ -18,7 +18,8 @@ This document defines **what** distributed key generation must produce and **how
 | `parties` | Ordered list of *n* key holders: the authorities plus Core-API, each with its index and SPK |
 | `t` | Threshold, **2 ≤ t ≤ n**. ❓ The privacy actually achieved depends on the backend's corruption bound, which may be lower than *t* − 1 ([review SEC-07](../reviews/2026-10-11-security-ux-review.md#sec-07-production-threshold-backends-may-not-fit-the-n-and-t-model)) |
 | `crs_max_bits` | Maximum number of plaintext bits per proven list, sized for the largest ballot |
-| `verifiers`, `k`, `min_counted` | The tally verifier set (addresses), the number of attestations required (*k* ≥ 2) and the minimum number of counted ballots. Proposed by the Interface; every authority approves them in round 0 ([ADR-0034](../adr/0034-authorities-approve-verifiers.md), [ADR-0033](../adr/0033-attestations-re-verify-every-ballot.md)) |
+| `config_hash` | Hash of the whole BBSC configuration $\mathcal{P}$ ([data formats §3](data-formats.md#3-hashing-and-domain-separation)). Every authority approves it in round 0 ([ADR-0061](../adr/0061-authorities-approve-the-election-parameters.md)) |
+| `verifiers`, `q`, `min_counted` | The tally verifier set (addresses), the number of attestations required (*q* ≥ 2) and the minimum number of counted ballots. Proposed by the Interface; every authority approves them in round 0 ([ADR-0034](../adr/0034-authorities-approve-verifiers.md), [ADR-0033](../adr/0033-attestations-re-verify-every-ballot.md)) |
 
 Party indices are fixed by the order in the BBSC configuration. Core-API is always exactly one party ([ADR-0006](../adr/0006-core-api-holds-one-key-share.md)).
 
@@ -29,9 +30,9 @@ Party indices are fixed by the order in the BBSC configuration. Core-API is alwa
 | **EK**: `CompactPublicKey` | Public | Voters encrypt ballots | BBSC per storage strategy; hash always on BBSC |
 | **EvK**: `ServerKey`, including the casting key that expands compact lists | Public | Core and verifiers sanitize and tally | Off-chain DA (very large); hash and URI on BBSC |
 | **CRS**: `CompactPkeCrs` | Public | Proving and verifying ballot ZK proofs | BBSC per storage strategy; hash on BBSC |
-| **VKᵢ**: per-party verification data | Public | Verifying partial decryptions ([threshold decryption](threshold-decryption.md)) | BBSC |
+| **$\mathrm{VK}_k$**: per-party verification data | Public | Verifying partial decryptions ([threshold decryption](threshold-decryption.md)) | BBSC |
 | **Transcript hash** | Public | Binds all of the above to the messages exchanged | BBSC |
-| **DSKᵢ** | Secret, party *i* only | Partial decryption | Party *i*'s key-holder agent ([ADR-0032](../adr/0032-native-key-holder-agent.md)) / Core's encrypted store |
+| **$\mathrm{DSK}_k$** | Secret, party *k* only | Partial decryption | Party *k*'s key-holder agent ([ADR-0032](../adr/0032-native-key-holder-agent.md)) / Core's encrypted store |
 
 Security requirements on any backend:
 - A coalition of fewer than *t* parties MUST NOT be able to learn anything about the full DSK. ❓ The bound a backend actually achieves may be lower (§8).
@@ -47,7 +48,7 @@ Authorities run the [DKG crate](../../wasm/Design.md) natively in their **key-ho
 |---|---|---|
 | `dkg_init` | parameters (§1), own index, own SSK signer | `state`, round-0 message (signs the session parameters, including the verifier set) |
 | `dkg_round` | `state`, all messages of round *r* addressed to this party | `state`, own message(s) for round *r + 1*, or `done` |
-| `dkg_finalize` | `state` | `DSKᵢ` (sealed for storage), public outputs (§2), transcript hash |
+| `dkg_finalize` | `state` | $\mathrm{DSK}_k$ (sealed for storage), public outputs (§2), transcript hash |
 | `dkg_blame` | `state` | List of parties that misbehaved, with evidence (backend-dependent ❓) |
 
 The crate performs no network I/O. The agent fetches and posts messages, reading the chain through an RPC endpoint the authority chooses ([ADR-0035](../adr/0035-no-chain-mode-for-tests-only.md)).
@@ -56,10 +57,10 @@ The crate performs no network I/O. The agent fetches and posts messages, reading
 
 ```mermaid
 sequenceDiagram
-    participant P as Key holder i (agent)
+    participant P as Key holder k (agent)
     participant B as BBSC
     participant C as Core-API (coordinator + key holder)
-    C->>B: open DKG (session_id, backend, parties, t, verifiers, k, deadline)
+    C->>B: open DKG (session_id, backend, parties, t, verifiers, q, deadline)
     P->>P: check own SPK in party list, show fingerprints, approve verifiers
     P->>B: round 0: ephemeral encryption key + session parameters, signed with SSK
     loop rounds 1..R
@@ -73,7 +74,7 @@ sequenceDiagram
 ```
 
 - Every message is `{session_id, round, from, to (broadcast or party j), payload, signature by from's SPK}`.
-- **Before round 0**, each authority's agent MUST check that its own SPK is in the on-chain party list, and MUST show the SPK fingerprints of all parties so the authorities can compare them out of band ([ADR-0032](../adr/0032-native-key-holder-agent.md)). It MUST also show the verifier set, *k* and `min_counted`; its round-0 message signs them, and an authority that does not approve them does not join ([ADR-0034](../adr/0034-authorities-approve-verifiers.md)).
+- **Before round 0**, each authority's agent MUST check that its own SPK is in the on-chain party list, and MUST show the SPK fingerprints of all parties so the authorities can compare them out of band ([ADR-0032](../adr/0032-native-key-holder-agent.md)). It MUST also show the election parameters $\mathcal{P}$ (ballot type and decoded parameters, voting window, re-voting policy, ballot cap, deadlines, labels), the verifier set, *q* and `min_counted`. Its round-0 message signs `config_hash` and the verifier parameters, and an authority that does not approve them does not join ([ADR-0034](../adr/0034-authorities-approve-verifiers.md), [ADR-0061](../adr/0061-authorities-approve-the-election-parameters.md)).
 - **Point-to-point payloads MUST be encrypted to the recipient.** SPKs are signing keys (and WebAuthn keys cannot do key agreement), so in round 0 each party publishes a fresh **ephemeral encryption public key** signed with its SSK. Later private payloads are encrypted to that key (**Proposed:** X25519 + an AEAD).
 - Large payloads follow the attempt's storage strategy ([ADR-0009](../adr/0009-configurable-ballot-data-storage.md)). With `offchain`, the sender uploads to IPFS itself ([ADR-0027](../adr/0027-ipfs-client-uploads.md)). The BBSC always stores the hash.
 - Core-API indexes messages and MAY serve them to parties for convenience, but parties MUST check them against the on-chain hashes, read through an RPC endpoint they trust.
@@ -90,9 +91,9 @@ sequenceDiagram
 
 ## 6. Storing DSK shares
 - **Authorities:**
-  - The agent keeps DSKᵢ sealed in its own encrypted keystore ([ADR-0032](../adr/0032-native-key-holder-agent.md)). **Proposed:** unlocked with a passphrase, the operating system's keychain or a hardware key.
+  - The agent keeps $\mathrm{DSK}_k$ sealed in its own encrypted keystore ([ADR-0032](../adr/0032-native-key-holder-agent.md)). **Proposed:** unlocked with a passphrase, the operating system's keychain or a hardware key.
   - The module also offers a **passphrase-encrypted backup export** (memory-hard key derivation + authenticated encryption, bound to `session_id` and party index), stored offline by the authority and deleted when the attempt ends ([ADR-0019](../adr/0019-passphrase-encrypted-share-backups.md)).
-- **Core-API:** DSKᵢ is envelope-encrypted with a key-encryption key held in a pluggable secret backend outside the DB ([ADR-0028](../adr/0028-pluggable-secret-backends.md)). It is never included in DB backups and is destroyed when the attempt reaches `Finished`, `Cancelled` or `Failed` ([ADR-0045](../adr/0045-key-material-excluded-from-backups.md)).
+- **Core-API:** $\mathrm{DSK}_k$ is envelope-encrypted with a key-encryption key held in a pluggable secret backend outside the DB ([ADR-0028](../adr/0028-pluggable-secret-backends.md)). It is never included in DB backups and is destroyed when the attempt reaches `Finished`, `Cancelled` or `Failed` ([ADR-0045](../adr/0045-key-material-excluded-from-backups.md)).
 
 ## 7. Backends
 
@@ -115,3 +116,6 @@ Deferred until the production backend is chosen ([ADR-0016](../adr/0016-develop-
 - ❓ How the backend's corruption bound and decryption quorum map onto *t* ([review SEC-07](../reviews/2026-10-11-security-ux-review.md#sec-07-production-threshold-backends-may-not-fit-the-n-and-t-model)).
 - ❓ Commercial use of TFHE-rs itself requires Zama's patent license, not only the KMS; to be settled before commercial launch ([review FEAS-01](../reviews/2026-10-11-security-ux-review.md#feas-01-commercial-use-of-tfhe-rs-needs-a-patent-license)).
 - ❓ Versioned format of the share backup file.
+
+Not tied to the backend:
+- ❓ **Post-quantum encryption of point-to-point payloads.** They are published, so X25519 alone exposes the share material, and then every ballot, to a future quantum computer ("harvest now, decrypt later", [security model T33](../security-model.md#4-threats-and-mitigations)). Research item: a hybrid such as X25519 + ML-KEM-768 ([ADR-0060](../adr/0060-properties-and-limits-from-the-paper.md), [paper-alignment review D1](../reviews/2026-10-12-paper-alignment-review.md#d1-harvest-now-decrypt-later-on-the-dkg-transport)).

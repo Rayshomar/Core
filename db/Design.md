@@ -123,20 +123,21 @@ The stable identity and configuration of an election across attempts.
 | `revote_policy` | revote_policy | no | [ADR-0012](../docs/adr/0012-configurable-revoting-policy.md) |
 | `storage_strategy` | storage_strategy | no | [ADR-0009](../docs/adr/0009-configurable-ballot-data-storage.md) |
 | `verifier_set` | jsonb | no | Addresses of the tally verifiers proposed by the Interface and approved by the authorities in DKG round 0; must not include Core's operator ([ADR-0018](../docs/adr/0018-tally-attestations-before-decryption.md), [ADR-0034](../docs/adr/0034-authorities-approve-verifiers.md)) |
-| `attestations_required` | smallint | no | *k*; `CHECK (attestations_required >= 1)`. Core-API requires at least 2 (**Proposed:** 1 only with the `insecure-dev` backend) ([ADR-0034](../docs/adr/0034-authorities-approve-verifiers.md)) |
+| `attestations_required` | smallint | no | *q*; `CHECK (attestations_required >= 1)`. Core-API requires at least 2 (**Proposed:** 1 only with the `insecure-dev` backend) ([ADR-0034](../docs/adr/0034-authorities-approve-verifiers.md)) |
 | `min_counted` | integer | no | Minimum counted ballots for decryption; `CHECK (min_counted >= 1)`; protocol floor ❓ ([ADR-0033](../docs/adr/0033-attestations-re-verify-every-ballot.md)) |
 | `max_ballots_per_leaf` | smallint | no | Ballot cap per credential, rejected ones included; `CHECK (max_ballots_per_leaf >= 1)` ([ADR-0040](../docs/adr/0040-per-credential-ballot-cap.md)) |
 | `dkg_round_secs` | integer | no | Length of each DKG round ([ADR-0053](../docs/adr/0053-deadline-schedule.md)) |
 | `verification_window_secs` | integer | no | Time after the end in which every ballot must get a final status ([ADR-0040](../docs/adr/0040-per-credential-ballot-cap.md), [ADR-0053](../docs/adr/0053-deadline-schedule.md)) |
-| `attestation_window_secs` | integer | no | Time after `postTally` for *k* tally attestations ([ADR-0053](../docs/adr/0053-deadline-schedule.md)) |
+| `attestation_window_secs` | integer | no | Time after `postTally` for *q* tally attestations ([ADR-0053](../docs/adr/0053-deadline-schedule.md)) |
 | `decryption_window_secs` | integer | no | Time after the decryption window opens for *t* partials ([ADR-0053](../docs/adr/0053-deadline-schedule.md)) |
-| `result_window_secs` | integer | no | Time after the decryption window ends for *k* result attestations ([ADR-0053](../docs/adr/0053-deadline-schedule.md)) |
+| `result_window_secs` | integer | no | Time after the decryption window ends for *q* result attestations ([ADR-0053](../docs/adr/0053-deadline-schedule.md)) |
 | `registration_mode` | registration_mode | no | Default `interface_or_token` ([ADR-0036](../docs/adr/0036-registration-integrity.md)) |
 | `report_invalid` | boolean | no | Whether the result includes the invalid-ballot count ([ADR-0024](../docs/adr/0024-ballot-rejection-and-invalid-count.md)) |
 | `mapping_retention_days` | integer | no | Days after Finished before the identity mapping is erased; 0 = at Finished ([ADR-0021](../docs/adr/0021-credential-lifecycle.md)) |
 | `target` | deployment_target | no | `evm` or `none` (no-chain mode) |
 | `chain_id` | bigint | yes | Required when `target = evm` |
 | `deployer_id` | uuid → deployer | yes | DSC funding it; required when `target = evm` |
+| `allowed_origins` | text[] | yes | **Proposed:** client origins whose WebAuthn signatures the SAC accepts; NULL = no restriction ([ADR-0063](../docs/adr/0063-client-portability-and-conformance.md)) |
 | `current_attempt_id` | uuid → election_attempt | yes | The latest attempt |
 | `created_at`, `updated_at` | timestamptz | no | |
 
@@ -295,7 +296,7 @@ References to the public keys and Core's own encrypted share.
 |---|---|---|---|
 | `id` | uuid | no | Primary key |
 | `attempt_id` | uuid → election_attempt | no | Attempt |
-| `kind` | key_kind | no | EK, EvK, CRS, VKᵢ, or Core's DSK share |
+| `kind` | key_kind | no | EK, EvK, CRS, $\mathrm{VK}_k$, or Core's DSK share |
 | `party_index` | smallint | yes | For `vk` and `core_dsk_share` |
 | `hash` | bytea(32) | no | Hash recorded on the BBSC (for the share: hash of its ciphertext) |
 | `ref` | jsonb (BlobRef) | yes | Public objects' location |

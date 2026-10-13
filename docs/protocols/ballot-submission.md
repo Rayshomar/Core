@@ -51,6 +51,7 @@ sequenceDiagram
     V->>V: sign userOpHash with SSK (P-256 / WebAuthn / k1)
     V->>C: eth_sendUserOperation to Core's bundler endpoint (API key)
     C->>C: pre-verify ZK proof, reject early if invalid
+    C-->>V: signed submission receipt
     C->>BU: forward UserOp
     BU->>EP: handleOps
     EP->>SAC: validateUserOp (Merkle proof, signature, call data, nonce)
@@ -76,7 +77,7 @@ sequenceDiagram
 ### 2.2 What each contract MUST check
 - **SAC:**
   - the Merkle proof of the leaf against the root it holds for the target BBSC;
-  - the signature by the credential;
+  - the signature by the credential and, **Proposed** when the election lists allowed origins, the WebAuthn origin ([ADR-0063](../adr/0063-client-portability-and-conformance.md));
   - **that `callData` targets the BBSC's `submitBallot` (or, for `role = authority`, an authority function) with the same `leaf`**. Without this check, voter A could submit as voter B or call arbitrary contracts;
   - the nonce key equals `H(leaf)`.
 - **PSC** ([ADR-0051](../adr/0051-paymaster-checks-bbsc-state.md)): the sender is a known SAC, the call targets the active BBSC, the BBSC's state allows the call (phase, and under `single` no pending or verified ballot of the leaf), the election's sponsorship budget is not exceeded, and the leaf is below its allowance: the ballot cap for voter leaves.
@@ -89,6 +90,7 @@ sequenceDiagram
 
 ### 2.3 Bundler API keys
 - Issued by Core-API through the Interface, scoped to one election and one credential, short-lived, and rate-limited.
+- For every UserOp it accepts, the endpoint returns a **submission receipt** signed with the operator key (`rayshomar/receipt/v1`, [data formats §3](data-formats.md#3-hashing-and-domain-separation)). A receipt for a ballot that never reaches the BBSC is evidence against the relay; no receipt tells the client to use another bundler ([ADR-0062](../adr/0062-signed-submission-receipts.md)).
 - They gate access to Core-API's bundler endpoint. For now that endpoint pre-verifies ballots and forwards them to NaaS bundlers; Core-API will run its own bundler later ([ADR-0026](../adr/0026-erc4337-infrastructure.md)). Permissioned chains need a bundler provided by the chain operator until then.
 - A voter MAY instead use any public bundler that supports the EntryPoint in use. Most public bundlers need an account or API key, so for most voters this is not a practical way around a censoring relay ([security model T9](../security-model.md#4-threats-and-mitigations)). Clients SHOULD therefore offer at least two independent bundlers, and SHOULD tell voters that they can switch to self-pay by re-registering before the freeze ([client obligations §4](client-obligations.md#4-submission-paths)).
 
@@ -144,7 +146,7 @@ When the ballot came through Core-API's bundler endpoint, step 3 already ran bef
 
 **Inclusion check by the voter (recorded-as-cast).**
 - After inclusion, the client reads the BBSC record for its leaf from the chain, not through Core-API's API, and compares the stored `payload_hash` with the one it kept. It then shows the voter the result and, once Core has posted it, the ballot's status.
-- In a browser, that read goes through the RPC endpoint the page uses, so a dishonest page or provider could fake it (security model T21). The client therefore MUST show the voter a **receipt**: the payload hash and the transaction hash, in a form the voter can copy and look up with a block explorer or tool of their choice, for example `rayshomar-cli check-ballot` ([client obligations §5](client-obligations.md#5-receipts-and-inclusion)).
+- In a browser, that read goes through the RPC endpoint the page uses, so a dishonest page or provider could fake it (security model T21). The client therefore MUST show the voter a **receipt**: the payload hash, the transaction hash and, on the aided path through Core-API, the signed submission receipt, in a form the voter can copy and look up with a block explorer or tool of their choice, for example `rayshomar-cli check-ballot` ([client obligations §5](client-obligations.md#5-receipts-and-inclusion)).
 
 ## 6. Staging and indexing in the Core DB
 - Ballots relayed through Core-API are written to the DB as `staged` *before* forwarding, so a crash cannot lose them, and then follow `submitted → on_chain → verified / rejected / skipped`.

@@ -1,6 +1,6 @@
 # ADR-0055: Core publishes client obligations; the identity mapping's retention includes backups
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0062](0062-signed-submission-receipts.md), [ADR-0063](0063-client-portability-and-conformance.md)
 - **Date:** 2026-10-12
 - **Deciders:** Rayshomar-Core maintainers
 - **Refines:** [ADR-0003](0003-core-design-principles.md) (P5: what Core requires of clients is published in one document), [ADR-0021](0021-credential-lifecycle.md) (mapping retention), [ADR-0026](0026-erc4337-infrastructure.md) (bundler alternatives for voters), [ADR-0045](0045-key-material-excluded-from-backups.md) (backups)

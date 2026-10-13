@@ -24,7 +24,7 @@ Each file records one decision: its context, the decision and its consequences. 
 | ADR | Title | Status |
 |---|---|---|
 | [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted |
-| [0002](0002-documentation-structure.md) | Documentation structure | Accepted |
+| [0002](0002-documentation-structure.md) | Documentation structure | Accepted · refined by 0059 |
 | [0003](0003-core-design-principles.md) | Core design principles (P1–P6) | Accepted · refined by 0044, 0055 |
 | [0004](0004-homomorphic-ballot-sanitization.md) | Enforce ballot rules by homomorphic sanitization | Accepted · refined by 0024 |
 | [0005](0005-pluggable-threshold-key-protocol.md) | Pluggable threshold key generation and decryption, protocol TBD | Accepted · refined by 0016, 0017 |
@@ -32,7 +32,7 @@ Each file records one decision: its context, the decision and its consequences. 
 | [0007](0007-extensible-ballot-type-registry.md) | Extensible ballot-type registry | Accepted · refined by 0025 |
 | [0008](0008-multi-target-bulletin-board.md) | One bulletin-board abstraction for EVM chains and no-chain mode | Accepted · refined by 0026, amended by 0035, 0052 |
 | [0009](0009-configurable-ballot-data-storage.md) | Configurable ballot-data storage | Accepted · refined by 0027, 0042 |
-| [0010](0010-signature-schemes-p256-and-secp256k1.md) | Signature schemes — P-256 first, secp256k1 supported | Accepted |
+| [0010](0010-signature-schemes-p256-and-secp256k1.md) | Signature schemes — P-256 first, secp256k1 supported | Accepted · refined by 0063 |
 | [0011](0011-configurable-deployer-scope.md) | Configurable deployer (DSC) scope | Accepted · refined by 0023 |
 | [0012](0012-configurable-revoting-policy.md) | Configurable re-voting policy | Accepted · refined by 0024, 0040, 0046, 0049 |
 | [0013](0013-election-attempts-and-terminal-states.md) | Election attempts, Cancelled and Failed states | Accepted · amended by 0022, 0038, refined by 0021 |
@@ -56,7 +56,7 @@ Each file records one decision: its context, the decision and its consequences. 
 | [0031](0031-zk-compute-load-verify.md) | ZK proofs optimized for voter devices | Accepted · refined by 0048 |
 | [0032](0032-native-key-holder-agent.md) | Key holders run a native key-holder agent | Accepted |
 | [0033](0033-attestations-re-verify-every-ballot.md) | Tally attestations re-verify every ballot, with a minimum counted set | Accepted |
-| [0034](0034-authorities-approve-verifiers.md) | Authorities approve the verifier set; at least two attestations | Accepted |
+| [0034](0034-authorities-approve-verifiers.md) | Authorities approve the verifier set; at least two attestations | Accepted · refined by 0061 |
 | [0035](0035-no-chain-mode-for-tests-only.md) | No-chain mode for development and tests only; key holders choose their RPC | Accepted · refined by 0052 |
 | [0036](0036-registration-integrity.md) | Registration integrity — authenticated replacement, statistics, token-only elections | Accepted · refined by 0050 |
 | [0037](0037-core-partial-first-attested-results.md) | Core posts its partial first; results are posted with verifier attestations | Accepted · refined by 0049, 0052, 0053 |
@@ -77,7 +77,12 @@ Each file records one decision: its context, the decision and its consequences. 
 | [0052](0052-chain-operators-and-sequencers.md) | Chain operators and sequencers — permissioned chains are labelled, key holders submit independently, deadlines exceed the forced-inclusion delay | Accepted |
 | [0053](0053-deadline-schedule.md) | Deadlines form one schedule; their values are set by benchmarks | Accepted |
 | [0054](0054-readiness-report-and-organizer-guide.md) | Core-API reports election readiness; organizers get a pre-flight guide | Accepted |
-| [0055](0055-client-obligations-and-mapping-retention.md) | Core publishes client obligations; the identity mapping's retention includes backups | Accepted |
+| [0055](0055-client-obligations-and-mapping-retention.md) | Core publishes client obligations; the identity mapping's retention includes backups | Accepted · refined by 0062, 0063 |
 | [0056](0056-accepted-v1-privacy-limits.md) | Accepted v1 privacy limits — public weights, network metadata, self-pay linkability | Accepted |
 | [0057](0057-verifiers-pin-and-attempt-archive.md) | Verifiers pin the public objects they check; Core-API archives each attempt | Accepted |
 | [0058](0058-seeded-encryption-for-benaloh.md) | Seeded encryption is available for the later Benaloh challenge | Accepted |
+| [0059](0059-foundations-paper-properties-and-notation.md) | The foundations paper, its property names and its notation | Accepted · refined by 0060 |
+| [0060](0060-properties-and-limits-from-the-paper.md) | Properties and limits from the foundations paper | Accepted |
+| [0061](0061-authorities-approve-the-election-parameters.md) | Authorities approve the election parameters in DKG round 0 | Accepted |
+| [0062](0062-signed-submission-receipts.md) | Core-API signs a receipt for every ballot its bundler endpoint takes | Accepted |
+| [0063](0063-client-portability-and-conformance.md) | Client portability and conformance — passkey binding, voters' own endpoints, a conformance suite, optional allowed origins | Accepted |

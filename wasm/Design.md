@@ -27,9 +27,9 @@ The WASM modules are the parts of Rayshomar-Core that run **on participants' dev
 | Module | Used by | Life-cycle state | Secrets handled | Status |
 |---|---|---|---|---|
 | [**signing**](#4-module-signing) | Aided voters, authorities | Ready (keygen, registration); later to sign UserOps | SSK | 📐 |
-| [**dkg**](#5-module-dkg) | Authorities, natively in the key-holder agent ([ADR-0032](../docs/adr/0032-native-key-holder-agent.md)); Core-API natively | Starting | DSKᵢ | 📐 (dev backend, [ADR-0016](../docs/adr/0016-develop-on-insecure-dev-backend.md)) |
+| [**dkg**](#5-module-dkg) | Authorities, natively in the key-holder agent ([ADR-0032](../docs/adr/0032-native-key-holder-agent.md)); Core-API natively | Starting | $\mathrm{DSK}_k$ | 📐 (dev backend, [ADR-0016](../docs/adr/0016-develop-on-insecure-dev-backend.md)) |
 | [**encryption**](#6-module-encryption) | Voters | InProgress | Plaintext choices | 📐 |
-| [**decryption**](#7-module-decryption) | Authorities, natively in the key-holder agent; Core-API natively | Finishing | DSKᵢ | 📐 (dev backend, [ADR-0016](../docs/adr/0016-develop-on-insecure-dev-backend.md)) |
+| [**decryption**](#7-module-decryption) | Authorities, natively in the key-holder agent; Core-API natively | Finishing | $\mathrm{DSK}_k$ | 📐 (dev backend, [ADR-0016](../docs/adr/0016-develop-on-insecure-dev-backend.md)) |
 
 ```mermaid
 flowchart LR
@@ -37,7 +37,7 @@ flowchart LR
         S1["signing:<br/>keygen + PoP"]
     end
     subgraph Starting
-        D["dkg:<br/>rounds → DSKᵢ"]
+        D["dkg:<br/>rounds → DSK_k"]
     end
     subgraph InProgress
         E["encryption:<br/>ballot + proof"]
@@ -62,7 +62,7 @@ Types come from the shared **`protocol` crate** (in `protocol/`, [ADR-0029](../d
 | `ElectionContext` | `chain_id`, `bbsc_address`, `attempt`, `ballot_type`, `params_hash`, `ek_hash`, `crs_hash`, `evk_hash`, `revote_policy`, `storage_strategy`, `tally_width`, read from the BBSC by the host |
 | `Credential` | `kind` (P-256 / secp256k1 / EOA) and `value` ([eligibility §1](../docs/protocols/eligibility.md#1-credentials)) |
 | `EligibilityProof` | `role`, `credential`, `weight`, `leaf`, `merkle_proof` |
-| `SealedSecret` | A secret (SSK or DSKᵢ) encrypted under a host-provided wrapping key, with a version header |
+| `SealedSecret` | A secret (SSK or $\mathrm{DSK}_k$) encrypted under a host-provided wrapping key, with a version header |
 | `BlobRef` | Large-data reference ([data formats §4](../docs/protocols/data-formats.md#4-large-data-and-blob-references)) |
 
 Conventions:
@@ -99,6 +99,7 @@ Errors: `UNSUPPORTED_KIND`, `UNSEALING_FAILED`, `INVALID_ATTESTATION`, `CHALLENG
 - If an SSK is lost **before** Starting, the participant simply re-registers.
 - If it is lost **after** Starting, the voter cannot use the aided path in this attempt. There is **no recovery** ([ADR-0021](../docs/adr/0021-credential-lifecycle.md)), so web apps should prefer synced passkeys.
 - A passkey reused across elections makes the voter's SPK the same in each, which links their participation. Clients may create a passkey per election ([ADR-0047](../docs/adr/0047-accepted-v1-limitations.md)).
+- A passkey is bound to the domain of the client that created it, so its voter can sign only through that client. `local` keys exported to the CLI, secp256k1 keys and wallets are not bound this way ([ADR-0063](../docs/adr/0063-client-portability-and-conformance.md)).
 
 ## 5. Module: dkg
 
@@ -115,8 +116,8 @@ Errors: `UNSUPPORTED_KIND`, `UNSEALING_FAILED`, `INVALID_ATTESTATION`, `CHALLENG
 | `import_backup` | backup file, `passphrase`, `wrapping_key` | `sealed_dsk` |
 
 **Agent loop:**
-1. Read parameters from the BBSC through the authority's own RPC endpoint ([ADR-0035](../docs/adr/0035-no-chain-mode-for-tests-only.md)). Check that the authority's SPK is in the party list; show all parties' SPK fingerprints for the out-of-band comparison, and the verifier set, *k* and `min_counted` for approval ([ADR-0034](../docs/adr/0034-authorities-approve-verifiers.md)).
-2. `dkg_init`, whose round-0 message signs the approved parameters, then post the message.
+1. Read parameters from the BBSC through the authority's own RPC endpoint ([ADR-0035](../docs/adr/0035-no-chain-mode-for-tests-only.md)). Check that the authority's SPK is in the party list; show all parties' SPK fingerprints for the out-of-band comparison, and, for approval, the election parameters $\mathcal{P}$ decoded from the configuration (ballot type and parameters, window, re-voting policy, ballot cap, deadlines, labels) with the verifier set, *q* and `min_counted` ([ADR-0034](../docs/adr/0034-authorities-approve-verifiers.md), [ADR-0061](../docs/adr/0061-authorities-approve-the-election-parameters.md)).
+2. `dkg_init`, whose round-0 message signs `config_hash` and the approved verifier parameters, then post the message.
 3. Each round: fetch the round's messages, check their on-chain hashes, `dkg_round`, post the outputs.
 4. `dkg_finalize`, store `sealed_dsk`, `check_public_outputs` once Core publishes the key references.
 
@@ -148,7 +149,7 @@ The `insecure-dev` backend exists only behind a non-default build feature and MU
 2. The voter chooses; `validate_choices`; `encrypt_ballot`.
 3. **Save** `ct` and `payload_hash` locally.
 4. `ballot_call` → `build_user_op`. The ballot bytes always go on chain, never to IPFS ([ADR-0042](../docs/adr/0042-ballots-stay-on-chain.md)). Get the nonce from the EntryPoint with key `H(leaf)`. Sign with the signing module.
-5. Get a time-limited bundler API key from Core-API (through the Interface); send the UserOp to Core-API's bundler endpoint, which pre-verifies it and forwards it to a NaaS bundler ([ADR-0026](../docs/adr/0026-erc4337-infrastructure.md)). Any other compatible bundler also works; clients should offer at least two ([client obligations §4](../docs/protocols/client-obligations.md#4-submission-paths)).
+5. Get a time-limited bundler API key from Core-API (through the Interface); send the UserOp to Core-API's bundler endpoint, which pre-verifies it and forwards it to a NaaS bundler ([ADR-0026](../docs/adr/0026-erc4337-infrastructure.md)). Any other compatible bundler also works; clients should offer at least two ([client obligations §4](../docs/protocols/client-obligations.md#4-submission-paths)). Keep the signed submission receipt it returns; without one, submit through another bundler ([ADR-0062](../docs/adr/0062-signed-submission-receipts.md)).
 6. Wait for the receipt and get the transaction hash.
 7. Read the BBSC record from the chain, not through Core-API's API, and call `check_inclusion`. Show the result and, later, the ballot's status. In a browser this read goes through the page's RPC endpoint, so also show a **receipt**: the payload hash and the transaction hash, copyable, so the voter can look them up with a tool of their choice, e.g. `rayshomar-cli check-ballot` ([client obligations §5](../docs/protocols/client-obligations.md#5-receipts-and-inclusion)).
 
@@ -167,9 +168,9 @@ The web app should show progress. The target proof time, the device class and th
 | Function | Inputs | Output |
 |---|---|---|
 | `check_tally_context` | `ElectionContext`, counted-ballot list, ballot records, cipher-tally `BlobRef` + bytes | OK, or a reason. Checks the hash, that the counted list has at least `min_counted` entries, at most one per leaf, the tally's shape, and that the recorded width is at least the minimum computed from the leaf list ([ADR-0043](../docs/adr/0043-everyone-checks-tally-width.md)). Whether the flags behind the list are right is checked by the verifiers ([ADR-0033](../docs/adr/0033-attestations-re-verify-every-ballot.md)). |
-| `check_decryption_window` | `ElectionContext`, BBSC decryption state, `tally_hash`, approved verifier set | OK only if the window is open for exactly this `tally_hash`, i.e. *k* attestations from the approved verifier set exist ([ADR-0034](../docs/adr/0034-authorities-approve-verifiers.md)) |
+| `check_decryption_window` | `ElectionContext`, BBSC decryption state, `tally_hash`, approved verifier set | OK only if the window is open for exactly this `tally_hash`, i.e. *q* attestations from the approved verifier set exist ([ADR-0034](../docs/adr/0034-authorities-approve-verifiers.md)) |
 | `partial_decrypt` | `sealed_dsk`, `unlock_key`, cipher tally, `session_id` | `{ share, proof }` |
-| `verify_partial` | VKᵢ, cipher tally, `share`, `proof` | bool |
+| `verify_partial` | $\mathrm{VK}_k$, cipher tally, `share`, `proof` | bool |
 | `combine` | ≥ *t* valid shares | plaintext tally |
 | `decode_result` | ballot type, parameters, plaintext tally | result JSON |
 
@@ -211,7 +212,7 @@ wasm-dist/                 build output (git-ignored)
 | `keygen --kind p256\|secp256k1` | Create an SSK/SPK in the local encrypted keystore |
 | `register --election … --external-id …` | Register the credential and PoP directly with Core-API using a one-time token ([ADR-0030](../docs/adr/0030-cli-registration-tokens.md)); voters may instead output them for upload through the Interface, authorities may not ([ADR-0032](../docs/adr/0032-native-key-holder-agent.md)) |
 | `vote --rpc … --bbsc … --choices … [--self-pay]` | The full voting flow of §6, aided (bundler + API key) or self-pay (local wallet key) |
-| `check-ballot --rpc … --bbsc … --payload-hash …` | Look up a ballot record and its status by payload hash, through the RPC endpoint given: the voter's independent receipt check ([client obligations §5](../docs/protocols/client-obligations.md#5-receipts-and-inclusion)) |
+| `check-ballot --rpc … --bbsc … --payload-hash … [--receipt …]` | Look up a ballot record and its status by payload hash, through the RPC endpoint given: the voter's independent receipt check ([client obligations §5](../docs/protocols/client-obligations.md#5-receipts-and-inclusion)). With a submission receipt, it checks Core-API's signature and reports a ballot missing despite the receipt ([ADR-0062](../docs/adr/0062-signed-submission-receipts.md)) |
 | `dkg join --rpc … --bundler … --bbsc …` | Key-holder agent: check the party list, show fingerprints, approve the verifier set, take part in key generation, submitting through the bundlers given ([ADR-0032](../docs/adr/0032-native-key-holder-agent.md), [ADR-0034](../docs/adr/0034-authorities-approve-verifiers.md), [ADR-0052](../docs/adr/0052-chain-operators-and-sequencers.md)) |
 | `decrypt --rpc … --bundler … --bbsc …` | Key-holder agent: check the attestations from the approved verifiers and `min_counted`, then post a partial decryption through the bundlers given |
 | `verify-tally --rpc … --bbsc …` | Re-verify every ballot that can affect the counted list, rebuild the list, recompute the sanitized cipher tally from on-chain ballots and the EvK, and compare both with the posted ones ([ADR-0033](../docs/adr/0033-attestations-re-verify-every-ballot.md)) |

@@ -17,6 +17,7 @@ The Interface decides **who** is eligible, by opaque external ID. This document 
 | **EOA** | `3` | Wallet address, 20 bytes | Self-pay voters | Being `msg.sender` of the transaction |
 
 - A participant has **exactly one** credential per attempt and chooses its kind, and so their payment mode, at registration.
+- A WebAuthn passkey is bound to the domain that created it. A voter who registers one can sign only through that client for the rest of the attempt; a raw P-256 key in the CLI, a secp256k1 key or a wallet keeps other clients open ([ADR-0063](../adr/0063-client-portability-and-conformance.md)). **Proposed:** an election may restrict the origins whose WebAuthn signatures the SAC accepts.
 - A credential value MUST NOT be registered for two participants of the same election.
 - The same external ID MAY be both a voter and an authority of one election, for example a committee member who also votes. Each role is then a separate participant with its own credential. On chain, authority calls name their leaf and ballots from party-list leaves are refused, so the roles stay apart ([ADR-0049](../adr/0049-party-bound-calls-write-once-statuses.md)).
 - Authorities MUST use an SPK (kind 1 or 2), generated in their key-holder agent and registered with a one-time token ([ADR-0032](../adr/0032-native-key-holder-agent.md)).

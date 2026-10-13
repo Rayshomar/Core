@@ -27,9 +27,9 @@ Election states: `Ready → Starting → InProgress → Stopped → Finishing �
 - **P3 Core can't decrypt alone:** Core holds at most one DSK share; threshold `t ≥ 2`; never decrypt an individual ballot.
 - **P4 Pinned WASM hashes** on the BBSC, taken only from a signed release manifest of reproducible builds (ADR-0044).
 - Ballot rules are enforced by **homomorphic sanitization** (ADR-0004), not by decrypting.
-- **Decryption only after tally attestations:** *k* ≥ 2 verifiers approved by the authorities (never Core) re-verify every ballot and attest the cipher tally on chain before any partial decryption, and never below `min_counted` counted ballots (ADR-0018, 0033, 0034).
+- **Decryption only after tally attestations:** *q* ≥ 2 verifiers approved by the authorities (never Core) re-verify every ballot and attest the cipher tally on chain before any partial decryption, and never below `min_counted` counted ballots (ADR-0018, 0033, 0034).
 - **Key holders never run in an Interface-served page:** authorities use the native key-holder agent and register with a one-time token (ADR-0032).
-- **Core posts its partial first; results need *k* verifier attestations; `fail()` only for missing partials** (ADR-0037).
+- **Core posts its partial first; results need *q* verifier attestations; `fail()` only for missing partials** (ADR-0037).
 - **No-chain mode is for development and tests only** (ADR-0035).
 - **Ballot bytes always on chain** (calldata or storage); IPFS only for large public objects (ADR-0042).
 - **Core's DSK share never enters a DB backup** (ADR-0045).
@@ -40,9 +40,10 @@ Election states: `Ready → Starting → InProgress → Stopped → Finishing �
 
 ## Documentation map and conventions
 
-- `docs/overview.md`: big picture, life cycle, glossary. `docs/security-model.md`: trust, threats T1–T32. `docs/adr/`: decisions (index and how ADRs are used: `docs/adr/README.md`; new decisions are new ADRs, never edits of accepted ones). `docs/reviews/`: design reviews whose finding IDs (`SEC-nn`, …) ADRs cite. `docs/protocols/`: cross-cutting specs (ballot types, eligibility, ballot submission, key generation, threshold decryption, data formats, client obligations). `*/Design.md`: per-part design. `*/README.md`: build/run/test how-to. `docs/reference/tfhe-rs/`: copies of upstream TFHE-rs pages.
+- `docs/overview.md`: big picture, life cycle, glossary. `docs/foundations.md`: the owner's academic paper (election model, ideal properties, why each building block); **never edit its text or references**, only add approved `> [!NOTE] Current design` callouts after the text they update (ADR-0059). `docs/security-model.md`: trust, threats T1–T32, properties S1–S16 linked to the paper's. `docs/adr/`: decisions (index and how ADRs are used: `docs/adr/README.md`; new decisions are new ADRs, never edits of accepted ones). `docs/reviews/`: design reviews whose finding IDs (`SEC-nn`, …) ADRs cite. `docs/protocols/`: cross-cutting specs (ballot types, eligibility, ballot submission, key generation, threshold decryption, data formats, client obligations). `*/Design.md`: per-part design. `*/README.md`: build/run/test how-to. `docs/reference/tfhe-rs/`: copies of upstream TFHE-rs pages.
 - Explanation lives in docs. **Reference lives in code**: utoipa → Swagger (`/docs`), rustdoc (→ wasm-bindgen `.d.ts`), Solidity NatSpec (→ `forge doc`), SQL `COMMENT ON`. Don't duplicate signatures in docs once code exists; link instead.
 - Status markers: ✅ Implemented · 🚧 In progress · 📐 Designed · ❓ Open question; **Proposed** = not yet confirmed. Keep them accurate when implementing.
+- Notation follows the paper (overview §12.4, ADR-0059): voters $V_i$, candidates $C_j$, authorities $A_k$, key holders $k = 1 \dots n$ (Core-API is party $n$), attestation count *q* (ADRs before 0059 call it *k*), cipher tally $\mathbf{c}_{\text{tally}}$. Write symbols as LaTeX `$…$`; plain text in Mermaid.
 - RFC 2119 words (MUST/SHOULD/MAY) only in `docs/protocols/` and `docs/security-model.md`. Diagrams are Mermaid (the repo is on GitLab). Avoid `&` in headings that are linked to (GitLab collapses the double hyphen in anchors), and avoid `;` inside sequence-diagram messages.
 - The project owner wants proposals and questions before assumptions: record unconfirmed ideas as **Proposed** / ❓, and settled decisions as ADRs.
 
@@ -59,6 +60,8 @@ Election states: `Ready → Starting → InProgress → Stopped → Finishing �
 | An endpoint | utoipa annotations (Swagger); `src/Design.md` §4 only if the group changes |
 | A DB table / column | Migration with `COMMENT ON` + `db/Design.md` in the same merge request |
 | New abbreviation | Glossary in `docs/overview.md` §12 |
+| A new symbol | `docs/overview.md` §12.4 (with its first appearance in `docs/foundations.md`, if any) |
+| Where the design departs from the paper | Propose a callout for `docs/foundations.md` and ask; never edit the paper's own text |
 | A requirement on the Interface or other clients | `docs/protocols/client-obligations.md` |
 | A deadline | New ADR (the schedule is ADR-0053); BBSC configuration in `contracts/Design.md` §2.1; `db/Design.md` §4.3 |
 

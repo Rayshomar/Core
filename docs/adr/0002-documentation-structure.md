@@ -1,6 +1,6 @@
 # ADR-0002: Documentation structure
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0059](0059-foundations-paper-properties-and-notation.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 

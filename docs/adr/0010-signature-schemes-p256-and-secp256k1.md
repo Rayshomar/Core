@@ -1,6 +1,6 @@
 # ADR-0010: Signature schemes — P-256 first, secp256k1 supported
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0063](0063-client-portability-and-conformance.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 

@@ -36,6 +36,8 @@ The hash function is **keccak256** everywhere data is referenced on chain, so co
 | `rayshomar/ballot/v1` | ZK proof metadata of a ballot | [ballot submission](ballot-submission.md#1-the-ballot-payload) |
 | `rayshomar/dkg/v1` | DKG session ID | [key generation](key-generation.md#1-parties-and-parameters) |
 | `rayshomar/board/v1` | No-chain board entries | §6 |
+| `rayshomar/config/v1` | `config_hash`, the hash of the BBSC configuration that authorities sign in DKG round 0 ([ADR-0061](../adr/0061-authorities-approve-the-election-parameters.md)); **Proposed** encoding: `abi.encode` of the configuration struct | [key generation](key-generation.md#4-message-transport) |
+| `rayshomar/receipt/v1` | Submission receipt signed by Core-API's operator key: `user_op_hash ‖ bbsc_address ‖ received_at` ([ADR-0062](../adr/0062-signed-submission-receipts.md)) | [ballot submission](ballot-submission.md#2-aided-path-erc-4337) |
 
 **Exception:** WASM artifacts are identified by their **SHA-256** digest, so the same value works for browser Subresource Integrity (`integrity="sha256-…"`) and for the BBSC record. The maintainers' signed **release manifest** lists the approved digests ([ADR-0044](../adr/0044-signed-release-manifest.md); format ❓).
 
