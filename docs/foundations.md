@@ -2,7 +2,7 @@
 
 > **Status:** Academic paper · **Scope:** Rayshomar as a whole voting system: its election model, the properties it aims for and why each building block is needed · **Last updated:** 2026-10-12
 >
-> This paper predates the current design. Its own text and references are kept as written ([ADR-0059](adr/0059-foundations-paper-properties-and-notation.md)). Where the design has moved on, a **Current design** callout follows the passage it concerns; the [paper-alignment review](reviews/2026-10-12-paper-alignment-review.md) explains each one. For the system as designed, start with the [overview](overview.md); for its guarantees, read the [security model](security-model.md). The design docs use this paper's notation ([overview §12.4](overview.md#124-notation)).
+> This paper predates the current design. Its own text and references are kept as written ([BA-01](adr/Base_Architecture.md#ba-01-decision-records-and-documentation)). Where the design has moved on, a **Current design** callout follows the passage it concerns; the [paper-alignment review](reviews/2026-10-12-paper-alignment-review.md) explains each one. For the system as designed, start with the [overview](overview.md); for its guarantees, read the [security model](security-model.md). The design docs use this paper's notation ([overview §12.4](overview.md#124-notation)).
 
 ---
 
@@ -88,7 +88,7 @@ $$
 > [!NOTE] Current design
 > The paper's authority combines three roles that Rayshomar-Core keeps apart ([overview §6](overview.md#6-actors-and-roles)):
 > - the **organizer**, acting through an Interface, sets the parameters $\mathcal{P}$, decides who is eligible and requests the transitions of the election;
-> - the **authorities** $A_1, \dots, A_K$ only protect the key: they take part in key generation and decryption, and approve $\mathcal{P}$ and the verifiers before any key exists ([ADR-0061](adr/0061-authorities-approve-the-election-parameters.md));
+> - the **authorities** $A_1, \dots, A_K$ only protect the key: they take part in key generation and decryption, and approve $\mathcal{P}$ and the verifiers before any key exists ([BA-21](adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters));
 > - **Core-API** is one more key holder. There are therefore $n = K + 1$ key holders, of whom any $t \ge 2$ can decrypt and fewer cannot.
 >
 > A fourth role has no counterpart in the paper: the **tally verifiers**, at least $q \ge 2$ parties approved by the authorities, who re-check the count before decryption may start (see the tally process below).
@@ -123,7 +123,7 @@ is an election instance containing $\mathcal{V, C, A}$ and $\mathcal{P}$
 > - **Ballot and encoding.** A ballot type turns $\mathbf{v}_i$ into the entries the voter encrypts. One entry per candidate is the simplest case; ranked ballots use a matrix, and some types add entries ([ballot types](protocols/ballot-types.md)).
 > - **Valid ballot space.** $\Omega$ is given by the ballot type and its parameters through a validity predicate, and may depend on the voter's weight $w$: $\Omega_{w} = \{\mathbf{v} : \mathrm{Valid}(\text{params}, w, \mathrm{encode}(\mathbf{v})) = 1\}$.
 > - **Parameters.** Besides $\mathcal{A}$, $\mathcal{V}$, $\mathcal{C}$, $\Omega$, the voting window and $\lambda$, $\mathcal{P}$ fixes the threshold $t$, the verifiers and $q$, the minimum number of counted ballots, the re-voting policy, a cap on ballots per voter and a deadline for every step after voting ([overview §8.2](overview.md#82-ready)). It is recorded on $\mathbf{BB}$ once and never changes.
-> - **Election and attempts.** An election $\mathcal{E}$ can be run more than once. Each run, an *attempt*, has its own $\mathbf{BB}$, keys and ballots, because nothing on a blockchain can be deleted ([ADR-0013](adr/0013-election-attempts-and-terminal-states.md)).
+> - **Election and attempts.** An election $\mathcal{E}$ can be run more than once. Each run, an *attempt*, has its own $\mathbf{BB}$, keys and ballots, because nothing on a blockchain can be deleted ([BA-15](adr/Base_Architecture.md#ba-15-election-attempts-and-transitions)).
 > - **Voters.** Concretely, $\mathcal{V}$ is the set of credentials committed in the eligibility tree when registration closes. A voter is pseudonymous on chain ([eligibility](protocols/eligibility.md)).
 
 
@@ -186,7 +186,7 @@ The purpose of a voting system is not merely to collect and count ballots, but t
 > | Accessibility | **The Interface**; Core contributes fee-free voting and device targets | A goal, not a security property |
 > | Generality, Cost-Effectiveness | Core and the Interface | Goals, not security properties |
 >
-> Robustness, Accessibility, Neutrality, Generality and Cost-Effectiveness are therefore not security properties of Core ([ADR-0060](adr/0060-properties-and-limits-from-the-paper.md), [overview §1.1](overview.md#11-goals-beyond-security)). Robustness as defined here is the threat model as a whole; in [6], *robustness* means tolerating faulty authorities, which is Byzantine Resilience here.
+> Robustness, Accessibility, Neutrality, Generality and Cost-Effectiveness are therefore not security properties of Core ([BA-03](adr/Base_Architecture.md#ba-03-paper-properties-and-notation), [overview §1.1](overview.md#11-goals-beyond-security)). Robustness as defined here is the threat model as a whole; in [6], *robustness* means tolerating faulty authorities, which is Byzantine Resilience here.
 >
 > **Privacy is stronger here than in Rayshomar.** "Under any circumstances" includes *everlasting privacy*: secrecy even against someone who later obtains the keys or breaks the encryption. Rayshomar keeps ballots secret only while fewer than $t$ key holders collude, and its ballots stay public forever.
 >
@@ -264,7 +264,7 @@ As you could guess initially this system obviously has satisfy some properties d
 **Neutrality:** because the Source code of the smart contract are visible to any one on chain, Neutrality of the code could be Checked and change in the event of biased code.
 
 > [!NOTE] Current design
-> The chain's trust assumptions matter in practice. On a layer-2 chain, a sequencer orders transactions and sets timestamps within limits, and can delay a transaction up to the chain's forced-inclusion delay. Every deadline in Rayshomar is therefore longer than that delay, and key holders submit through routes they choose. On a permissioned chain, the operator can censor, reorder and skew time without recourse, so such elections are labelled as giving no guarantee against it ([ADR-0052](adr/0052-chain-operators-and-sequencers.md)).
+> The chain's trust assumptions matter in practice. On a layer-2 chain, a sequencer orders transactions and sets timestamps within limits, and can delay a transaction up to the chain's forced-inclusion delay. Every deadline in Rayshomar is therefore longer than that delay, and key holders submit through routes they choose. On a permissioned chain, the operator can censor, reorder and skew time without recourse, so such elections are labelled as giving no guarantee against it ([BA-10](adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)).
 
 
 #### Somewhat satisfies properties
@@ -443,7 +443,7 @@ $$
 $VerifyTally$ verifies the correctness of tally decryption and outputs one if true and 0 if otherwise.
 
 > [!NOTE] Current design
-> Rayshomar's ballot proof is narrower than $\pi_i$ here. TFHE's proof of knowledge shows that $\mathbf{c}_i$ is a well-formed encryption whose entries lie in their declared ranges, bound to this election and this voter. It does not show $\mathbf{v}_i \in \Omega$: no available proof system covers TFHE encryption together with arbitrary ballot rules ([ADR-0004](adr/0004-homomorphic-ballot-sanitization.md)).
+> Rayshomar's ballot proof is narrower than $\pi_i$ here. TFHE's proof of knowledge shows that $\mathbf{c}_i$ is a well-formed encryption whose entries lie in their declared ranges, bound to this election and this voter. It does not show $\mathbf{v}_i \in \Omega$: no available proof system covers TFHE encryption together with arbitrary ballot rules ([BA-04](adr/Base_Architecture.md#ba-04-homomorphic-sanitization)).
 >
 > Membership in $\Omega$ is enforced instead by **homomorphic sanitization**. An encrypted validity bit is computed from $\mathbf{c}_i$ and multiplied into it, so an invalid ballot adds zero to the tally, and nobody, the voter included, learns that it was invalid. Ballot Validity therefore holds for the count, and clients must validate before encrypting so that honest mistakes are caught ([ballot types](protocols/ballot-types.md)).
 >
@@ -459,9 +459,9 @@ We Create  $\mathcal{S_{2}}$  by plugging ZKP in $\mathcal{S_{1}}$. An only few 
 5. anyone else could verify the correctness of the decryption and check its validity.
 
 > [!NOTE] Current design
-> Rayshomar does not verify ballot proofs on chain: verifying TFHE proofs, sanitizing and combining partial decryptions in a smart contract would cost far too much. Core-API verifies each proof off chain and records on the board a final status that never changes. Before any decryption, at least $q \ge 2$ independent verifiers approved by the authorities re-verify every ballot that can affect the count, recompute the tally and attest it on the board ([ADR-0033](adr/0033-attestations-re-verify-every-ballot.md)).
+> Rayshomar does not verify ballot proofs on chain: verifying TFHE proofs, sanitizing and combining partial decryptions in a smart contract would cost far too much. Core-API verifies each proof off chain and records on the board a final status that never changes. Before any decryption, at least $q \ge 2$ independent verifiers approved by the authorities re-verify every ballot that can affect the count, recompute the tally and attest it on the board ([BA-22](adr/Base_Architecture.md#ba-22-tally-attestations)).
 >
-> Verification is thus **attested rather than enforced**. Correctness rests on the $q$ verifiers not all colluding with Core-API, and a false attestation is found only after decryption, although anyone can still recompute everything from public data. Succinct on-chain verification, for example a zero-knowledge proof that a batch of ballot proofs verifies, is a research item ([ADR-0060](adr/0060-properties-and-limits-from-the-paper.md)).
+> Verification is thus **attested rather than enforced**. Correctness rests on the $q$ verifiers not all colluding with Core-API, and a false attestation is found only after decryption, although anyone can still recompute everything from public data. Succinct on-chain verification, for example a zero-knowledge proof that a batch of ballot proofs verifies, is a research item ([BA-03](adr/Base_Architecture.md#ba-03-paper-properties-and-notation)).
 
 
 We successfully integrated zk-SNARKs to empower our voting system. With this, ballot validity is satisfied! but Let's Analyze this system properties.
@@ -495,9 +495,9 @@ Another method is called Multi-Key FHE, where parties can generate distinct key 
 Threshold and multiparty FHE with joint/distributed key-generation and cooperative decryption have in fact been realized in prior work [26], [27]. Rayshomar nevertheless focuses on an MK-FHE-style organization in the remainder of this design because that is the trust model adopted here.
 
 > [!NOTE] Current design
-> Rayshomar-Core uses **threshold** key generation and decryption, not multi-key FHE. The $n$ key holders, the authorities and Core-API, jointly generate one encryption key EK (the paper's $\mathbf{PK}$), the evaluation key and the reference string for the proofs. Each keeps only a share $\mathrm{DSK}_k$ of the decryption key, which never exists as a whole. Any $t$ of them can decrypt and fewer cannot, with $t \ge 2$, and Core-API holds exactly one share ([ADR-0005](adr/0005-pluggable-threshold-key-protocol.md), [ADR-0006](adr/0006-core-api-holds-one-key-share.md)).
+> Rayshomar-Core uses **threshold** key generation and decryption, not multi-key FHE. The $n$ key holders, the authorities and Core-API, jointly generate one encryption key EK (the paper's $\mathbf{PK}$), the evaluation key and the reference string for the proofs. Each keeps only a share $\mathrm{DSK}_k$ of the decryption key, which never exists as a whole. Any $t$ of them can decrypt and fewer cannot, with $t \ge 2$, and Core-API holds exactly one share ([BA-06](adr/Base_Architecture.md#ba-06-threshold-key-backend), [BA-07](adr/Base_Architecture.md#ba-07-core-api-key-share)).
 >
-> This removes the weakness listed among the remaining challenges: up to $n - t$ key holders may be absent at decryption. Key generation, however, still needs every key holder, and a dropout ends the attempt ([ADR-0047](adr/0047-accepted-v1-limitations.md)). The concrete threshold protocol is still to be chosen ([key generation](protocols/key-generation.md)).
+> This removes the weakness listed among the remaining challenges: up to $n - t$ key holders may be absent at decryption. Key generation, however, still needs every key holder, and a dropout ends the attempt ([BA-27](adr/Base_Architecture.md#ba-27-accepted-v1-limitations)). The concrete threshold protocol is still to be chosen ([key generation](protocols/key-generation.md)).
 >
 > In the design docs, a partial decryption is $\delta_k$ with proof $\pi_k^{\text{dec}}$, and a key holder's public verification data is $\mathrm{VK}_k$.
 
@@ -586,9 +586,9 @@ Let's clear a few things. There is only one Core for $\mathcal{S_R}$ but there m
 
 > [!NOTE] Current design
 > The split is kept, with a dependency rule: the Interface adapts to Core, never the reverse ([overview §2](overview.md#2-what-is-rayshomar-core)). Core defines the protocol and the APIs, and any client may use them, the open-source command-line client included.
-> - **Measures for Interfaces.** Core publishes the obligations every client must meet ([client obligations](protocols/client-obligations.md)) and an open conformance suite whose results clients publish; it does not certify clients. An election may also restrict which web origins can sign with passkeys, with the authorities' approval ([ADR-0063](adr/0063-client-portability-and-conformance.md)).
+> - **Measures for Interfaces.** Core publishes the obligations every client must meet ([client obligations](protocols/client-obligations.md)) and an open conformance suite whose results clients publish; it does not certify clients. An election may also restrict which web origins can sign with passkeys, with the authorities' approval ([BA-26](adr/Base_Architecture.md#ba-26-client-obligations-and-portability)).
 > - **Voting through any Interface** holds only in part. A passkey, the most convenient credential, works only on the domain that created it, and a credential cannot be replaced once registration closes. A voter who wants other clients to stay open registers a command-line key or a wallet instead.
-> - **Who leads Core** is open. Code integrity rests on a release manifest signed by the maintainers; whether one signer must be independent of the operator is undecided ([ADR-0044](adr/0044-signed-release-manifest.md), [ADR-0060](adr/0060-properties-and-limits-from-the-paper.md)).
+> - **Who leads Core** is open. Code integrity rests on a release manifest signed by the maintainers; whether one signer must be independent of the operator is undecided ([BA-24](adr/Base_Architecture.md#ba-24-signed-release-manifest), [BA-03](adr/Base_Architecture.md#ba-03-paper-properties-and-notation)).
 > - **Legal accountability** stays with the Interface and the organizer. Core supplies the evidence: every result can be re-verified from public data with open tools, and every on-chain action is signed by a named party.
 
 
@@ -597,7 +597,7 @@ As you recall, voter-coercion hasn't been improved to a confidence level til now
 Problems with this still exist because a Coercer could check if any new ballots has been submitted by the voter they coerced or not, which may have consequences for the voter. Interface measures can reduce accidental disclosure, but measures such as discouraging screen sharing do not by themselves establish cryptographic receipt-freeness or coercion resistance [2]–[4].
 
 > [!NOTE] Current design
-> Re-voting is a per-election choice: either one ballot per voter, or the last valid ballot counts ([ADR-0012](adr/0012-configurable-revoting-policy.md)). Every ballot is linked to its credential on the board, so re-votes are publicly visible, and a coercer who holds the voter's key can simply vote last. Re-voting therefore protects only against a coercer who neither learns nor keeps the credential ([ADR-0046](adr/0046-revoting-coercion-limits.md)). The number of ballots per credential is also capped, so one voter cannot flood the board ([ADR-0040](adr/0040-per-credential-ballot-cap.md)).
+> Re-voting is a per-election choice: either one ballot per voter, or the last valid ballot counts ([BA-20](adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)). Every ballot is linked to its credential on the board, so re-votes are publicly visible, and a coercer who holds the voter's key can simply vote last. Re-voting therefore protects only against a coercer who neither learns nor keeps the credential ([BA-20](adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)). The number of ballots per credential is also capped, so one voter cannot flood the board ([BA-20](adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)).
 
 
 Connection to blockchain and paying the transaction costs should be addresses too. because it is hard for many voters with the lack of technical knowledge to send their vote this way. By adopting the "Programmable account" notion existing in many evm-based blockchains we could lift this heavy bar of paying for Tx from the voters and put it on the voting system instead. Reliable connection to blockchain must be provided by using secure Node-as-a-Services and also the Interface must provide a way for voters to cast their ballot using their own costume NaaS service. 
@@ -605,7 +605,7 @@ Connection to blockchain and paying the transaction costs should be addresses to
 > [!NOTE] Current design
 > The programmable accounts are ERC-4337 contracts, the paper's helper accounts $\mathbf{HA}$: a shared smart account (SAC) accepts a voter's operation if it carries a valid signature and a proof that the voter's credential is in the eligibility tree, and a paymaster (PSC) pays the fees within the election's budget. A deployer contract (DSC), controlled by a multisig, deploys them and funds the paymaster ([contracts](../contracts/Design.md)). Voters with their own wallet may instead pay and submit themselves.
 >
-> Core-API relays sponsored ballots and signs a receipt for each one it takes, so a dropped ballot is evidence against it ([ADR-0062](adr/0062-signed-submission-receipts.md)). Clients should let voters use their own node provider ([ADR-0063](adr/0063-client-portability-and-conformance.md)).
+> Core-API relays sponsored ballots and signs a receipt for each one it takes, so a dropped ballot is evidence against it ([BA-26](adr/Base_Architecture.md#ba-26-client-obligations-and-portability)). Clients should let voters use their own node provider ([BA-26](adr/Base_Architecture.md#ba-26-client-obligations-and-portability)).
 
 
 ## Seeing the whole picture. How does $\mathcal{S_R}$ work?
@@ -627,10 +627,10 @@ Note that all the processes above should be done before the $startTime$.
 
 > [!NOTE] Current design
 > Initialization differs in four ways ([overview §8.3](overview.md#83-starting)):
-> - **Who sets $\mathcal{P}$.** The organizer sets the parameters through an Interface. Each authority then reviews them in its own key-holder program and signs its approval of $\mathcal{P}$, the key holders and the verifiers before any key exists; one refusal ends the attempt ([ADR-0061](adr/0061-authorities-approve-the-election-parameters.md), [ADR-0034](adr/0034-authorities-approve-verifiers.md)).
+> - **Who sets $\mathcal{P}$.** The organizer sets the parameters through an Interface. Each authority then reviews them in its own key-holder program and signs its approval of $\mathcal{P}$, the key holders and the verifiers before any key exists; one refusal ends the attempt ([BA-21](adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)).
 > - **Eligibility.** Voters register a credential, a signing key or a wallet address, before the election starts. When registration closes, the credentials are committed in a Merkle tree whose root is stored on $\mathbf{BB}$, and the list is published so that anyone can check it ([eligibility](protocols/eligibility.md)).
 > - **Keys.** The authorities and Core-API run a threshold key generation through $\mathbf{BB}$ (see the note on multi-party computation). It produces the encryption key, the evaluation key needed to compute on ciphertexts, and the reference string for the ballot proofs, whose secret randomness no single party learns. The requirement of a distributed setup is thus met.
-> - **Code.** $\mathbf{BB}$ also records the hashes of the client code approved for the election, taken from a signed release manifest of reproducible builds ([ADR-0044](adr/0044-signed-release-manifest.md)).
+> - **Code.** $\mathbf{BB}$ also records the hashes of the client code approved for the election, taken from a signed release manifest of reproducible builds ([BA-24](adr/Base_Architecture.md#ba-24-signed-release-manifest)).
 
 
 
@@ -674,10 +674,10 @@ $\mathbf{v_tally} = \{v_{tally,1},v_{tally,2},\dots, v_{tally,J}\}$ is the final
 
 > [!NOTE] Current design
 > The tally process adds safeguards that an honest $\mathbf{BB}$ computing on chain would not need, but an off-chain computation does ([threshold decryption](protocols/threshold-decryption.md)):
-> - **Decryption oracle.** Whoever posts $\mathbf{c}_{\text{tally}}$ could post a single voter's ballot instead, and honest key holders would decrypt it. Decryption may therefore start only after $q$ approved verifiers have re-verified the ballots and attested this exact tally on $\mathbf{BB}$, and only if it counts at least a minimum number of ballots, so that no ballot is ever decrypted alone ([ADR-0018](adr/0018-tally-attestations-before-decryption.md), [ADR-0033](adr/0033-attestations-re-verify-every-ballot.md)).
+> - **Decryption oracle.** Whoever posts $\mathbf{c}_{\text{tally}}$ could post a single voter's ballot instead, and honest key holders would decrypt it. Decryption may therefore start only after $q$ approved verifiers have re-verified the ballots and attested this exact tally on $\mathbf{BB}$, and only if it counts at least a minimum number of ballots, so that no ballot is ever decrypted alone ([BA-22](adr/Base_Architecture.md#ba-22-tally-attestations)).
 > - **Threshold, not all.** Any $t$ valid partial decryptions suffice, not all $K$.
-> - **Order and result.** Core-API posts its own partial first, so it cannot see the result and then withhold its share. The verifiers check the partials, combine them and attest the result; with $q$ attestations anyone may post it ([ADR-0037](adr/0037-core-partial-first-attested-results.md)).
-> - **Deadlines.** Every step after voting has a deadline. If the attestations or enough partials are missing, the attempt fails and the election can be run again ([ADR-0053](adr/0053-deadline-schedule.md)).
+> - **Order and result.** Core-API posts its own partial first, so it cannot see the result and then withhold its share. The verifiers check the partials, combine them and attest the result; with $q$ attestations anyone may post it ([BA-23](adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results)).
+> - **Deadlines.** Every step after voting has a deadline. If the attestations or enough partials are missing, the attempt fails and the election can be run again ([BA-16](adr/Base_Architecture.md#ba-16-deadline-schedule)).
 >
 > Fairness holds as required: no partial decryption is accepted before voting ends. Turnout, however, is public while voting is open, and $t$ colluding key holders could decrypt a running tally ([security model S13](security-model.md#3-security-properties)).
 
@@ -693,7 +693,7 @@ Blockchain that is going to host the bulletin board should implement Smart Contr
 The Interface should prove to participants that any cryptographic operation is done as specified and prove that they are using the same open-source implementation code.
 
 > [!NOTE] Current design
-> - **Post-quantum.** TFHE is lattice-based, so the ballot ciphertexts are believed to resist quantum attacks. Two published objects are less certain ([security model §5.1](security-model.md#51-post-quantum-status-of-published-data)). The ballot proofs are pairing-based, and whether they reveal nothing to a future quantum adversary is still to be checked. The private key-generation messages are encrypted with X25519 and published, so a future quantum computer could recover the key and decrypt every ballot ("harvest now, decrypt later"). Post-quantum protection of those messages is a research item ([ADR-0060](adr/0060-properties-and-limits-from-the-paper.md)).
+> - **Post-quantum.** TFHE is lattice-based, so the ballot ciphertexts are believed to resist quantum attacks. Two published objects are less certain ([security model §5.1](security-model.md#51-post-quantum-status-of-published-data)). The ballot proofs are pairing-based, and whether they reveal nothing to a future quantum adversary is still to be checked. The private key-generation messages are encrypted with X25519 and published, so a future quantum computer could recover the key and decrypt every ballot ("harvest now, decrypt later"). Post-quantum protection of those messages is a research item ([BA-03](adr/Base_Architecture.md#ba-03-paper-properties-and-notation)).
 > - **Proof system setup.** The ballot proofs need a common reference string. It is generated in the distributed key-generation ceremony, which meets the requirement of a distributed setup.
 > - **Programmable accounts** are ERC-4337 accounts, available on most EVM chains.
 > - **Proving the code.** The hashes of the approved client code are pinned on $\mathbf{BB}$ from a signed release manifest of reproducible builds, so auditors can check that the code served is the code announced. A voter in a browser cannot yet see which code ran, and relies on the page that loads it ([security model T21](security-model.md#4-threats-and-mitigations)).
@@ -710,9 +710,9 @@ Axum (Rust) is again great choice and for Database postgres has proven to be rel
 For Interface, any decision is handed to its engineers. But it must ensure high availability and system fault-tolerance.
 
 > [!NOTE] Current design
-> Rayshomar-Core follows this stack (Rust, TFHE-rs, WebAssembly, Alloy, Axum, PostgreSQL) with two changes. It uses threshold rather than multi-key TFHE (see the note on multi-party computation). And it uses TFHE-rs's own zero-knowledge proof of knowledge instead of a PLONK or STARK system: that proof is built for TFHE ciphertexts and runs on voters' devices, while proving TFHE encryption inside a general-purpose SNARK costs far more ([ADR-0004](adr/0004-homomorphic-ballot-sanitization.md), [ADR-0031](adr/0031-zk-compute-load-verify.md)).
+> Rayshomar-Core follows this stack (Rust, TFHE-rs, WebAssembly, Alloy, Axum, PostgreSQL) with two changes. It uses threshold rather than multi-key TFHE (see the note on multi-party computation). And it uses TFHE-rs's own zero-knowledge proof of knowledge instead of a PLONK or STARK system: that proof is built for TFHE ciphertexts and runs on voters' devices, while proving TFHE encryption inside a general-purpose SNARK costs far more ([BA-04](adr/Base_Architecture.md#ba-04-homomorphic-sanitization), [BA-09](adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets)).
 >
-> Authorities do not use WebAssembly in a browser. They run a native key-holder program, because a web page served by the Interface could read their key shares ([ADR-0032](adr/0032-native-key-holder-agent.md)).
+> Authorities do not use WebAssembly in a browser. They run a native key-holder program, because a web page served by the Interface could read their key shares ([BA-08](adr/Base_Architecture.md#ba-08-native-key-holder-agent)).
 
 
 # Our contributions and Remaining Challenges 
@@ -728,7 +728,7 @@ For Interface, any decision is handed to its engineers. But it must ensure high 
 
 > [!NOTE] Current design
 > Status of these challenges in the current design:
-> - **Coercion resistance** is still open. Re-voting resists only weakly, and receipt-freeness is not provided. Fake credentials and anonymous re-voting are research items ([ADR-0046](adr/0046-revoting-coercion-limits.md)).
+> - **Coercion resistance** is still open. Re-voting resists only weakly, and receipt-freeness is not provided. Fake credentials and anonymous re-voting are research items ([BA-20](adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)).
 > - **Every authority needed for decryption** is solved by threshold decryption: any $t$ of the $n$ key holders suffice. Key generation still needs all of them.
 > - **Infected devices** remain out of scope. Keys held in passkeys resist theft, and a Benaloh challenge, planned after v1, will let voters detect a client that encrypts the wrong choice.
 >

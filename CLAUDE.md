@@ -8,49 +8,49 @@ Rayshomar-Core is the open-source cryptography and blockchain core of **Rayshoma
 
 **Status: design phase.** The design is documented in `docs/`. The code in `src/` is a **legacy prototype** (server-side FHE: it stores the full `ClientKey` and decrypts validity checks) that contradicts the design and will be replaced. Contracts and WASM modules are not implemented yet (only Foundry's `Counter` boilerplate exists).
 
-Start any design or implementation task by reading `docs/overview.md`, which also holds the glossary (BBSC, SAC, PSC, DSC, SPK/SSK, DSK, EK, EvK, CRS, …).
+Start any design or implementation task by reading `docs/overview.md`, which also holds the glossary (BBSC, SAC, PSC, DSC, SPK/SSK, DSK, EK, EvK, CRS, …). Why each decision was made is in `docs/adr/Base_Architecture.md` (sections BA-01–BA-27) and in later ADRs.
 
 ## Architecture
 
 | Part | Dir | Role | Design doc |
 |---|---|---|---|
-| WASM modules | `wasm/` | Client-side crypto on participants' devices: `signing`, `dkg`, `encryption`, `decryption` (+ shared crate `protocol/` and native `rayshomar-cli` in `cli/`, ADR-0029). Authorities run `dkg`/`decryption` natively in the CLI's key-holder agent (ADR-0032) | `wasm/Design.md` |
+| WASM modules | `wasm/` | Client-side crypto on participants' devices: `signing`, `dkg`, `encryption`, `decryption` (+ shared crate `protocol/` and native `rayshomar-cli` in `cli/`, BA-25). Authorities run `dkg`/`decryption` natively in the CLI's key-holder agent (BA-08) | `wasm/Design.md` |
 | Smart contracts | `contracts/` (Foundry) | BBSC (bulletin board per election attempt), SAC (shared ERC-4337 account), PSC (paymaster), DSC (multisig deployer/treasury) | `contracts/Design.md` |
 | Core-API | `src/` (Rust, axum) | Orchestrates the election state machine, chain access via a `BulletinBoard` abstraction (EVM or DB), verifies ballots, sanitizes and tallies homomorphically, coordinates DKG and holds one key share, serves WASM | `src/Design.md` |
 | Core DB | `db/` (PostgreSQL) | Staging, cache of on-chain data, Core-owned state (outbox, jobs, registrations) | `db/Design.md` |
 
 Election states: `Ready → Starting → InProgress → Stopped → Finishing → Finished`, plus terminal `Cancelled` / `Failed` per **attempt** (a re-run is a new attempt with a fresh BBSC). See `docs/overview.md` §8.
 
-### Hard rules (ADR-0003; changing one needs a new ADR)
+### Hard rules (BA-02 and the BA sections cited; changing one needs a new ADR)
 - **P1 No PII in Core:** only opaque external IDs from the Interface.
 - **P2 Chain is the source of truth:** the DB is staging/cache and must be rebuildable from the chain.
 - **P3 Core can't decrypt alone:** Core holds at most one DSK share; threshold `t ≥ 2`; never decrypt an individual ballot.
-- **P4 Pinned WASM hashes** on the BBSC, taken only from a signed release manifest of reproducible builds (ADR-0044).
-- Ballot rules are enforced by **homomorphic sanitization** (ADR-0004), not by decrypting.
-- **Decryption only after tally attestations:** *q* ≥ 2 verifiers approved by the authorities (never Core) re-verify every ballot and attest the cipher tally on chain before any partial decryption, and never below `min_counted` counted ballots (ADR-0018, 0033, 0034).
-- **Key holders never run in an Interface-served page:** authorities use the native key-holder agent and register with a one-time token (ADR-0032).
-- **Core posts its partial first; results need *q* verifier attestations; `fail()` only for missing partials** (ADR-0037).
-- **No-chain mode is for development and tests only** (ADR-0035).
-- **Ballot bytes always on chain** (calldata or storage); IPFS only for large public objects (ADR-0042).
-- **Core's DSK share never enters a DB backup** (ADR-0045).
-- **Ballot statuses are write-once** (`pending` → `verified` | `rejected` | `skipped`); authority calls carry the caller's leaf and partials are counted per party (ADR-0049).
-- **Every on-chain deadline exceeds the chain's forced-inclusion delay**; key holders and verifiers submit through routes they choose, never only Core's bundler; permissioned-chain elections are labelled (ADR-0052, 0053).
-- Key backend: build against the `insecure-dev` backend; it must never ship in release builds (ADR-0016).
+- **P4 Pinned WASM hashes** on the BBSC, taken only from a signed release manifest of reproducible builds (BA-24).
+- Ballot rules are enforced by **homomorphic sanitization** (BA-04), not by decrypting.
+- **Decryption only after tally attestations:** *q* ≥ 2 verifiers approved by the authorities (never Core) re-verify every ballot and attest the cipher tally on chain before any partial decryption, and never below `min_counted` counted ballots (BA-21, BA-22).
+- **Key holders never run in an Interface-served page:** authorities use the native key-holder agent and register with a one-time token (BA-08).
+- **Core posts its partial first; results need *q* verifier attestations; `fail()` only for missing partials** (BA-23).
+- **No-chain mode is for development and tests only** (BA-10).
+- **Ballot bytes always on chain** (calldata or storage); IPFS only for large public objects (BA-11).
+- **Core's DSK share never enters a DB backup** (BA-07).
+- **Ballot statuses are write-once** (`pending` → `verified` | `rejected` | `skipped`); authority calls carry the caller's leaf and partials are counted per party (BA-20, BA-13).
+- **Every on-chain deadline exceeds the chain's forced-inclusion delay**; key holders and verifiers submit through routes they choose, never only Core's bundler; permissioned-chain elections are labelled (BA-10, BA-16).
+- Key backend: build against the `insecure-dev` backend; it must never ship in release builds (BA-06).
 - Untrusted TFHE data is read only with TFHE-rs **safe (size-limited, conformant) deserialization**, never raw bincode.
 
 ## Documentation map and conventions
 
-- `docs/overview.md`: big picture, life cycle, glossary. `docs/foundations.md`: the owner's academic paper (election model, ideal properties, why each building block); **never edit its text or references**, only add approved `> [!NOTE] Current design` callouts after the text they update (ADR-0059). `docs/security-model.md`: trust, threats T1–T32, properties S1–S16 linked to the paper's. `docs/adr/`: decisions (index and how ADRs are used: `docs/adr/README.md`; new decisions are new ADRs, never edits of accepted ones). `docs/reviews/`: design reviews whose finding IDs (`SEC-nn`, …) ADRs cite. `docs/protocols/`: cross-cutting specs (ballot types, eligibility, ballot submission, key generation, threshold decryption, data formats, client obligations). `*/Design.md`: per-part design. `*/README.md`: build/run/test how-to. `docs/reference/tfhe-rs/`: copies of upstream TFHE-rs pages.
+- `docs/overview.md`: big picture, life cycle, glossary. `docs/foundations.md`: the owner's academic paper (election model, ideal properties, why each building block); **never edit its text or references**, only add approved `> [!NOTE] Current design` callouts after the text they update (BA-01). `docs/security-model.md`: trust, threats T1–T32, properties S1–S16 linked to the paper's. `docs/adr/`: decisions. `docs/adr/Base_Architecture.md` holds the design phase's decisions compacted into sections BA-01–BA-27 (former ADRs 0001–0063, mapped in its last table); later decisions are ADR files from 0064 on. How they are used: `docs/adr/README.md`; a new decision is a new ADR, never an edit of an accepted BA section or ADR. Docs cite a behavior's BA section or ADR. `docs/reviews/`: design reviews whose finding IDs (`SEC-nn`, …) the decisions cite. `docs/protocols/`: cross-cutting specs (ballot types, eligibility, ballot submission, key generation, threshold decryption, data formats, client obligations). `*/Design.md`: per-part design. `*/README.md`: build/run/test how-to. `docs/reference/tfhe-rs/`: copies of upstream TFHE-rs pages.
 - Explanation lives in docs. **Reference lives in code**: utoipa → Swagger (`/docs`), rustdoc (→ wasm-bindgen `.d.ts`), Solidity NatSpec (→ `forge doc`), SQL `COMMENT ON`. Don't duplicate signatures in docs once code exists; link instead.
 - Status markers: ✅ Implemented · 🚧 In progress · 📐 Designed · ❓ Open question; **Proposed** = not yet confirmed. Keep them accurate when implementing.
-- Notation follows the paper (overview §12.4, ADR-0059): voters $V_i$, candidates $C_j$, authorities $A_k$, key holders $k = 1 \dots n$ (Core-API is party $n$), attestation count *q* (ADRs before 0059 call it *k*), cipher tally $\mathbf{c}_{\text{tally}}$. Write symbols as LaTeX `$…$`; plain text in Mermaid.
+- Notation follows the paper (overview §12.4, BA-03): voters $V_i$, candidates $C_j$, authorities $A_k$, key holders $k = 1 \dots n$ (Core-API is party $n$), attestation count *q*, cipher tally $\mathbf{c}_{\text{tally}}$. Write symbols as LaTeX `$…$`; plain text in Mermaid.
 - RFC 2119 words (MUST/SHOULD/MAY) only in `docs/protocols/` and `docs/security-model.md`. Diagrams are Mermaid (the repo is on GitLab). Avoid `&` in headings that are linked to (GitLab collapses the double hyphen in anchors), and avoid `;` inside sequence-diagram messages.
-- The project owner wants proposals and questions before assumptions: record unconfirmed ideas as **Proposed** / ❓, and settled decisions as ADRs.
+- The project owner wants proposals and questions before assumptions: record unconfirmed ideas as **Proposed** / ❓, and settled decisions as ADRs (from 0064).
 
 ### When you change X, update Y
 | Change | Update |
 |---|---|
-| A design decision (anything an ADR decided) | New ADR superseding the old one + affected docs |
+| A design decision (anything a BA section or ADR decided) | New ADR (next number from 0064) that amends or supersedes it; update the old one's status line and the affected docs |
 | Election states or transitions | `docs/overview.md` §8 (diagram + table), `contracts/Design.md` §2.2, `src/Design.md` §5, `db/Design.md` enums |
 | A ballot type | `docs/protocols/ballot-types.md` |
 | Credential / Merkle leaf format | `docs/protocols/eligibility.md`, `contracts/Design.md` §3 |
@@ -63,7 +63,7 @@ Election states: `Ready → Starting → InProgress → Stopped → Finishing �
 | A new symbol | `docs/overview.md` §12.4 (with its first appearance in `docs/foundations.md`, if any) |
 | Where the design departs from the paper | Propose a callout for `docs/foundations.md` and ask; never edit the paper's own text |
 | A requirement on the Interface or other clients | `docs/protocols/client-obligations.md` |
-| A deadline | New ADR (the schedule is ADR-0053); BBSC configuration in `contracts/Design.md` §2.1; `db/Design.md` §4.3 |
+| A deadline | New ADR (the schedule is BA-16); BBSC configuration in `contracts/Design.md` §2.1; `db/Design.md` §4.3 |
 
 ## Development Commands
 

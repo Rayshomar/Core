@@ -16,7 +16,7 @@ Start with **[docs/overview.md](docs/overview.md)**: what Rayshomar and Rayshoma
 |---|---|
 | [docs/overview.md](docs/overview.md) | The big picture, life cycle, notation and glossary |
 | [docs/security-model.md](docs/security-model.md) | Trust assumptions, threats, guarantees and limits |
-| [docs/adr/](docs/adr/README.md) | Architecture decision records: why things are the way they are |
+| [docs/adr/](docs/adr/README.md) | Why things are the way they are: the [base architecture](docs/adr/Base_Architecture.md) and later decision records (ADRs) |
 | [docs/protocols/](docs/protocols/) | Ballot types, eligibility, ballot submission, key generation, threshold decryption, data formats |
 | [wasm/Design.md](wasm/Design.md) | Client-side WASM modules and `rayshomar-cli` |
 | [contracts/Design.md](contracts/Design.md) | BBSC, SAC, PSC and DSC smart contracts |
@@ -26,7 +26,7 @@ Start with **[docs/overview.md](docs/overview.md)**: what Rayshomar and Rayshoma
 ## Repository layout
 
 ```
-docs/        overview, security model, ADRs, protocol specs
+docs/        overview, security model, base architecture and ADRs, protocol specs
 src/         Core-API (Rust, axum) — legacy prototype today
 contracts/   Solidity smart contracts (Foundry)
 wasm/        client-side WebAssembly modules (planned)
@@ -57,7 +57,7 @@ Each part has its own README with details: [src/](src/README.md), [contracts/](c
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Design changes start with an [ADR](docs/adr/0001-record-architecture-decisions.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md). Design changes start with an [ADR](docs/adr/README.md).
 
 ## License
 

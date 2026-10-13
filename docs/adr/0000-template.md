@@ -3,6 +3,7 @@
 - **Status:** Proposed | Accepted | Deprecated | Superseded by [ADR-XXXX](XXXX-title.md)
 - **Date:** YYYY-MM-DD
 - **Deciders:** <names or "Rayshomar-Core maintainers">
+- **Amends / Refines / Supersedes:** <optional: [BA-nn](Base_Architecture.md#ba-nn-title) or [ADR-XXXX](XXXX-title.md), and what changes>
 
 ## Context
 
@@ -20,4 +21,4 @@ What we decided, in active voice: "We will …".
 
 ## Related
 
-Links to other ADRs, docs and issues.
+Links to BA sections, other ADRs, docs and issues.

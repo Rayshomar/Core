@@ -46,13 +46,13 @@ Turn the documented design into an **implementation roadmap of tasks that indivi
 
 - `src/` is a legacy axum/sqlx/tfhe 1.8 prototype (server-held key). The target design replaces it; reuse is listed in src/Design.md §12.
 - `contracts/` has only Foundry's `Counter`; `lib/forge-std` is committed (not a submodule).
-- `wasm/` has only `Design.md` and `README.md`; no crates yet. The target layout is root workspace + `protocol/` + `cli/` + `wasm/<module>/` (ADR-0029).
+- `wasm/` has only `Design.md` and `README.md`; no crates yet. The target layout is root workspace + `protocol/` + `cli/` + `wasm/<module>/` ([BA-25](../../docs/adr/Base_Architecture.md#ba-25-native-cli-and-repository-layout)).
 - `db/` has `docker-compose.yml` and a legacy `init.sql`; there are no migrations yet.
 - `.cargo/config.toml` points crates.io to a **private Nexus mirror**. Outside that network, builds fail unless it is overridden.
 - `Dockerfile` copies a stale binary name (`Rayshomar-CryptoAPI`) and hard-codes a DB URL with credentials.
 - `tests/` is the legacy integration test (old `devDB/` path).
 - `sqlx::query!` macros need a live DB or `.sqlx` offline data at build time.
-- The production key backend is **not chosen**; build on `insecure-dev` (ADR-0016).
+- The production key backend is **not chosen**; build on `insecure-dev` ([BA-06](../../docs/adr/Base_Architecture.md#ba-06-threshold-key-backend)).
 
 ## 5. Task sizing rules
 
@@ -98,7 +98,7 @@ Guidance:
 
 | Milestone | Goal | Example tasks |
 |---|---|---|
-| **M0 Foundations** | The repo builds anywhere and CI runs | Cargo workspace per ADR-0029 (root `src/` + `protocol/` + `cli/` + `wasm/*` stubs); Nexus mirror override strategy; CI (fmt, clippy, test, forge); fix the Dockerfile; sqlx migrations scaffold + offline `.sqlx`; remove `Counter` |
+| **M0 Foundations** | The repo builds anywhere and CI runs | Cargo workspace per [BA-25](../../docs/adr/Base_Architecture.md#ba-25-native-cli-and-repository-layout) (root `src/` + `protocol/` + `cli/` + `wasm/*` stubs); Nexus mirror override strategy; CI (fmt, clippy, test, forge); fix the Dockerfile; sqlx migrations scaffold + offline `.sqlx`; remove `Counter` |
 | **M1 Protocol crate** | Shared definitions every part agrees on | Domain-tagged keccak hashing + `BlobRef`; OpenZeppelin-compatible Merkle tree + cross-implementation vectors; ballot-type framework + `single_choice` + `multi_choice` (encode, validate, predicate spec); safe-serialization wrappers with size and conformance limits; TFHE parameter set |
 | **M2 Contracts** | BBSC/SAC/PSC/DSC per contracts/Design.md | BBSC config + phases; BBSC ballots + re-voting + rejection rule; BBSC tally, attestations and decryption; SAC validation (split: k1, then P-256 raw, then WebAuthn); PSC budgets; DSC Safe module; deploy scripts; gas snapshots |
 | **M3 Core-API skeleton** | Elections run end to end in no-chain mode | Config + secret-backend trait; auth (Bearer, API keys, registration tokens); migrations for all 19 tables; election/attempt state machine; registry + PoP verification; eligibility tree builder; `DbBoard`; audit trail |

@@ -1,8 +1,10 @@
 # Security, Privacy and UX Review of the Design
 
-> **Status:** Review report · **Scope:** all design documentation at commit `6e21c72` (branch `8-api-redesign`): [overview](../overview.md), [security model](../security-model.md), ADRs 0001–0031, [protocols](../protocols/), and the four `Design.md` files · **Date:** 2026-10-11
+> **Status:** Review report · **Scope:** all design documentation at commit `6e21c72` (branch `8-api-redesign`): [overview](../overview.md), [security model](../security-model.md), ADRs 0001–0031 (since compacted into the [base architecture](../adr/Base_Architecture.md)), [protocols](../protocols/), and the four `Design.md` files · **Date:** 2026-10-11
 >
 > Terms and abbreviations: [overview §12](../overview.md#12-notation-and-glossary). This report describes problems and proposes fixes; it changes nothing by itself. Each fix the maintainers accept becomes a new ADR, which cites the finding ID (for example `SEC-01`). Options not yet decided remain **Proposed**. Decisions taken so far are listed in [§9](#9-resolution).
+>
+> Decision citations were rewritten on 2026-10-13 to the [base architecture](../adr/Base_Architecture.md) sections (BA-nn) that now hold the decisions of former ADRs 0001–0063 ([mapping](../adr/Base_Architecture.md#former-adr-numbers)). This report describes the design at the reviewed commit, so a cited section may already contain the change the report proposed. Former ADR-0017 (key holders in the browser) was superseded; its context is in [BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent).
 
 ---
 
@@ -92,11 +94,11 @@ Section 6 maps every lead from the handoff to its finding, or to the reason it w
 | [FEAS-05](#feas-05-erc-4337-validation-constraints) | Low | Confirmed | ERC-4337 validation constraints (mostly satisfiable) |
 | [FEAS-06](#feas-06-ipfs-pinning-is-not-permanent) | Low | Confirmed | IPFS pinning is not permanent, which weakens P6 |
 | [UX-09](#ux-09-missing-deadlines) | Info | Confirmed | Missing deadlines: attestation, decryption window, Stopped |
-| [CONS-06](#cons-06-adr-0014-wording-and-the-state-diagram) | Info | Confirmed | ADR-0014 wording and state-diagram edges |
+| [CONS-06](#cons-06-transition-wording-and-the-state-diagram) | Info | Confirmed | Transition wording and state-diagram edges |
 | [CONS-07](#cons-07-security-model-statements-to-update) | Info | Confirmed | Security-model statements to update |
 | [CONS-08](#cons-08-db-schema-gaps) | Info | Confirmed | DB schema gaps |
 | [CONS-09](#cons-09-glossary-gaps) | Info | Confirmed | Glossary gaps |
-| [FEAS-07](#feas-07-seeded-encryption-exists) | Info | Confirmed | Seeded encryption exists in TFHE-rs (closes an ADR-0025 follow-up) |
+| [FEAS-07](#feas-07-seeded-encryption-exists) | Info | Confirmed | Seeded encryption exists in TFHE-rs (closes an [BA-05](../adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width) follow-up) |
 
 ### 2.2 Stated trust versus effective trust
 
@@ -119,7 +121,7 @@ Section 6 maps every lead from the handoff to its finding, or to the reason it w
 |---|---|---|
 | Critical | Confirmed | client, doc |
 
-**Affected:** [security model §2](../security-model.md#2-actors-and-trust) (Interface row), S1, S9, T1; [ADR-0017](../adr/0017-key-holders-run-in-browser.md); [ADR-0030](../adr/0030-cli-registration-tokens.md); [ADR-0003](../adr/0003-core-design-principles.md) P4; [eligibility §2](../protocols/eligibility.md#2-registration-state-ready); [key generation §3](../protocols/key-generation.md#3-module-interface); [wasm/Design.md](../../wasm/Design.md) W1, W2, §5, §7, §8.
+**Affected:** [security model §2](../security-model.md#2-actors-and-trust) (Interface row), S1, S9, T1; [BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent); [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility); [BA-02](../adr/Base_Architecture.md#ba-02-design-principles) P4; [eligibility §2](../protocols/eligibility.md#2-registration-state-ready); [key generation §3](../protocols/key-generation.md#3-module-interface); [wasm/Design.md](../../wasm/Design.md) W1, W2, §5, §7, §8.
 
 **Scenario.** There are three independent paths. Each needs only the party that serves the web app (the Interface), and none needs Core.
 
@@ -129,7 +131,7 @@ Section 6 maps every lead from the handoff to its finding, or to the reason it w
   - It then runs those parties in the DKG itself. The real authority "participates" in the Interface's page, which can show a progress bar for a DKG the authority is not part of.
   - Nobody else can tie an SPK in the on-chain party list to a person.
   - With all *n* − 1 authority slots, the Interface holds *n* − 1 ≥ *t* shares and can decrypt any individual ballot from public chain data.
-- **(b) Reading shares in the page.** Even with honest registration, the `dkg` and `decryption` WASM modules run inside the Interface's page (ADR-0017). Page JavaScript can:
+- **(b) Reading shares in the page.** Even with honest registration, the `dkg` and `decryption` WASM modules run inside the Interface's page (former ADR-0017). Page JavaScript can:
   - read the module's memory, the unsealed DSK share, the WebAuthn PRF output and the backup passphrase;
   - call `partial_decrypt` on any ciphertext it likes.
 
@@ -147,17 +149,17 @@ Section 6 maps every lead from the handoff to its finding, or to the reason it w
 
 **Options.**
 1. **(Recommended) Independent key-holder client, plus an authority roster check.**
-   - Authorities generate keys, register (token path, ADR-0030), run the DKG and decrypt only in a client the Interface does not serve. That is `rayshomar-cli` or a native key-holder agent (see FEAS-02), or an open-source key-holder web app published at a content-addressed URL with reproducible builds.
+   - Authorities generate keys, register (token path, [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility)), run the DKG and decrypt only in a client the Interface does not serve. That is `rayshomar-cli` or a native key-holder agent (see FEAS-02), or an open-source key-holder web app published at a content-addressed URL with reproducible builds.
    - The client reads the chain through an RPC endpoint the authority picks, and checks its own SPK and the party count in the on-chain party list.
    - It shows SPK fingerprints, which authorities compare with each other out of band.
    - For voters, the security model states that the voting page is trusted for that voter's privacy and cast-as-intended, and the open-source client is the alternative.
-   - *Amends ADR-0017; refines ADR-0030 (token path mandatory for authorities); rewords S1, S9, T1 and the Interface row.*
+   - *Amends former ADR-0017; refines [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility) (token path mandatory for authorities); rewords S1, S9, T1 and the Interface row.*
 2. **Sandboxed key-holder frame.**
    - Keep the browser, but run `dkg`/`decryption` in a cross-origin iframe served from an origin the Interface does not control, with its own passphrase and passkey prompts.
    - The Interface page exchanges only public data with it through `postMessage`.
-   - Protects against the Interface, but not against whoever serves the frame. *Amends ADR-0017.*
+   - Protects against the Interface, but not against whoever serves the frame. *Amends former ADR-0017.*
 3. **Accept and document.** A new ADR records that the Interface, as page host and registration channel, is trusted for ballot privacy, and that organizers who need privacy against the Interface operator use the CLI. *Changes the S1 statement; no code.*
-4. **Partial fix for (a) only.** Replacing a registered credential needs a signature by the current key, and authorities may register only with a one-time token. *Refines ADR-0030.*
+4. **Partial fix for (a) only.** Replacing a registered credential needs a signature by the current key, and authorities may register only with a one-time token. *Refines [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility).*
 
 ### SEC-02 Verifiers trust the verification flags posted by Core
 
@@ -165,11 +167,11 @@ Section 6 maps every lead from the handoff to its finding, or to the reason it w
 |---|---|---|
 | Critical | Confirmed | CLI, contract, client |
 
-**Affected:** [threshold decryption §3](../protocols/threshold-decryption.md#3-tally-attestations) ("rebuilds the counted list from the BBSC (verified ballots only …)"); `check_tally_context` in [wasm/Design.md §7](../../wasm/Design.md#7-module-decryption); `postVerification` in [contracts/Design.md §2.3](../../contracts/Design.md#23-functions-conceptual); [ADR-0018](../adr/0018-tally-attestations-before-decryption.md); [ADR-0024](../adr/0024-ballot-rejection-and-invalid-count.md); security model §2 (Core "not trusted for verification flags (re-checkable)"), T18.
+**Affected:** [threshold decryption §3](../protocols/threshold-decryption.md#3-tally-attestations) ("rebuilds the counted list from the BBSC (verified ballots only …)"); `check_tally_context` in [wasm/Design.md §7](../../wasm/Design.md#7-module-decryption); `postVerification` in [contracts/Design.md §2.3](../../contracts/Design.md#23-functions-conceptual); [BA-22](../adr/Base_Architecture.md#ba-22-tally-attestations); [BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap); security model §2 (Core "not trusted for verification flags (re-checkable)"), T18.
 
 **Scenario.** A *decryption oracle* is a way to get the key holders to decrypt something they shouldn't, here an individual ballot.
 
-1. After the end time, Core (or anyone holding its operator key, T16) posts `rejected` for every ballot except one target ballot. Retrying after a rejection (ADR-0024) only works inside the voting window, so it no longer helps.
+1. After the end time, Core (or anyone holding its operator key, T16) posts `rejected` for every ballot except one target ballot. Retrying after a rejection ([BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)) only works inside the voting window, so it no longer helps.
 2. Core posts a "tally" of that single ballot.
 3. Honest verifiers rebuild the counted list *from the flags*, recompute, find a match and attest.
 4. Honest key holders check that only verified ballots are counted, one per leaf, with the right shape. That passes.
@@ -183,7 +185,7 @@ Variants:
 
 **Why current mitigations miss it.**
 - "Re-checkable" flags are only re-checked after decryption.
-- ADR-0018's attestations check the sum over the set Core chose, not the choice of set.
+- [BA-22](../adr/Base_Architecture.md#ba-22-tally-attestations)'s attestations check the sum over the set Core chose, not the choice of set.
 - The BBSC cannot verify ZK proofs itself; that is too expensive on chain.
 
 **Options.**
@@ -191,9 +193,9 @@ Variants:
    - `verify-tally` / `attest-tally` fetch *every* ballot, accepted or rejected, and re-run proof verification.
    - They refuse to attest if any flag differs from their own result. The attestation then covers `(counted_list_hash, tally_hash)`.
    - The BBSC and the decryption module also refuse when fewer than `min_counted` ballots are counted (PRIV-02).
-   - *Refines ADR-0018. Raises verifier cost (FEAS-04), which interacts with ADR-0031.*
+   - *Refines [BA-22](../adr/Base_Architecture.md#ba-22-tally-attestations). Raises verifier cost (FEAS-04), which interacts with [BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets).*
 2. **Re-verification only, without a minimum set.** Same ADR impact. Leaves the small-election oracle of PRIV-02 open.
-3. **Rejection challenge window.** Before `postTally`, anyone can dispute a rejection, and verifiers re-check disputed ballots. *Amends ADR-0024, refines ADR-0018.* More moving parts.
+3. **Rejection challenge window.** Before `postTally`, anyone can dispute a rejection, and verifiers re-check disputed ballots. *Amends [BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap), refines [BA-22](../adr/Base_Architecture.md#ba-22-tally-attestations).* More moving parts.
 4. **Rejection-ratio guard.** Decryption is refused if more than *x* % of ballots were rejected. Cheap but easy to game (reject just under *x* %). Only useful as a complement.
 
 ### SEC-03 The decryption-window check trusts whoever supplies chain data
@@ -202,7 +204,7 @@ Variants:
 |---|---|---|
 | High | Confirmed | client, protocol |
 
-**Affected:** [ADR-0018](../adr/0018-tally-attestations-before-decryption.md) point 4; [threshold decryption §3](../protocols/threshold-decryption.md#3-tally-attestations) ("MUST check on chain"); [wasm/Design.md](../../wasm/Design.md) W2 and `check_decryption_window` (its input "BBSC decryption state" comes from the host); [data formats §6](../protocols/data-formats.md#6-no-chain-board-entries) (only Core signs board entries); [ADR-0008](../adr/0008-multi-target-bulletin-board.md); security model S1 and §5.
+**Affected:** [BA-22](../adr/Base_Architecture.md#ba-22-tally-attestations) point 4; [threshold decryption §3](../protocols/threshold-decryption.md#3-tally-attestations) ("MUST check on chain"); [wasm/Design.md](../../wasm/Design.md) W2 and `check_decryption_window` (its input "BBSC decryption state" comes from the host); [data formats §6](../protocols/data-formats.md#6-no-chain-board-entries) (only Core signs board entries); [BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust); security model S1 and §5.
 
 **Scenario.**
 - **On EVM chains.** Modules do no network I/O (W2), so "on-chain" state reaches the module from the host page or the RPC endpoint the host uses. A lying host or RPC provider can present an individual ballot as *T*, with fake "window open" data, and get a partial decryption.
@@ -220,9 +222,9 @@ Variants:
    - The verifiers' public keys and *k* are DKG session parameters, so each authority's module accepted them at key generation.
    - `partial_decrypt` verifies *k* signatures itself; there is no separate check that the host has to call.
    - This works the same on EVM and in no-chain mode.
-   - *Refines ADR-0018 and the ADR-0005 interface (session parameters).*
+   - *Refines [BA-22](../adr/Base_Architecture.md#ba-22-tally-attestations) and the [BA-06](../adr/Base_Architecture.md#ba-06-threshold-key-backend) interface (session parameters).*
 2. **Light-client proofs.** The module checks storage proofs of the BBSC state against a block header. Chain-specific, heavy, and it still needs a trusted header. *Amends W2.*
-3. **Restrict and document.** No-chain mode is for tests only, and authorities must use an RPC endpoint they trust. Doc only. *Amends ADR-0008's "low-stakes elections".*
+3. **Restrict and document.** No-chain mode is for tests only, and authorities must use an RPC endpoint they trust. Doc only. *Amends [BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)'s "low-stakes elections".*
 
 ### SEC-04 The Interface chooses the verifiers and k
 
@@ -230,7 +232,7 @@ Variants:
 |---|---|---|
 | High | Confirmed | protocol, doc |
 
-**Affected:** [ADR-0018](../adr/0018-tally-attestations-before-decryption.md) point 1 ("The Interface chooses them"; *k* ≥ 1); [threshold decryption §3](../protocols/threshold-decryption.md#3-tally-attestations); [db/Design.md §4](../../db/Design.md#4-tables) (`verifier_set` only excludes Core's operator address; `CHECK (attestations_required >= 1)`); security model T19.
+**Affected:** [BA-22](../adr/Base_Architecture.md#ba-22-tally-attestations) point 1 ("The Interface chooses them"; *k* ≥ 1); [threshold decryption §3](../protocols/threshold-decryption.md#3-tally-attestations); [db/Design.md §4](../../db/Design.md#4-tables) (`verifier_set` only excludes Core's operator address; `CHECK (attestations_required >= 1)`); security model T19.
 
 **Scenario.**
 - The Interface configures a single verifier address it controls, with *k* = 1, and Core posts a one-ballot tally. Its own verifier attests, and T18 is back.
@@ -244,12 +246,12 @@ Variants:
    - The verifier keys, *k* and `min_counted` are DKG session parameters.
    - Each authority's independent client (SEC-01) displays them and signs them in round 0.
    - Production elections require *k* ≥ 2.
-   - *Amends ADR-0018 (k ≥ 1 becomes k ≥ 2; verifiers chosen by the Interface become confirmed by authorities).*
+   - *Amends [BA-22](../adr/Base_Architecture.md#ba-22-tally-attestations) (k ≥ 1 becomes k ≥ 2; verifiers chosen by the Interface become confirmed by authorities).*
 2. **Authorities are the verifiers.**
    - Each authority recomputes the tally natively before decrypting, which removes the extra party.
    - It needs a native client, which FEAS-02 suggests anyway.
-   - *Amends ADR-0017; supersedes the verifier part of ADR-0018.*
-3. **Keep the Interface's choice, but enforce *k* ≥ 2** and publish each verifier's name and key on chain for accountability. This only allows detection after the harm. *Refines ADR-0018.*
+   - *Amends former ADR-0017; supersedes the verifier part of [BA-22](../adr/Base_Architecture.md#ba-22-tally-attestations).*
+3. **Keep the Interface's choice, but enforce *k* ≥ 2** and publish each verifier's name and key on chain for accountability. This only allows detection after the harm. *Refines [BA-22](../adr/Base_Architecture.md#ba-22-tally-attestations).*
 
 ### SEC-05 Ballot stuffing through absent voters and replaced credentials
 
@@ -257,7 +259,7 @@ Variants:
 |---|---|---|
 | High | Confirmed | Core, doc |
 
-**Affected:** [eligibility §2](../protocols/eligibility.md#2-registration-state-ready) (registration via the Interface; last registration wins); [ADR-0020](../adr/0020-eligibility-root-publish-only.md); [ADR-0030](../adr/0030-cli-registration-tokens.md); security model §2, S2 and T6 ("Core and the Interface together", "detectable only after the fact").
+**Affected:** [eligibility §2](../protocols/eligibility.md#2-registration-state-ready) (registration via the Interface; last registration wins); [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility); [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility); security model §2, S2 and T6 ("Core and the Interface together", "detectable only after the fact").
 
 **Scenario.**
 - **Absent voters.** Shortly before Starting, the Interface sees which eligible voters have not registered. It generates key pairs and registers them under those voters' external IDs; the proof of possession only shows that the registrant holds the key.
@@ -277,9 +279,9 @@ Variants:
    - (b) Each attempt publishes registration statistics: eligible count, registered count, registrations per channel, and registrations in the last 24 hours before the freeze.
    - (c) A new election option `registration = token_only`: only tokens the organizer distributes through its own channel can register, and bearer-token registration by the Interface is disabled.
    - (d) T6 and §2 state that the registration channel is trusted for eligibility, and that absent-voter stuffing cannot be detected.
-   - *Refines ADR-0030 and ADR-0020.*
-2. **Registrar signature.** Every registration also carries a signature from an organizer-held registrar key. Core verifies it, and it is published with the leaf list. This moves trust from the Interface to the organizer. *Amends ADR-0030 and eligibility §2.*
-3. **Authority sign-off on the root** (the option ADR-0020 rejected). It helps only against Core inserting leaves alone, not against the Interface. *Supersedes ADR-0020.*
+   - *Refines [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility).*
+2. **Registrar signature.** Every registration also carries a signature from an organizer-held registrar key. Core verifies it, and it is published with the leaf list. This moves trust from the Interface to the organizer. *Amends [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility) and eligibility §2.*
+3. **Authority sign-off on the root** (the option [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility) rejected). It helps only against Core inserting leaves alone, not against the Interface. *Supersedes [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility).*
 4. **Document only.**
 
 ### SEC-06 Core can see the result first and force a re-run
@@ -288,7 +290,7 @@ Variants:
 |---|---|---|
 | High | Confirmed | contract, Core |
 
-**Affected:** [ADR-0022](../adr/0022-transition-permissions.md) (its aim of no cancel-after-peeking); [contracts/Design.md §2.2](../../contracts/Design.md#22-phases) (`fail()` from Tallying after the deadline) and §2.3 (`postPartialVerification` and `postResult` are operator-only); [threshold decryption §2](../protocols/threshold-decryption.md#2-flow); [ADR-0006](../adr/0006-core-api-holds-one-key-share.md).
+**Affected:** [BA-15](../adr/Base_Architecture.md#ba-15-election-attempts-and-transitions) (its aim of no cancel-after-peeking); [contracts/Design.md §2.2](../../contracts/Design.md#22-phases) (`fail()` from Tallying after the deadline) and §2.3 (`postPartialVerification` and `postResult` are operator-only); [threshold decryption §2](../protocols/threshold-decryption.md#2-flow); [BA-07](../adr/Base_Architecture.md#ba-07-core-api-key-share).
 
 **Scenario.**
 - **(a) Last mover.** Authorities post their partials publicly. Once exactly *t* − 1 valid ones exist, Core combines them privately with its own share and knows the result.
@@ -299,16 +301,16 @@ Variants:
   - The partials are public, so anyone can combine them and see the true result.
   - The official attempt has still failed, and the re-run happens with everyone knowing the first outcome.
 
-**Why current mitigations miss it.** ADR-0022 blocks `cancel()` after voting ends, but `fail()` and the operator-only partial verification give the same effect.
+**Why current mitigations miss it.** [BA-15](../adr/Base_Architecture.md#ba-15-election-attempts-and-transitions) blocks `cancel()` after voting ends, but `fail()` and the operator-only partial verification give the same effect.
 
 **Options.**
 1. **(Recommended) Core posts first, `fail()` only for missing partials, and anyone can finish.**
    - (a) The BBSC accepts authority partials only after Core's own partial, so Core commits before it can peek.
    - (b) `fail()` is allowed only if fewer than *t* partials were *posted* by the deadline.
    - (c) Once *t* or more are posted, anyone may post the result, backed by *k* verifier attestations of "partials valid, combined result R".
-   - *Refines ADR-0022 (fail conditions) and ADR-0014 (result posting no longer operator-only).*
-2. **Only (a) and (b).** Result posting stays operator-only, and marking a partial invalid needs a verifier attestation. *Refines ADR-0022.*
-3. **Authorities alone must reach *t*.** Require *t* ≤ the number of authorities and make result posting permissionless, so Core's withholding never blocks decryption. *Refines ADR-0006: Core's share no longer counts toward liveness at the threshold.*
+   - *Refines [BA-15](../adr/Base_Architecture.md#ba-15-election-attempts-and-transitions) (fail conditions; result posting no longer operator-only).*
+2. **Only (a) and (b).** Result posting stays operator-only, and marking a partial invalid needs a verifier attestation. *Refines [BA-15](../adr/Base_Architecture.md#ba-15-election-attempts-and-transitions).*
+3. **Authorities alone must reach *t*.** Require *t* ≤ the number of authorities and make result posting permissionless, so Core's withholding never blocks decryption. *Refines [BA-07](../adr/Base_Architecture.md#ba-07-core-api-key-share): Core's share no longer counts toward liveness at the threshold.*
 
 ### SEC-07 Production threshold backends may not fit the n and t model
 
@@ -316,7 +318,7 @@ Variants:
 |---|---|---|
 | High | Likely | research, doc |
 
-**Affected:** [ADR-0005](../adr/0005-pluggable-threshold-key-protocol.md), [ADR-0006](../adr/0006-core-api-holds-one-key-share.md), [ADR-0016](../adr/0016-develop-on-insecure-dev-backend.md); [key generation §1](../protocols/key-generation.md#1-parties-and-parameters) ("2 ≤ t ≤ n"); security model §2 collusion bound; [overview §12.4](../overview.md#124-notation).
+**Affected:** [BA-06](../adr/Base_Architecture.md#ba-06-threshold-key-backend), [BA-07](../adr/Base_Architecture.md#ba-07-core-api-key-share); [key generation §1](../protocols/key-generation.md#1-parties-and-parameters) ("2 ≤ t ≤ n"); security model §2 collusion bound; [overview §12.4](../overview.md#124-notation).
 
 **Facts.**
 - Zama's Threshold KMS (TKMS), the leading production candidate, uses robust protocols. They require fewer than *n*/3 corrupt parties when there are fewer than about 18 parties, and fewer than *n*/4 above that ([Zama, TKMS](https://www.zama.org/post/introducing-zama-threshold-key-management-system-tkms)).
@@ -335,8 +337,8 @@ Variants:
    - Each backend declares which (*n*, bound, quorum) combinations it supports, and Core validates the configuration.
    - The Interface shows the real bound, for example "Core plus 1 authority could decrypt".
    - Each backend gets a minimum *n*.
-   - *Refines ADR-0005 and ADR-0006; changes the security-model collusion bound and overview §12.4.*
-2. **Choose a backend with a free *t*,** for example an own implementation from the literature with *t*-of-*n* Shamir-based decryption and identifiable abort. *Research; refines ADR-0016.*
+   - *Refines [BA-06](../adr/Base_Architecture.md#ba-06-threshold-key-backend) and [BA-07](../adr/Base_Architecture.md#ba-07-core-api-key-share); changes the security-model collusion bound and overview §12.4.*
+2. **Choose a backend with a free *t*,** for example an own implementation from the literature with *t*-of-*n* Shamir-based decryption and identifiable abort. *Research; refines [BA-06](../adr/Base_Architecture.md#ba-06-threshold-key-backend).*
 3. **Keep the model, add a ❓** until the backend is chosen. Doc only.
 
 ### SEC-08 Unregistered authorities are silently dropped
@@ -345,7 +347,7 @@ Variants:
 |---|---|---|
 | Medium | Confirmed | Core, doc |
 
-**Affected:** [eligibility §2](../protocols/eligibility.md#2-registration-state-ready) ("Participants without a credential when Starting begins are excluded"); [ADR-0021](../adr/0021-credential-lifecycle.md); [overview §8.2](../overview.md#82-ready); `election.threshold` in [db/Design.md §4](../../db/Design.md#4-tables) (only `CHECK (threshold >= 2)`).
+**Affected:** [eligibility §2](../protocols/eligibility.md#2-registration-state-ready) ("Participants without a credential when Starting begins are excluded"); [BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle); [overview §8.2](../overview.md#82-ready); `election.threshold` in [db/Design.md §4](../../db/Design.md#4-tables) (only `CHECK (threshold >= 2)`).
 
 **Scenario.**
 - The exclusion rule applies to authorities too.
@@ -354,7 +356,7 @@ Variants:
 - Nothing checks *t* ≤ *n* after exclusion.
 
 **Options.**
-1. **(Recommended) Starting requires every configured authority to be registered.** Otherwise `start` is refused. Core also checks *t* ≤ *n* and the backend's bound (SEC-07). *Refines ADR-0021: exclusion applies to voters only.*
+1. **(Recommended) Starting requires every configured authority to be registered.** Otherwise `start` is refused. Core also checks *t* ≤ *n* and the backend's bound (SEC-07). *Refines [BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle): exclusion applies to voters only.*
 2. **Allow exclusion with explicit confirmation.** The Interface must confirm, and is shown the new *n* and collusion bound.
 3. **Document only.**
 
@@ -364,7 +366,7 @@ Variants:
 |---|---|---|
 | Medium | Likely | contract, Core |
 
-**Affected:** [overview §8.5](../overview.md#85-stopped) ("when none remain, the attempt moves to Finishing"); `postTally` ("requires no pending ballot") in [contracts/Design.md §2.3](../../contracts/Design.md#23-functions-conceptual); [ballot submission §4](../protocols/ballot-submission.md#4-re-voting-and-rejections) and §8; [ADR-0024](../adr/0024-ballot-rejection-and-invalid-count.md); [ADR-0031](../adr/0031-zk-compute-load-verify.md); security model T4.
+**Affected:** [overview §8.5](../overview.md#85-stopped) ("when none remain, the attempt moves to Finishing"); `postTally` ("requires no pending ballot") in [contracts/Design.md §2.3](../../contracts/Design.md#23-functions-conceptual); [ballot submission §4](../protocols/ballot-submission.md#4-re-voting-and-rejections) and §8; [BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap); [BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets); security model T4.
 
 **Scenario.**
 - A self-pay voter, or an aided voter using a third-party bundler, submits tens of thousands of ballots. Under `last_counts` each one is accepted; under `single`, each new one is accepted as soon as the previous one is rejected.
@@ -378,8 +380,8 @@ Variants:
    - The BBSC enforces `max_ballots_per_leaf` (for example 5–10) on every path.
    - Under `last_counts`, Core verifies the newest ballot first. Once a later ballot is verified, earlier ones are marked superseded without verification.
    - Stopped gets a deadline.
-   - *Amends ADR-0024 ("never" becomes "up to the cap"); refines ADR-0012.*
-2. **Cap only rejected ballots per leaf.** *Amends ADR-0024.*
+   - *Amends [BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap) ("never" becomes "up to the cap"); refines [BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap).*
+2. **Cap only rejected ballots per leaf.** *Amends [BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap).*
 3. **Status quo:** rate limits at Core plus autoscaling. The attack remains possible.
 
 ### SEC-10 Off-chain ballots make validity depend on availability
@@ -388,7 +390,7 @@ Variants:
 |---|---|---|
 | Medium | Confirmed | doc, Core |
 
-**Affected:** [ADR-0009](../adr/0009-configurable-ballot-data-storage.md), [ADR-0027](../adr/0027-ipfs-client-uploads.md); [ballot submission §5](../protocols/ballot-submission.md#5-verification-and-inclusion) step 2; [data formats §4](../protocols/data-formats.md#4-large-data-and-blob-references).
+**Affected:** [BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability); [ballot submission §5](../protocols/ballot-submission.md#5-verification-and-inclusion) step 2; [data formats §4](../protocols/data-formats.md#4-large-data-and-blob-references).
 
 **Scenario.**
 - A self-pay voter posts `(hash, ipfs://CID)` but withholds the bytes, or they sit only on a node that goes offline.
@@ -401,12 +403,12 @@ Variants:
 1. **(Recommended) Ballots never use `offchain`.**
    - Ballots go in `calldata` (cheap on L2s since EIP-4844) or `storage`.
    - `offchain` is kept for large public objects: EvK, CRS, DKG messages and the leaf list. Their availability is checked before the next step can begin.
-   - *Refines ADR-0009 and ADR-0027.*
+   - *Refines [BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability).*
 2. **Availability rule.**
    - A ballot whose bytes Core cannot fetch within *X* hours becomes `rejected(unavailable)`, and verifiers treat that as final.
    - Core pins aided ballots during pre-verification.
-   - *Refines ADR-0027.*
-3. **Core uploads the ballots it relays.** Clients upload only for self-pay. Core already sees relayed ballots, so this gives it no new censorship power. *Amends the ADR-0027 rationale.*
+   - *Refines [BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability).*
+3. **Core uploads the ballots it relays.** Clients upload only for self-pay. Core already sees relayed ballots, so this gives it no new censorship power. *Amends the [BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability) rationale.*
 
 ### SEC-11 Nobody checks the tally width
 
@@ -432,7 +434,7 @@ Variants:
 |---|---|---|
 | Medium | Confirmed | CLI, client, process |
 
-**Affected:** [ADR-0016](../adr/0016-develop-on-insecure-dev-backend.md) (`backend_id` recorded, `verify` flags it); [wasm/Design.md §8](../../wasm/Design.md#8-building-and-serving) step 4 ("Core-API writes the digests"); `verify` in [wasm/Design.md §9](../../wasm/Design.md#9-local-use-rayshomar-cli) ("flags … unknown WASM digests"); [key generation §2](../protocols/key-generation.md#2-outputs).
+**Affected:** [BA-06](../adr/Base_Architecture.md#ba-06-threshold-key-backend) (`backend_id` recorded, `verify` flags it); [wasm/Design.md §8](../../wasm/Design.md#8-building-and-serving) step 4 ("Core-API writes the digests"); `verify` in [wasm/Design.md §9](../../wasm/Design.md#9-local-use-rayshomar-cli) ("flags … unknown WASM digests"); [key generation §2](../protocols/key-generation.md#2-outputs).
 
 **Scenario.**
 - A self-hosting Core operator builds with `insecure-dev`, serves development modules, pins *their* digests, and records `backend_id = zama-threshold/v1`.
@@ -445,7 +447,7 @@ Variants:
    - Maintainers sign the module digests and backend IDs of each release, built reproducibly.
    - Key-holder and voter clients and `verify` refuse unknown digests.
    - `verify` re-checks the DKG transcript with the declared backend.
-   - *Refines ADR-0016 and the ADR-0003 P4 follow-up.*
+   - *Refines [BA-06](../adr/Base_Architecture.md#ba-06-threshold-key-backend) and the [BA-02](../adr/Base_Architecture.md#ba-02-design-principles) P4 follow-up.*
 2. **On-chain release registry,** governed by a maintainers' multisig.
 3. **Document only.**
 
@@ -455,7 +457,7 @@ Variants:
 |---|---|---|
 | Medium | Likely | Core, client, doc |
 
-**Affected:** security model §3 ("MUST destroy it"); [db/Design.md §4](../../db/Design.md#4-tables) (`key_material.data` set to NULL, `kek_id`); [ADR-0028](../adr/0028-pluggable-secret-backends.md); [ADR-0019](../adr/0019-passphrase-encrypted-share-backups.md); [key generation §6](../protocols/key-generation.md#6-storing-dsk-shares).
+**Affected:** security model §3 ("MUST destroy it"); [db/Design.md §4](../../db/Design.md#4-tables) (`key_material.data` set to NULL, `kek_id`); [BA-07](../adr/Base_Architecture.md#ba-07-core-api-key-share); [BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent); [key generation §6](../protocols/key-generation.md#6-storing-dsk-shares).
 
 **Scenario.** *Crypto-shredding* means making data unreadable by destroying the key that encrypts it.
 - Setting the share's row to NULL does not remove it from earlier DB backups. If the key-encryption key is long-lived and shared across attempts (`kek_id` suggests it is), a backup plus that key recovers the share years later.
@@ -467,7 +469,7 @@ Variants:
    - Each attempt's share is wrapped under a per-attempt key that exists only in the secret backend (KMS/HSM). That key is deleted at the terminal state, which makes backups useless.
    - Authority clients delete sealed shares automatically at the terminal state.
    - Security model §5 states that everlasting privacy is not provided.
-   - *Refines ADR-0028, ADR-0006 and ADR-0019.*
+   - *Refines [BA-07](../adr/Base_Architecture.md#ba-07-core-api-key-share) and [BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent).*
 2. **Exclude `key_material` from backups** (an operational rule).
 3. **Proactive share refresh,** if the chosen backend supports it (❓).
 
@@ -477,7 +479,7 @@ Variants:
 |---|---|---|
 | Low | Confirmed | contract |
 
-**Affected:** [contracts/Design.md §2.3](../../contracts/Design.md#23-functions-conceptual) and §3; [eligibility §4](../protocols/eligibility.md#4-on-chain-checks); [ADR-0026](../adr/0026-erc4337-infrastructure.md).
+**Affected:** [contracts/Design.md §2.3](../../contracts/Design.md#23-functions-conceptual) and §3; [eligibility §4](../protocols/eligibility.md#4-on-chain-checks); [BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship).
 
 **Scenario.**
 - `postDkgMessage(round, to, data)` and `postPartialDecryption(data)` carry no leaf or party index. Calls arrive from the shared SAC, so the BBSC cannot tell *which* authority posted.
@@ -512,7 +514,7 @@ Variants:
 |---|---|---|
 | Low | Confirmed | protocol |
 
-**Affected:** `reg_msg` in [eligibility §2](../protocols/eligibility.md#2-registration-state-ready); [ADR-0021](../adr/0021-credential-lifecycle.md) (reset).
+**Affected:** `reg_msg` in [eligibility §2](../protocols/eligibility.md#2-registration-state-ready); [BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle) (reset).
 
 **Scenario.**
 - `reg_msg` carries no attempt number or nonce. After a reset meant to purge compromised credentials, anyone holding an old `(credential, PoP)` pair can re-register it. That is Core and the Interface, both of which stored it.
@@ -529,7 +531,7 @@ Variants:
 |---|---|---|
 | Low | Likely | doc |
 
-**Affected:** security model §2 (chain row), T9 and T11; [overview §7.1](../overview.md#71-deployment-targets-adr-0008).
+**Affected:** security model §2 (chain row), T9 and T11; [overview §7.1](../overview.md#71-deployment-targets).
 
 **Scenario.**
 - On an L2, the sequencer sets `block.timestamp` within the protocol's bounds and decides which transactions get in.
@@ -548,7 +550,7 @@ Variants:
 |---|---|---|
 | Low | Likely | contract |
 
-**Affected:** [contracts/Design.md §4](../../contracts/Design.md#4-psc-paymaster-smart-contract); [ADR-0026](../adr/0026-erc4337-infrastructure.md); fee check in [overview §8.3](../overview.md#83-starting).
+**Affected:** [contracts/Design.md §4](../../contracts/Design.md#4-psc-paymaster-smart-contract); [BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship); fee check in [overview §8.3](../overview.md#83-starting).
 
 **Scenario.**
 - The PSC pays for UserOps that pass validation but revert. Examples: a second ballot under `single` while the first is pending, or ballots after an early `stop()`.
@@ -560,7 +562,7 @@ Variants:
    - The staked PSC reads the BBSC's phase and the leaf's pending state during validation. ERC-7562 rule STO-033 allows a staked paymaster read-only access to other contracts.
    - It returns `validUntil` = end time, since `TIMESTAMP` is banned during validation.
    - The budget is sized as *N* × per-leaf cap, plus authority messages.
-   - *Refines ADR-0026.*
+   - *Refines [BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship).*
 2. Size the budget generously and accept some wasted gas.
 3. Document only.
 
@@ -572,16 +574,16 @@ Variants:
 |---|---|---|
 | Medium | Confirmed | doc (research for a real fix) |
 
-**Affected:** [ADR-0012](../adr/0012-configurable-revoting-policy.md); security model T10 and §5.
+**Affected:** [BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap); security model T10 and §5.
 
 **Scenario.**
 - A coercer who learns the voter's credential can watch the chain for a later ballot from that leaf. Learning it is easy: make the voter vote on the coercer's phone, or ask for the SPK.
 - A coercer who takes the key or passkey can simply vote last, just before the deadline.
-- ADR-0012 and T10 present re-voting as the coercion mitigation without these limits.
+- [BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap) and T10 present re-voting as the coercion mitigation without these limits.
 
 **Options.**
 1. **(Recommended) Document the limit.** T10's residual risk reads: "overrides are publicly visible per credential, and a coercer holding the key can vote last". The Interface gives voters guidance on this. *Doc only.*
-2. **Research coercion-resistant credentials,** such as JCJ-style fake credentials or anonymous re-voting. *Would later supersede ADR-0012.*
+2. **Research coercion-resistant credentials,** such as JCJ-style fake credentials or anonymous re-voting. *Would later supersede [BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap).*
 3. **Present re-voting as "change your mind" only,** and drop the coercion claim.
 
 ### PRIV-02 There is no minimum anonymity set
@@ -599,7 +601,7 @@ Variants:
 - Nothing stops decryption of tiny tallies. SEC-02 shows how Core could even manufacture one.
 
 **Options.**
-1. **(Recommended)** Add `min_counted`: a protocol-wide minimum that elections may raise. The BBSC and the decryption module enforce it, and the Interface warns organizers of small electorates. *Refines ADR-0018.*
+1. **(Recommended)** Add `min_counted`: a protocol-wide minimum that elections may raise. The BBSC and the decryption module enforce it, and the Interface warns organizers of small electorates. *Refines [BA-22](../adr/Base_Architecture.md#ba-22-tally-attestations).*
 2. Only warn in the Interface.
 3. Document only.
 
@@ -609,7 +611,7 @@ Variants:
 |---|---|---|
 | Medium | Likely | client |
 
-**Affected:** [ADR-0010](../adr/0010-signature-schemes-p256-and-secp256k1.md); `webauthn` backend in [wasm/Design.md §4](../../wasm/Design.md#4-module-signing).
+**Affected:** [BA-12](../adr/Base_Architecture.md#ba-12-signature-schemes); `webauthn` backend in [wasm/Design.md §4](../../wasm/Design.md#4-module-signing).
 
 **Scenario.**
 - The passkey's own P-256 key is the SPK. A site usually has one passkey per user, so the same SPK appears in every election, and anyone can link a voter's participation across elections and organizations.
@@ -621,7 +623,7 @@ Variants:
    - The signing module derives the key from the passkey's PRF output, using the election and attempt as input, and signs raw (no WebAuthn data on chain).
    - The passkey only unlocks the key.
    - Trade-off: the key exists in page memory while signing (SEC-01).
-   - *Amends ADR-0010 (WebAuthn assertion signatures become optional).*
+   - *Amends [BA-12](../adr/Base_Architecture.md#ba-12-signature-schemes) (WebAuthn assertion signatures become optional).*
 2. A new passkey per election.
 3. Document the linkability.
 
@@ -631,7 +633,7 @@ Variants:
 |---|---|---|
 | Low | Confirmed | doc |
 
-**Affected:** [ADR-0021](../adr/0021-credential-lifecycle.md) point 3; security model T13; [eligibility §5](../protocols/eligibility.md#5-privacy-notes).
+**Affected:** [BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle) point 3; security model T13; [eligibility §5](../protocols/eligibility.md#5-privacy-notes).
 
 **Scenario.**
 - Registration passes through the Interface, which therefore learns person ↔ credential, and through that person ↔ ballot timing and re-votes, for as long as it wants.
@@ -695,7 +697,7 @@ Variants:
 |---|---|---|
 | High | Confirmed | contract, Core, doc |
 
-**Affected:** [overview §8.2](../overview.md#82-ready); [eligibility §2](../protocols/eligibility.md#2-registration-state-ready); [ADR-0021](../adr/0021-credential-lifecycle.md); invariant "eligibility never changes after unlock" in [contracts/Design.md §2.4](../../contracts/Design.md#24-invariants).
+**Affected:** [overview §8.2](../overview.md#82-ready); [eligibility §2](../protocols/eligibility.md#2-registration-state-ready); [BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle); invariant "eligibility never changes after unlock" in [contracts/Design.md §2.4](../../contracts/Design.md#24-invariants).
 
 **Scenario.**
 - Every voter must make two visits: register in Ready, then vote in InProgress. Anyone not registered when Starting begins is out.
@@ -707,10 +709,10 @@ Variants:
    - After unlock, Core may add batches of leaves, each with a new root registered on the SAC and BBSC and a published leaf list, until a configurable deadline before the end.
    - Late registrants can still vote.
    - Voters who lost their key re-register; the old leaf is revoked on chain, and the revocation is public.
-   - *Amends ADR-0021 and the contracts invariant.*
+   - *Amends [BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle) and the contracts invariant.*
    - Security cost: the stuffing of SEC-05 can now be timed after seeing turnout, so the deadline matters.
 2. **Long Ready phase and UX nudges:** register at invitation time, reminders, a visible countdown to the freeze. Interface only; no ADR change.
-3. **Lost-key re-registration only:** a revocation list, but no late newcomers. *Amends ADR-0021.*
+3. **Lost-key re-registration only:** a revocation list, but no late newcomers. *Amends [BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle).*
 
 ### UX-02 Authorities must stay present through a long DKG
 
@@ -718,7 +720,7 @@ Variants:
 |---|---|---|
 | Medium | Likely | client |
 
-**Affected:** [ADR-0017](../adr/0017-key-holders-run-in-browser.md); [key generation §4–§5](../protocols/key-generation.md#4-message-transport); [ADR-0019](../adr/0019-passphrase-encrypted-share-backups.md).
+**Affected:** [BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent); [key generation §4–§5](../protocols/key-generation.md#4-message-transport); [BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent).
 
 **Scenario.**
 - Each DKG round needs on-chain messages sent as UserOps, so every round costs block time, confirmations and bundler latency.
@@ -728,8 +730,8 @@ Variants:
 - The passphrase backup adds another step at the end.
 
 **Options.**
-1. **(Recommended)** A native key-holder agent that runs unattended (same as FEAS-02 option 1), with the DKG scheduled as a ceremony at an agreed time. *Supersedes ADR-0017.*
-2. A robust backend that tolerates dropouts, plus long per-round deadlines and resumable sessions. *Refines ADR-0017.*
+1. **(Recommended)** A native key-holder agent that runs unattended (same as FEAS-02 option 1), with the DKG scheduled as a ceremony at an agreed time. *Supersedes former ADR-0017.*
+2. A robust backend that tolerates dropouts, plus long per-round deadlines and resumable sessions. *Refines former ADR-0017.*
 3. Hosted key-holder nodes run by independent operators. *Changes the trust model.*
 
 ### UX-03 Pending verification can cost the retry
@@ -738,14 +740,14 @@ Variants:
 |---|---|---|
 | Medium | Confirmed | contract, Core |
 
-**Affected:** [ADR-0024](../adr/0024-ballot-rejection-and-invalid-count.md) (negative consequence); [ballot submission §4](../protocols/ballot-submission.md#4-re-voting-and-rejections).
+**Affected:** [BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap) (negative consequence); [ballot submission §4](../protocols/ballot-submission.md#4-re-voting-and-rejections).
 
 **Scenario.**
 - Under `single`, ballots that skipped Core's pre-verification (self-pay, other bundlers) wait for asynchronous verification. No deadline exists for posting the flag.
 - A rejection posted after the end time leaves the voter no way to retry. SEC-02 shows Core could also delay flags on purpose.
 
 **Options.**
-1. **(Recommended)** Core must post each flag within *X* minutes of inclusion. If a ballot is still pending after *X*, the BBSC lets the leaf submit again; the older pending ballot is then superseded. *Refines ADR-0024.*
+1. **(Recommended)** Core must post each flag within *X* minutes of inclusion. If a ballot is still pending after *X*, the BBSC lets the leaf submit again; the older pending ballot is then superseded. *Refines [BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap).*
 2. Self-pay clients verify their own proof before sending. This needs a WASM-side proof check; whether TFHE-rs's JS API can verify a list that needs casting without a server key is ❓.
 3. Document only.
 
@@ -755,7 +757,7 @@ Variants:
 |---|---|---|
 | Medium | Likely | research, client |
 
-**Affected:** [wasm/Design.md §6](../../wasm/Design.md#6-module-encryption) (performance); [ADR-0031](../adr/0031-zk-compute-load-verify.md); [ballot types §3](../protocols/ballot-types.md#3-open-questions).
+**Affected:** [wasm/Design.md §6](../../wasm/Design.md#6-module-encryption) (performance); [BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets); [ballot types §3](../protocols/ballot-types.md#3-open-questions).
 
 **Scenario.** A voter on a low-end phone must:
 - download the TFHE WASM (several MB), the EK and the CRS (which grows with `crs_max_bits`);
@@ -769,7 +771,7 @@ There is no target device or time budget.
 
 **Options.**
 1. **(Recommended)** Set a v1 target ("proof in under *N* s on device class *D*") and benchmark before freezing ballot sizes. Then limit candidates and ranks per type so they fit, and publish the hosting requirements as part of the client obligations (PRIV-04).
-2. Make `ZkComputeLoad` selectable per election. *Amends ADR-0031.*
+2. Make `ZkComputeLoad` selectable per election. *Amends [BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets).*
 3. Document only.
 
 ### UX-05 Silent zeroing puts the burden on every client
@@ -778,7 +780,7 @@ There is no target device or time budget.
 |---|---|---|
 | Low | Confirmed | client, doc |
 
-**Affected:** [ADR-0004](../adr/0004-homomorphic-ballot-sanitization.md); [ballot types §1](../protocols/ballot-types.md#1-the-ballot-type-framework).
+**Affected:** [BA-04](../adr/Base_Architecture.md#ba-04-homomorphic-sanitization); [ballot types §1](../protocols/ballot-types.md#1-the-ballot-type-framework).
 
 **Scenario.**
 - The official module refuses to encrypt invalid choices. A third-party client that follows P5, or a module version that differs from Core's, could still produce ballots that sanitization silently zeroes.
@@ -829,7 +831,7 @@ There is no target device or time budget.
 | Low | Confirmed | doc, Interface |
 
 **Scenario.** Organizers face several steps with no guidance:
-- a Safe budget approval per election (ADR-0023), against an unknown fee formula (❓);
+- a Safe budget approval per election ([BA-14](../adr/Base_Architecture.md#ba-14-deployer-contract)), against an unknown fee formula (❓);
 - deciding on carry-over for a new attempt;
 - recruiting authorities and independent verifiers, who need native hardware (FEAS-04).
 
@@ -837,7 +839,7 @@ There is no "organizer checklist".
 
 **Options.**
 1. **(Recommended)** Write an organizer guide with a pre-flight checklist, and expose the fee estimate early in Ready.
-2. Offer budget periods (one approval per quarter) instead of per-election approvals. *Refines ADR-0023.*
+2. Offer budget periods (one approval per quarter) instead of per-election approvals. *Refines [BA-14](../adr/Base_Architecture.md#ba-14-deployer-contract).*
 3. Document only.
 
 ### UX-09 Missing deadlines
@@ -847,7 +849,7 @@ There is no "organizer checklist".
 | Info | Confirmed | doc |
 
 **Scenario.**
-- The attestation deadline is ❓ ([ADR-0018](../adr/0018-tally-attestations-before-decryption.md)), and the decryption-window length is not specified.
+- The attestation deadline is ❓ ([BA-22](../adr/Base_Architecture.md#ba-22-tally-attestations)), and the decryption-window length is not specified.
 - Stopped has no deadline at all (SEC-09).
 - None of them has a default, so the results delay is unbounded.
 
@@ -861,23 +863,23 @@ There is no "organizer checklist".
 |---|---|---|
 | High | Confirmed | doc, contract, DB |
 
-**Affected:** [ADR-0013](../adr/0013-election-attempts-and-terminal-states.md) ("aborted DKG … return the same attempt to Ready"); [overview §8](../overview.md#8-election-life-cycle) diagram, §8.1 and §8.3 step 4; [key generation §5](../protocols/key-generation.md#5-coordination-and-failure); [contracts/Design.md §2.2](../../contracts/Design.md#22-phases); `dkg_session` in [db/Design.md §4](../../db/Design.md#4-tables) ("a retry within Starting replaces it"); `session_id` in [key generation §1](../protocols/key-generation.md#1-parties-and-parameters).
+**Affected:** [BA-15](../adr/Base_Architecture.md#ba-15-election-attempts-and-transitions) ("aborted DKG … return the same attempt to Ready"); [overview §8](../overview.md#8-election-life-cycle) diagram, §8.1 and §8.3 step 4; [key generation §5](../protocols/key-generation.md#5-coordination-and-failure); [contracts/Design.md §2.2](../../contracts/Design.md#22-phases); `dkg_session` in [db/Design.md §4](../../db/Design.md#4-tables) ("a retry within Starting replaces it"); `session_id` in [key generation §1](../protocols/key-generation.md#1-parties-and-parameters).
 
 **The contradiction.**
 1. A DKG abort happens *after* the BBSC is deployed with the frozen root and configuration. Ready allows editing both, so either a new BBSC is deployed or the edits cannot take effect:
-   - a new BBSC means two BBSCs per attempt, which contradicts ADR-0013 and the single `election_attempt.bbsc_address`;
+   - a new BBSC means two BBSCs per attempt, which contradicts [BA-15](../adr/Base_Architecture.md#ba-15-election-attempts-and-transitions) and the single `election_attempt.bbsc_address`;
    - keeping the old BBSC makes Ready's edits meaningless.
 2. Re-running the DKG on the same BBSC reuses `session_id = keccak256(… ‖ bbsc_address)`, and `postDkgMessage` has no session parameter. Messages from the aborted run and the retry get mixed.
-3. The abandoned BBSC stays `Locked` forever, with no on-chain record of the abort. That contradicts ADR-0013's "on-chain history stays honest".
+3. The abandoned BBSC stays `Locked` forever, with no on-chain record of the abort. That contradicts [BA-15](../adr/Base_Architecture.md#ba-15-election-attempts-and-transitions)'s "on-chain history stays honest".
 
 **Options.**
 1. **(Recommended) A DKG abort ends the attempt.**
    - A new BBSC function `abort(reason)` moves Locked → Failed.
-   - The election opens a new attempt, with carry-over per ADR-0021.
+   - The election opens a new attempt, with carry-over per [BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle).
    - A fee-check failure, which happens before deployment, still returns to Ready.
-   - *Amends ADR-0013; refines ADR-0022 (fail also from Locked).*
-2. **Retry the DKG in place.** Stay in Starting with the same BBSC and frozen participants. `session_id` includes a DKG counter, and after *N* failures the attempt fails. *Amends ADR-0013.*
-3. **Several BBSCs per attempt.** *Amends ADR-0013; DB change.* Not recommended, because auditors would have to follow several contracts for one attempt.
+   - *Amends [BA-15](../adr/Base_Architecture.md#ba-15-election-attempts-and-transitions); refines [BA-15](../adr/Base_Architecture.md#ba-15-election-attempts-and-transitions) (fail also from Locked).*
+2. **Retry the DKG in place.** Stay in Starting with the same BBSC and frozen participants. `session_id` includes a DKG counter, and after *N* failures the attempt fails. *Amends [BA-15](../adr/Base_Architecture.md#ba-15-election-attempts-and-transitions).*
+3. **Several BBSCs per attempt.** *Amends [BA-15](../adr/Base_Architecture.md#ba-15-election-attempts-and-transitions); DB change.* Not recommended, because auditors would have to follow several contracts for one attempt.
 
 ### CONS-02 T12 is stale
 
@@ -885,7 +887,7 @@ There is no "organizer checklist".
 |---|---|---|
 | Low | Confirmed | doc |
 
-Security model T12 says "SAC may only call `BBSC.submitBallot`". Since [ADR-0026](../adr/0026-erc4337-infrastructure.md) it also calls authority functions, and those are sponsored too. **Fix:** update T12 and add authority-message budgets. (No real alternative.)
+Security model T12 says "SAC may only call `BBSC.submitBallot`". Since [BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship) it also calls authority functions, and those are sponsored too. **Fix:** update T12 and add authority-message budgets. (No real alternative.)
 
 ### CONS-03 Never costs the vote versus limits
 
@@ -893,7 +895,7 @@ Security model T12 says "SAC may only call `BBSC.submitBallot`". Since [ADR-0026
 |---|---|---|
 | Low | Confirmed | doc |
 
-[ADR-0024](../adr/0024-ballot-rejection-and-invalid-count.md) says a rejection "never" costs the vote. The PSC's per-leaf submission limit ([contracts/Design.md §4](../../contracts/Design.md#4-psc-paymaster-smart-contract)) and the rate limits ([ballot submission §8](../protocols/ballot-submission.md#8-limits)) can make it cost the vote.
+[BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap) says a rejection "never" costs the vote. The PSC's per-leaf submission limit ([contracts/Design.md §4](../../contracts/Design.md#4-psc-paymaster-smart-contract)) and the rate limits ([ballot submission §8](../protocols/ballot-submission.md#8-limits)) can make it cost the vote.
 
 **Options.**
 1. **(Recommended)** Restate it as "up to the per-leaf cap" in the ADR that settles SEC-09.
@@ -924,13 +926,13 @@ Security model T12 says "SAC may only call `BBSC.submitBallot`". Since [ADR-0026
 
 [Key generation §2](../protocols/key-generation.md#2-outputs) says "No coalition of fewer than *t* parties MAY learn anything" and "No single party MAY know the CRS's secret randomness". In RFC 2119, MAY grants permission, so these lines read as allowing what they mean to forbid. **Fix:** "MUST NOT be able to learn" (and align with SEC-07).
 
-### CONS-06 ADR-0014 wording and the state diagram
+### CONS-06 Transition wording and the state diagram
 
 | Severity | Confidence | Fix effort |
 |---|---|---|
 | Info | Confirmed | doc |
 
-- ADR-0014's title and overview §3 say the Interface requests "every transition". Most transitions are in fact automatic: Starting by the start time, Stopped by the end time, Finishing, Finished and Failed. ADR-0014's decision text does mention deadlines.
+- The title of the governance decision (now in [BA-15](../adr/Base_Architecture.md#ba-15-election-attempts-and-transitions)) and overview §3 say the Interface requests "every transition". Most transitions are in fact automatic: Starting by the start time, Stopped by the end time, Finishing, Finished and Failed. [BA-15](../adr/Base_Architecture.md#ba-15-election-attempts-and-transitions)'s decision text does mention deadlines.
 - The [overview §8](../overview.md#8-election-life-cycle) diagram draws `Cancelled → Ready` and `Failed → Ready`, which suggests the *same* attempt returns. In fact a new attempt starts.
 
 **Fix:** reword the overview, and label those edges "new attempt (new BBSC)" or draw them at election level.
@@ -983,7 +985,7 @@ Two smaller points:
 |---|---|---|
 | High | Confirmed | business, research |
 
-**Affected:** [ADR-0005](../adr/0005-pluggable-threshold-key-protocol.md), [ADR-0016](../adr/0016-develop-on-insecure-dev-backend.md), [key generation §7](../protocols/key-generation.md#7-backends) (which mention only the KMS license).
+**Affected:** [BA-06](../adr/Base_Architecture.md#ba-06-threshold-key-backend), [key generation §7](../protocols/key-generation.md#7-backends) (which mention only the KMS license).
 
 **Fact.** The TFHE-rs README FAQ says: "Zama's libraries are free to use under the BSD 3-Clause Clear license only for development, research, prototyping, and experimentation purposes. However, for any commercial use of Zama's open source code, companies must purchase Zama's commercial patent license." Zama's TKMS page likewise lists the free tier as personal use, prototyping, evaluation and research.
 
@@ -991,7 +993,7 @@ This covers TFHE-rs itself, which every part of Rayshomar uses, not only the thr
 
 **Options.**
 1. **(Recommended)** Obtain the license terms before v1, and record the dependency in a new ADR: cost model, and who needs a license (Raygostaran, self-hosters, CLI users).
-2. **Evaluate a scheme without this dependency,** for example threshold exponential ElGamal with ZK validity proofs, as in ElectionGuard or Helios. It covers all v1 ballot types, because they are additive. *Would supersede ADR-0004 and ADR-0005, and the FHE premise.* Research.
+2. **Evaluate a scheme without this dependency,** for example threshold exponential ElGamal with ZK validity proofs, as in ElectionGuard or Helios. It covers all v1 ballot types, because they are additive. *Would supersede [BA-04](../adr/Base_Architecture.md#ba-04-homomorphic-sanitization) and [BA-06](../adr/Base_Architecture.md#ba-06-threshold-key-backend), and the FHE premise.* Research.
 3. Proceed and decide at launch. Risk of a late blocker.
 
 ### FEAS-02 Browser threshold key generation is very likely infeasible
@@ -1000,7 +1002,7 @@ This covers TFHE-rs itself, which every part of Rayshomar uses, not only the thr
 |---|---|---|
 | High | Likely | research, client |
 
-**Affected:** [ADR-0017](../adr/0017-key-holders-run-in-browser.md), [ADR-0026](../adr/0026-erc4337-infrastructure.md) (authority messages via the SAC); [key generation §4](../protocols/key-generation.md#4-message-transport).
+**Affected:** [BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent), [BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship) (authority messages via the SAC); [key generation §4](../protocols/key-generation.md#4-message-transport).
 
 **Facts.**
 - Zama describes key generation as the most expensive part of its threshold suite. TKMS runs as a gRPC service on server nodes.
@@ -1012,9 +1014,9 @@ This covers TFHE-rs itself, which every part of Rayshomar uses, not only the thr
    - Authorities run the DKG and partial decryption in `rayshomar-cli` or a desktop agent, and use the browser only for status and approval.
    - Bulk DKG traffic travels off chain (directly or through IPFS) with hashes on chain.
    - This also fixes SEC-01 (b).
-   - *Supersedes ADR-0017; refines ADR-0026.*
-2. **Keep ADR-0017 and benchmark first** (status quo). Risk of a late redesign.
-3. **Hosted key-holder nodes** run by independent operators, to whom authorities delegate. *Supersedes ADR-0017; node operators become key holders.*
+   - *Supersedes former ADR-0017; refines [BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship).*
+2. **Keep former ADR-0017 and benchmark first** (status quo). Risk of a late redesign.
+3. **Hosted key-holder nodes** run by independent operators, to whom authorities delegate. *Supersedes former ADR-0017; node operators become key holders.*
 4. **A lighter scheme** (FEAS-01 option 2).
 
 ### FEAS-03 Tally recomputation must be bit-exact
@@ -1046,14 +1048,14 @@ This covers TFHE-rs itself, which every part of Rayshomar uses, not only the thr
 | Medium | Likely | research |
 
 **Scenario.** The cost is incurred several times over:
-- Core verifies every proof (heavier under [ADR-0031](../adr/0031-zk-compute-load-verify.md)) and sanitizes every ballot (several PBS each).
+- Core verifies every proof (heavier under [BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets)) and sanitizes every ballot (several PBS each).
 - Each verifier repeats the sanitization, and with SEC-02 option 1 also the proof verification.
 - Each verifier downloads the EvK (tens to hundreds of MB).
 
 Small independent verifiers, such as NGOs or observers, need server-class hardware for large elections.
 
 **Options.**
-1. **(Recommended)** Benchmark both `ZkComputeLoad` settings and the sanitization of each ballot type at target sizes. Then publish verifier hardware requirements, and revisit ADR-0031 if verification dominates.
+1. **(Recommended)** Benchmark both `ZkComputeLoad` settings and the sanitization of each ballot type at target sizes. Then publish verifier hardware requirements, and revisit [BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets) if verification dominates.
 2. Use GPU acceleration for verifiers.
 3. Document only.
 
@@ -1098,7 +1100,7 @@ Residual risks:
 |---|---|---|
 | Info | Confirmed | doc |
 
-TFHE-rs 1.8.1 offers `build_with_proof_packed_seeded` in both Rust and the JS API: deterministic encryption of a proven list from a seed. The [ADR-0025](../adr/0025-v1-ballot-feature-scope.md) follow-up "Verify TFHE-rs support for seeded encryption" can be closed. A Benaloh challenge is feasible on the library side.
+TFHE-rs 1.8.1 offers `build_with_proof_packed_seeded` in both Rust and the JS API: deterministic encryption of a proven list from a seed. The [BA-05](../adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width) follow-up "Verify TFHE-rs support for seeded encryption" can be closed. A Benaloh challenge is feasible on the library side.
 
 ---
 
@@ -1138,7 +1140,7 @@ TFHE-rs 1.8.1 offers `build_with_proof_packed_seeded` in both Rust and the JS AP
 | 5.3.9 Results delay | Confirmed → UX-09 |
 | 5.3.10 Organizer friction | Confirmed → UX-08 |
 | 5.4.1 Starting → Ready retry | Confirmed → CONS-01 |
-| 5.4.2 ADR-0014 wording | Minor → CONS-06 |
+| 5.4.2 Transition wording ([BA-15](../adr/Base_Architecture.md#ba-15-election-attempts-and-transitions)) | Minor → CONS-06 |
 | 5.4.3 Security-model statuses | Confirmed → CONS-07 |
 | 5.4.4 DB schema coverage | Confirmed → CONS-08 |
 | 5.4.5 Glossary gaps | Confirmed → CONS-09 |
@@ -1220,67 +1222,67 @@ Decisions taken with the maintainers: on 2026-10-11 for every Critical, High and
 
 | Finding | Decision | Recorded in |
 |---|---|---|
-| SEC-01, FEAS-02 | Option 1: authorities use a native key-holder agent, register with tokens and compare SPK fingerprints. The voting page stays trusted for each voter's own ballot (security model T21) | [ADR-0032](../adr/0032-native-key-holder-agent.md) (supersedes ADR-0017) |
-| SEC-02, PRIV-02 | Option 1: verifiers re-verify every ballot that can affect the count; no decryption below `min_counted` | [ADR-0033](../adr/0033-attestations-re-verify-every-ballot.md) |
-| SEC-03 | Option 3: no-chain mode for development and tests only; key holders and verifiers choose their RPC. Verifier-signed attestations not adopted for now | [ADR-0035](../adr/0035-no-chain-mode-for-tests-only.md) |
-| SEC-04 | Option 1: authorities approve the verifier set in DKG round 0; *k* ≥ 2 | [ADR-0034](../adr/0034-authorities-approve-verifiers.md) |
-| SEC-05 | Option 1: authenticated replacement, registration statistics, `token_only` elections, honest T6 | [ADR-0036](../adr/0036-registration-integrity.md) |
-| SEC-06 | Option 1: Core posts its partial first; results posted by anyone with *k* verifier attestations; `fail()` only for missing partials | [ADR-0037](../adr/0037-core-partial-first-attested-results.md) |
+| SEC-01, FEAS-02 | Option 1: authorities use a native key-holder agent, register with tokens and compare SPK fingerprints. The voting page stays trusted for each voter's own ballot (security model T21) | [BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent) (supersedes former ADR-0017) |
+| SEC-02, PRIV-02 | Option 1: verifiers re-verify every ballot that can affect the count; no decryption below `min_counted` | [BA-22](../adr/Base_Architecture.md#ba-22-tally-attestations) |
+| SEC-03 | Option 3: no-chain mode for development and tests only; key holders and verifiers choose their RPC. Verifier-signed attestations not adopted for now | [BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust) |
+| SEC-04 | Option 1: authorities approve the verifier set in DKG round 0; *k* ≥ 2 | [BA-21](../adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters), [BA-22](../adr/Base_Architecture.md#ba-22-tally-attestations) |
+| SEC-05 | Option 1: authenticated replacement, registration statistics, `token_only` elections, honest T6 | [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility) |
+| SEC-06 | Option 1: Core posts its partial first; results posted by anyone with *k* verifier attestations; `fail()` only for missing partials | [BA-23](../adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results) |
 | SEC-07 | Option 3: open question until the backend is chosen | ❓ in [key generation §8](../protocols/key-generation.md#8-open-questions) and the security model (T28) |
-| CONS-01 | Option 1: a DKG abort ends the attempt (`abort()`, Locked → Failed) | [ADR-0038](../adr/0038-dkg-abort-ends-attempt.md) |
-| UX-01 | Option 2: registration stays before Starting; clients prompt early | [ADR-0041](../adr/0041-registration-stays-before-starting.md) |
+| CONS-01 | Option 1: a DKG abort ends the attempt (`abort()`, Locked → Failed) | [BA-15](../adr/Base_Architecture.md#ba-15-election-attempts-and-transitions) |
+| UX-01 | Option 2: registration stays before Starting; clients prompt early | [BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle) |
 | FEAS-01 | Option 3: decide at launch | ❓ in [key generation §8](../protocols/key-generation.md#8-open-questions) and CLAUDE.md |
-| SEC-08 | Option 2: authorities excluded only with the Interface's explicit confirmation | [ADR-0039](../adr/0039-authority-exclusion-needs-confirmation.md) |
-| SEC-09, CONS-03 | Option 1: per-credential cap, newest-first verification, Stopped deadline | [ADR-0040](../adr/0040-per-credential-ballot-cap.md) |
+| SEC-08 | Option 2: authorities excluded only with the Interface's explicit confirmation | [BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle) |
+| SEC-09, CONS-03 | Option 1: per-credential cap, newest-first verification, Stopped deadline | [BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap) |
 
 ### 9.2 Medium findings
 
-The Medium round came after the decisions in §9.1, which changed two recommendations. SEC-10 option 1 mattered more, because ADR-0033 makes every verifier fetch every ballot. For PRIV-03, a new passkey per election replaced the derived key as the recommendation, because a derived key in page memory would let a malicious page re-vote silently (T21).
+The Medium round came after the decisions in §9.1, which changed two recommendations. SEC-10 option 1 mattered more, because [BA-22](../adr/Base_Architecture.md#ba-22-tally-attestations) makes every verifier fetch every ballot. For PRIV-03, a new passkey per election replaced the derived key as the recommendation, because a derived key in page memory would let a malicious page re-vote silently (T21).
 
 | Finding | Decision | Recorded in |
 |---|---|---|
-| SEC-10 | Option 1: ballot bytes always on chain; IPFS only for large public objects, checked for availability before use | [ADR-0042](../adr/0042-ballots-stay-on-chain.md) |
-| SEC-11 | Option 1: verifiers, agents and `verify` recompute the minimum tally width | [ADR-0043](../adr/0043-everyone-checks-tally-width.md) |
-| SEC-12 | Option 1: signed release manifest of reproducible builds; `verify` re-checks the DKG transcript | [ADR-0044](../adr/0044-signed-release-manifest.md) |
-| SEC-13 | Option 2: Core's share excluded from DB backups; "no everlasting privacy" stated | [ADR-0045](../adr/0045-key-material-excluded-from-backups.md) |
-| PRIV-01 | Option 2: limit documented, plus research on coercion-resistant credentials | [ADR-0046](../adr/0046-revoting-coercion-limits.md) |
-| PRIV-03 | Option 3: document the linkability; a passkey per election is allowed, not required | [ADR-0047](../adr/0047-accepted-v1-limitations.md) |
-| UX-03 | Option 3: document the late-rejection risk | [ADR-0047](../adr/0047-accepted-v1-limitations.md) |
-| UX-02 | Option 4, leave as is: a DKG dropout fails the attempt; documented | [ADR-0047](../adr/0047-accepted-v1-limitations.md) |
-| UX-04, FEAS-04 | Option 1 each: device and verifier targets, ballot-size limits and the `ZkComputeLoad` choice set by benchmarks; hosting requirements published | [ADR-0048](../adr/0048-performance-targets-before-v1.md) |
+| SEC-10 | Option 1: ballot bytes always on chain; IPFS only for large public objects, checked for availability before use | [BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability) |
+| SEC-11 | Option 1: verifiers, agents and `verify` recompute the minimum tally width | [BA-05](../adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width) |
+| SEC-12 | Option 1: signed release manifest of reproducible builds; `verify` re-checks the DKG transcript | [BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest) |
+| SEC-13 | Option 2: Core's share excluded from DB backups; "no everlasting privacy" stated | [BA-07](../adr/Base_Architecture.md#ba-07-core-api-key-share) |
+| PRIV-01 | Option 2: limit documented, plus research on coercion-resistant credentials | [BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap) |
+| PRIV-03 | Option 3: document the linkability; a passkey per election is allowed, not required | [BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations) |
+| UX-03 | Option 3: document the late-rejection risk | [BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations) |
+| UX-02 | Option 4, leave as is: a DKG dropout fails the attempt; documented | [BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations) |
+| UX-04, FEAS-04 | Option 1 each: device and verifier targets, ballot-size limits and the `ZkComputeLoad` choice set by benchmarks; hosting requirements published | [BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets) |
 | FEAS-03 | Option 3: research first | ❓ in [ballot types §1](../protocols/ballot-types.md#1-the-ballot-type-framework), [threshold decryption §6](../protocols/threshold-decryption.md#6-open-questions) and src/Design.md §13 |
 
 ### 9.3 Low and Info findings
 
-Before deciding, each Low and Info finding was re-checked against ADRs 0032–0048. The earlier decisions changed several of them:
+Before deciding, each Low and Info finding was re-checked against the decisions then recorded as ADRs 0032–0048 (now in the [base architecture](../adr/Base_Architecture.md)). The earlier decisions changed several of them:
 
 - **Worse or wider:**
-  - SEC-14: ADR-0037 makes the BBSC count partials, which needs per-party attribution. It now rates Medium.
-  - SEC-17: ADR-0037 and ADR-0040 added deadlines, so whoever controls inclusion can hold back authority partials after seeing them and force a re-run.
-  - UX-08: ADR-0032 to ADR-0039 added organizer steps. It now rates Medium.
-  - CONS-04: ADR-0043's width check relies on `Valid` bounding every entry.
-- **New conflict:** ADR-0040 set the PSC's per-leaf limit equal to the ballot cap for every leaf, which would stall an authority's DKG messages (recorded with CONS-02).
+  - SEC-14: [BA-23](../adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results) makes the BBSC count partials, which needs per-party attribution. It now rates Medium.
+  - SEC-17: [BA-23](../adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results) and [BA-16](../adr/Base_Architecture.md#ba-16-deadline-schedule) added deadlines, so whoever controls inclusion can hold back authority partials after seeing them and force a re-run.
+  - UX-08: the decisions now in [BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent), [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility), [BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle), [BA-21](../adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters) and [BA-22](../adr/Base_Architecture.md#ba-22-tally-attestations) added organizer steps. It now rates Medium.
+  - CONS-04: [BA-05](../adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width)'s width check relies on `Valid` bounding every entry.
+- **New conflict:** [BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap) set the PSC's per-leaf limit equal to the ballot cap for every leaf, which would stall an authority's DKG messages (recorded with CONS-02).
 - **Smaller:**
-  - SEC-15: ADR-0033 verifiers catch a flipped flag.
-  - PRIV-06: since ADR-0042, voters no longer upload to IPFS.
-  - UX-05: ADR-0044 rules out modules that differ from Core's.
+  - SEC-15: [BA-22](../adr/Base_Architecture.md#ba-22-tally-attestations) verifiers catch a flipped flag.
+  - PRIV-06: since [BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability), voters no longer upload to IPFS.
+  - UX-05: [BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest) rules out modules that differ from Core's.
   - UX-06: T21 already covers the page.
 - **Mostly resolved:** CONS-06 and CONS-07 were fixed with the edits for §9.1 and §9.2. Only the remainders were done in this round.
 
 | Finding | Decision | Recorded in |
 |---|---|---|
-| SEC-14 | Option 1: authority calls carry the leaf; one partial per party; no ballots from party-list leaves | [ADR-0049](../adr/0049-party-bound-calls-write-once-statuses.md) |
-| SEC-15 | Option 1: write-once statuses (`pending` → `verified` \| `rejected` \| `skipped` with witness); "counted" and "superseded" derived | [ADR-0049](../adr/0049-party-bound-calls-write-once-statuses.md) |
-| SEC-16 | Option 1: `reg_msg` includes the attempt number | [ADR-0050](../adr/0050-registration-bound-to-attempt.md) |
-| SEC-17 | Option 2 for permissioned chains (labelled, no guarantee against the operator), plus option 1's rules for public chains: key holders and verifiers submit through routes they choose; deadlines exceed the forced-inclusion delay; new threat T32 | [ADR-0052](../adr/0052-chain-operators-and-sequencers.md) |
-| SEC-18, CONS-02 | Option 1: the PSC reads BBSC state during validation; per-role allowances (voters up to the cap, authorities up to their DKG messages plus one partial); T12 rewritten | [ADR-0051](../adr/0051-paymaster-checks-bbsc-state.md) |
-| UX-09 | Option 1: one deadline schedule now; default values set by benchmarks | [ADR-0053](../adr/0053-deadline-schedule.md) |
-| UX-08 | Option 1, extended: a readiness report in Core-API, the fee estimate throughout Ready, and an organizer guide once the values are known | [ADR-0054](../adr/0054-readiness-report-and-organizer-guide.md) |
-| PRIV-04 | Option 1: published client obligations; mapping retention includes backups (effective retention = period + backup retention) | [ADR-0055](../adr/0055-client-obligations-and-mapping-retention.md), [client obligations](../protocols/client-obligations.md) |
-| UX-07 | Option 1 as a recommendation: T9 states the limit; clients should offer two bundlers | [ADR-0055](../adr/0055-client-obligations-and-mapping-retention.md) |
-| PRIV-05, PRIV-06, PRIV-07 | Option 1 each: limits stated, with guidance (weight buckets, no IP logging, fresh self-pay address) | [ADR-0056](../adr/0056-accepted-v1-privacy-limits.md) |
-| FEAS-06 | Option 1: verifiers pin what they check; Core-API archives each attempt | [ADR-0057](../adr/0057-verifiers-pin-and-attempt-archive.md) |
-| FEAS-07 | ADR-0025's follow-up closed | [ADR-0058](../adr/0058-seeded-encryption-for-benaloh.md) |
+| SEC-14 | Option 1: authority calls carry the leaf; one partial per party; no ballots from party-list leaves | [BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship) |
+| SEC-15 | Option 1: write-once statuses (`pending` → `verified` \| `rejected` \| `skipped` with witness); "counted" and "superseded" derived | [BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap) |
+| SEC-16 | Option 1: `reg_msg` includes the attempt number | [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility) |
+| SEC-17 | Option 2 for permissioned chains (labelled, no guarantee against the operator), plus option 1's rules for public chains: key holders and verifiers submit through routes they choose; deadlines exceed the forced-inclusion delay; new threat T32 | [BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust) |
+| SEC-18, CONS-02 | Option 1: the PSC reads BBSC state during validation; per-role allowances (voters up to the cap, authorities up to their DKG messages plus one partial); T12 rewritten | [BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship) |
+| UX-09 | Option 1: one deadline schedule now; default values set by benchmarks | [BA-16](../adr/Base_Architecture.md#ba-16-deadline-schedule) |
+| UX-08 | Option 1, extended: a readiness report in Core-API, the fee estimate throughout Ready, and an organizer guide once the values are known | [BA-17](../adr/Base_Architecture.md#ba-17-readiness-report) |
+| PRIV-04 | Option 1: published client obligations; mapping retention includes backups (effective retention = period + backup retention) | [BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability), [BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle), [client obligations](../protocols/client-obligations.md) |
+| UX-07 | Option 1 as a recommendation: T9 states the limit; clients should offer two bundlers | [BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability) |
+| PRIV-05, PRIV-06, PRIV-07 | Option 1 each: limits stated, with guidance (weight buckets, no IP logging, fresh self-pay address) | [BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations) |
+| FEAS-06 | Option 1: verifiers pin what they check; Core-API archives each attempt | [BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability) |
+| FEAS-07 | [BA-05](../adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width)'s follow-up closed | [BA-05](../adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width) |
 | UX-05 | Option 3: documented only; `report_invalid` keeps no default | [ballot types §1](../protocols/ballot-types.md#1-the-ballot-type-framework), [client obligations §2](../protocols/client-obligations.md#2-ballot-validation) |
 | UX-06 | Option 1: the client shows a receipt; docs say the check uses the page's RPC; `rayshomar-cli check-ballot` | [ballot submission §5](../protocols/ballot-submission.md#5-verification-and-inclusion), [client obligations §5](../protocols/client-obligations.md#5-receipts-and-inclusion) |
 | FEAS-05 | Option 2: listed as an open question, checked before v1 | ❓ in [contracts/Design.md §10](../../contracts/Design.md#10-open-questions) |

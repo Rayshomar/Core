@@ -10,7 +10,7 @@
 
 - **No PII** ([P1](../docs/overview.md#10-design-principles)). The only identifiers of people are opaque external IDs from the Interface; no column may hold names, emails, phone numbers or national IDs.
 - **Chain first** ([P2](../docs/overview.md#10-design-principles)). Tables fall into two classes:
-  - **Core-owned:** state that exists only in Core, such as configuration before deployment, registrations, API keys, Core's key share, the outbox and job state. It must be backed up, except Core's DSK share, which never enters a backup ([ADR-0045](../docs/adr/0045-key-material-excluded-from-backups.md)).
+  - **Core-owned:** state that exists only in Core, such as configuration before deployment, registrations, API keys, Core's key share, the outbox and job state. It must be backed up, except Core's DSK share, which never enters a backup ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)).
   - **Mirror:** copies of on-chain data (contracts, ballots, DKG messages, tally, partials, results) that the indexer can **rebuild from the chain**. In no-chain mode, `board_entry` is the bulletin board itself and is Core-owned.
 - **Secrets are encrypted or hashed.** Core's DSK share is envelope-encrypted; API keys are stored as hashes.
 - **IDs:** UUID primary keys (**Proposed:** v7). On-chain values are stored as raw `bytea`: addresses 20 bytes, hashes 32 bytes.
@@ -68,13 +68,13 @@ Also: `ballot.participant_id → participant`. `indexer_cursor` and `wasm_artifa
 | `credential_kind` | `p256`, `secp256k1`, `eoa` |
 | `contract_kind` | `bbsc`, `sac`, `psc` |
 | `ballot_source` | `core_bundler`, `external` |
-| `ballot_status` | `staged`, `submitted`, `on_chain`, `verified`, `rejected`, `skipped`, `failed` ([ADR-0049](../docs/adr/0049-party-bound-calls-write-once-statuses.md)) |
+| `ballot_status` | `staged`, `submitted`, `on_chain`, `verified`, `rejected`, `skipped`, `failed` ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)) |
 | `dkg_status` | `open`, `completed`, `aborted` |
 | `key_kind` | `ek`, `evk`, `crs`, `vk`, `core_dsk_share` |
 | `partial_status` | `posted`, `valid`, `invalid` |
-| `registration_mode` | `interface_or_token`, `token_only` ([ADR-0036](../docs/adr/0036-registration-integrity.md)) |
+| `registration_mode` | `interface_or_token`, `token_only` ([BA-18](../docs/adr/Base_Architecture.md#ba-18-registration-and-eligibility)) |
 | `registration_channel` | `interface`, `token` |
-| `attestation_subject` | `tally`, `result` ([ADR-0037](../docs/adr/0037-core-partial-first-attested-results.md)) |
+| `attestation_subject` | `tally`, `result` ([BA-23](../docs/adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results)) |
 | `tx_status` | `pending`, `sent`, `mined`, `confirmed`, `failed`, `replaced` |
 
 A `BlobRef` column (`jsonb`) holds `{strategy, hash, size, uri, locator}` as in [data formats §4](../docs/protocols/data-formats.md#4-large-data-and-blob-references).
@@ -82,7 +82,7 @@ A `BlobRef` column (`jsonb`) holds `{strategy, hash, size, uri, locator}` as in 
 ## 4. Tables
 
 ### 4.1 `organization` (Core-owned)
-A tenant: the organization an election belongs to ([ADR-0011](../docs/adr/0011-configurable-deployer-scope.md)).
+A tenant: the organization an election belongs to ([BA-14](../docs/adr/Base_Architecture.md#ba-14-deployer-contract)).
 
 | Column | Type | Null | Meaning |
 |---|---|---|---|
@@ -120,33 +120,33 @@ The stable identity and configuration of an election across attempts.
 | `ballot_params` | jsonb | no | Ballot type parameters (candidates, groups, weighting, …) |
 | `start_at`, `end_at` | timestamptz | no | Voting window |
 | `threshold` | smallint | no | *t*; `CHECK (threshold >= 2)` |
-| `revote_policy` | revote_policy | no | [ADR-0012](../docs/adr/0012-configurable-revoting-policy.md) |
-| `storage_strategy` | storage_strategy | no | [ADR-0009](../docs/adr/0009-configurable-ballot-data-storage.md) |
-| `verifier_set` | jsonb | no | Addresses of the tally verifiers proposed by the Interface and approved by the authorities in DKG round 0; must not include Core's operator ([ADR-0018](../docs/adr/0018-tally-attestations-before-decryption.md), [ADR-0034](../docs/adr/0034-authorities-approve-verifiers.md)) |
-| `attestations_required` | smallint | no | *q*; `CHECK (attestations_required >= 1)`. Core-API requires at least 2 (**Proposed:** 1 only with the `insecure-dev` backend) ([ADR-0034](../docs/adr/0034-authorities-approve-verifiers.md)) |
-| `min_counted` | integer | no | Minimum counted ballots for decryption; `CHECK (min_counted >= 1)`; protocol floor ❓ ([ADR-0033](../docs/adr/0033-attestations-re-verify-every-ballot.md)) |
-| `max_ballots_per_leaf` | smallint | no | Ballot cap per credential, rejected ones included; `CHECK (max_ballots_per_leaf >= 1)` ([ADR-0040](../docs/adr/0040-per-credential-ballot-cap.md)) |
-| `dkg_round_secs` | integer | no | Length of each DKG round ([ADR-0053](../docs/adr/0053-deadline-schedule.md)) |
-| `verification_window_secs` | integer | no | Time after the end in which every ballot must get a final status ([ADR-0040](../docs/adr/0040-per-credential-ballot-cap.md), [ADR-0053](../docs/adr/0053-deadline-schedule.md)) |
-| `attestation_window_secs` | integer | no | Time after `postTally` for *q* tally attestations ([ADR-0053](../docs/adr/0053-deadline-schedule.md)) |
-| `decryption_window_secs` | integer | no | Time after the decryption window opens for *t* partials ([ADR-0053](../docs/adr/0053-deadline-schedule.md)) |
-| `result_window_secs` | integer | no | Time after the decryption window ends for *q* result attestations ([ADR-0053](../docs/adr/0053-deadline-schedule.md)) |
-| `registration_mode` | registration_mode | no | Default `interface_or_token` ([ADR-0036](../docs/adr/0036-registration-integrity.md)) |
-| `report_invalid` | boolean | no | Whether the result includes the invalid-ballot count ([ADR-0024](../docs/adr/0024-ballot-rejection-and-invalid-count.md)) |
-| `mapping_retention_days` | integer | no | Days after Finished before the identity mapping is erased; 0 = at Finished ([ADR-0021](../docs/adr/0021-credential-lifecycle.md)) |
+| `revote_policy` | revote_policy | no | [BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap) |
+| `storage_strategy` | storage_strategy | no | [BA-11](../docs/adr/Base_Architecture.md#ba-11-data-storage-and-availability) |
+| `verifier_set` | jsonb | no | Addresses of the tally verifiers proposed by the Interface and approved by the authorities in DKG round 0; must not include Core's operator ([BA-22](../docs/adr/Base_Architecture.md#ba-22-tally-attestations), [BA-21](../docs/adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)) |
+| `attestations_required` | smallint | no | *q*; `CHECK (attestations_required >= 1)`. Core-API requires at least 2 (**Proposed:** 1 only with the `insecure-dev` backend) ([BA-22](../docs/adr/Base_Architecture.md#ba-22-tally-attestations)) |
+| `min_counted` | integer | no | Minimum counted ballots for decryption; `CHECK (min_counted >= 1)`; protocol floor ❓ ([BA-22](../docs/adr/Base_Architecture.md#ba-22-tally-attestations)) |
+| `max_ballots_per_leaf` | smallint | no | Ballot cap per credential, rejected ones included; `CHECK (max_ballots_per_leaf >= 1)` ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)) |
+| `dkg_round_secs` | integer | no | Length of each DKG round ([BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule)) |
+| `verification_window_secs` | integer | no | Time after the end in which every ballot must get a final status ([BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule)) |
+| `attestation_window_secs` | integer | no | Time after `postTally` for *q* tally attestations ([BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule)) |
+| `decryption_window_secs` | integer | no | Time after the decryption window opens for *t* partials ([BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule)) |
+| `result_window_secs` | integer | no | Time after the decryption window ends for *q* result attestations ([BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule)) |
+| `registration_mode` | registration_mode | no | Default `interface_or_token` ([BA-18](../docs/adr/Base_Architecture.md#ba-18-registration-and-eligibility)) |
+| `report_invalid` | boolean | no | Whether the result includes the invalid-ballot count ([BA-04](../docs/adr/Base_Architecture.md#ba-04-homomorphic-sanitization)) |
+| `mapping_retention_days` | integer | no | Days after Finished before the identity mapping is erased; 0 = at Finished ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)) |
 | `target` | deployment_target | no | `evm` or `none` (no-chain mode) |
 | `chain_id` | bigint | yes | Required when `target = evm` |
 | `deployer_id` | uuid → deployer | yes | DSC funding it; required when `target = evm` |
-| `allowed_origins` | text[] | yes | **Proposed:** client origins whose WebAuthn signatures the SAC accepts; NULL = no restriction ([ADR-0063](../docs/adr/0063-client-portability-and-conformance.md)) |
+| `allowed_origins` | text[] | yes | **Proposed:** client origins whose WebAuthn signatures the SAC accepts; NULL = no restriction ([BA-26](../docs/adr/Base_Architecture.md#ba-26-client-obligations-and-portability)) |
 | `current_attempt_id` | uuid → election_attempt | yes | The latest attempt |
 | `created_at`, `updated_at` | timestamptz | no | |
 
-The five durations take Core-API's defaults when the Interface sets none, and must each exceed the target chain's forced-inclusion delay; Core-API checks this, because the delay is chain configuration, not a column ([ADR-0052](../docs/adr/0052-chain-operators-and-sequencers.md)).
+The five durations take Core-API's defaults when the Interface sets none, and must each exceed the target chain's forced-inclusion delay; Core-API checks this, because the delay is chain configuration, not a column ([BA-10](../docs/adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)).
 
 **Life cycle:** created with attempt 1 in Ready. Editable only while the current attempt is in Ready.
 
 ### 4.4 `election_attempt` (Core-owned state + mirrored references)
-One run of an election ([ADR-0013](../docs/adr/0013-election-attempts-and-terminal-states.md)).
+One run of an election ([BA-15](../docs/adr/Base_Architecture.md#ba-15-election-attempts-and-transitions)).
 
 | Column | Type | Null | Meaning |
 |---|---|---|---|
@@ -161,14 +161,14 @@ One run of an election ([ADR-0013](../docs/adr/0013-election-attempts-and-termin
 | `wasm_pins` | jsonb | yes | Module → SHA-256 digests recorded on the BBSC |
 | `protocol_version`, `tfhe_version`, `tfhe_params` | text | yes | Versions recorded on the BBSC |
 | `params_hash` | bytea(32) | yes | Hash of the canonical ballot parameters, recorded on the BBSC ([ballot types §1](../docs/protocols/ballot-types.md#1-the-ballot-type-framework)) |
-| `zk_compute_load` | text | yes | `verify` or `proof`, recorded on the BBSC ([ADR-0031](../docs/adr/0031-zk-compute-load-verify.md)) |
-| `backend_id` | text | yes | DKG backend recorded on the BBSC; must be in a signed release manifest ([ADR-0044](../docs/adr/0044-signed-release-manifest.md)) |
-| `chain_permissioned` | boolean | no | Default false. True if the target chain is permissioned; the attempt then carries the label "no guarantee against the chain operator" ([ADR-0052](../docs/adr/0052-chain-operators-and-sequencers.md)) |
-| `archive_ref` | jsonb (BlobRef) | yes | Archive of the attempt's off-chain objects, exported at its terminal state ([ADR-0057](../docs/adr/0057-verifiers-pin-and-attempt-archive.md)) |
-| `failure_reason` | text | yes | For `failed` (e.g. `dkg_aborted`, [ADR-0038](../docs/adr/0038-dkg-abort-ends-attempt.md)) and for returns from Starting to Ready (funds timeout) |
-| `excluded_authorities` | jsonb | yes | Authorities excluded at Starting with the Interface's confirmation, and when it was given ([ADR-0039](../docs/adr/0039-authority-exclusion-needs-confirmation.md)) |
-| `registration_stats_ref` | jsonb (BlobRef) | yes | Published registration statistics ([ADR-0036](../docs/adr/0036-registration-integrity.md)) |
-| `registrations_reset` | boolean | no | Default false (always false for attempt 1). For later attempts: whether the Interface asked to reset registrations ([ADR-0021](../docs/adr/0021-credential-lifecycle.md)) |
+| `zk_compute_load` | text | yes | `verify` or `proof`, recorded on the BBSC ([BA-09](../docs/adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets)) |
+| `backend_id` | text | yes | DKG backend recorded on the BBSC; must be in a signed release manifest ([BA-24](../docs/adr/Base_Architecture.md#ba-24-signed-release-manifest)) |
+| `chain_permissioned` | boolean | no | Default false. True if the target chain is permissioned; the attempt then carries the label "no guarantee against the chain operator" ([BA-10](../docs/adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)) |
+| `archive_ref` | jsonb (BlobRef) | yes | Archive of the attempt's off-chain objects, exported at its terminal state ([BA-11](../docs/adr/Base_Architecture.md#ba-11-data-storage-and-availability)) |
+| `failure_reason` | text | yes | For `failed` (e.g. `dkg_aborted`, [BA-15](../docs/adr/Base_Architecture.md#ba-15-election-attempts-and-transitions)) and for returns from Starting to Ready (funds timeout) |
+| `excluded_authorities` | jsonb | yes | Authorities excluded at Starting with the Interface's confirmation, and when it was given ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)) |
+| `registration_stats_ref` | jsonb (BlobRef) | yes | Published registration statistics ([BA-18](../docs/adr/Base_Architecture.md#ba-18-registration-and-eligibility)) |
+| `registrations_reset` | boolean | no | Default false (always false for attempt 1). For later attempts: whether the Interface asked to reset registrations ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)) |
 | `state_changed_at`, `created_at`, `updated_at` | timestamptz | no | |
 
 **Life cycle:** created in Ready; moves through the states. Terminal attempts are kept forever (small, and part of the audit history).
@@ -186,18 +186,18 @@ A voter or authority of an election, by opaque ID, with their credential.
 | `credential_kind` | credential_kind | yes | Null until registered |
 | `credential` | bytea | yes | SPK (64 B) or address (20 B); unique per election when not null |
 | `pop` | bytea | yes | Proof of possession that was verified |
-| `pop_attempt_no` | integer | yes | Attempt number the PoP was made for; carried-over credentials keep it ([ADR-0050](../docs/adr/0050-registration-bound-to-attempt.md)) |
-| `replacement_auth` | bytea | yes | Signature by the previous credential that authorized the latest replacement, if any ([ADR-0036](../docs/adr/0036-registration-integrity.md)) |
+| `pop_attempt_no` | integer | yes | Attempt number the PoP was made for; carried-over credentials keep it ([BA-18](../docs/adr/Base_Architecture.md#ba-18-registration-and-eligibility)) |
+| `replacement_auth` | bytea | yes | Signature by the previous credential that authorized the latest replacement, if any ([BA-18](../docs/adr/Base_Architecture.md#ba-18-registration-and-eligibility)) |
 | `registered_via` | registration_channel | yes | How the current credential was registered |
 | `registered_at` | timestamptz | yes | Last registration time |
 | `party_index` | smallint | yes | Authorities only: index in the key-holder list |
 | `created_at`, `updated_at` | timestamptz | no | |
 
 **Life cycle:**
-- Rows are created and removed by the Interface while the current attempt is in Ready. Credentials are set and replaced during Ready. A replacement needs a signature by the current credential or a fresh token; authorities register only with a token ([ADR-0032](../docs/adr/0032-native-key-holder-agent.md), [ADR-0036](../docs/adr/0036-registration-integrity.md)).
+- Rows are created and removed by the Interface while the current attempt is in Ready. Credentials are set and replaced during Ready. A replacement needs a signature by the current credential or a fresh token; authorities register only with a token ([BA-08](../docs/adr/Base_Architecture.md#ba-08-native-key-holder-agent), [BA-18](../docs/adr/Base_Architecture.md#ba-18-registration-and-eligibility)).
 - Participants without a credential at Starting are simply not included in `eligibility`.
-- When a new attempt opens with `registrations_reset = true`, `credential_kind`, `credential`, `pop`, `pop_attempt_no`, `replacement_auth`, `registered_via` and `registered_at` are cleared. Otherwise they carry over and remain replaceable during Ready ([ADR-0021](../docs/adr/0021-credential-lifecycle.md)).
-- After Finished plus `election.mapping_retention_days`, the Cleanup worker clears `credential`, `pop`, `pop_attempt_no`, `replacement_auth` and `registered_at`, and replaces `external_id` with a random placeholder, so the link between person and credential is gone ([ADR-0021](../docs/adr/0021-credential-lifecycle.md)). Backups taken earlier keep it until they expire (§5).
+- When a new attempt opens with `registrations_reset = true`, `credential_kind`, `credential`, `pop`, `pop_attempt_no`, `replacement_auth`, `registered_via` and `registered_at` are cleared. Otherwise they carry over and remain replaceable during Ready ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)).
+- After Finished plus `election.mapping_retention_days`, the Cleanup worker clears `credential`, `pop`, `pop_attempt_no`, `replacement_auth` and `registered_at`, and replaces `external_id` with a random placeholder, so the link between person and credential is gone ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)). Backups taken earlier keep it until they expire (§5).
 
 ### 4.6 `eligibility` (Core-owned; root mirrored)
 Each included participant's leaf and Merkle proof for one attempt ([eligibility](../docs/protocols/eligibility.md)).
@@ -249,11 +249,11 @@ Every ballot of an attempt, from staging through verification ([ballot submissio
 | `reject_reason` | text | yes | For `rejected` / `failed` |
 | `user_op_hash` | bytea(32) | yes | Aided path |
 | `tx_hash`, `block_number`, `log_index` | bytea(32), bigint, integer | yes | Inclusion |
-| `skip_witness_index` | bigint | yes | For `skipped`: board index of the newer verified ballot of the same leaf ([ADR-0049](../docs/adr/0049-party-bound-calls-write-once-statuses.md)) |
+| `skip_witness_index` | bigint | yes | For `skipped`: board index of the newer verified ballot of the same leaf ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)) |
 | `verification_tx_id` | uuid → chain_tx | yes | Transaction that posted the status |
 | `created_at`, `updated_at` | timestamptz | no | |
 
-**Status flow:** `staged → submitted → on_chain → verified | rejected | skipped`. The last three mirror the BBSC's final statuses and never change ([ADR-0049](../docs/adr/0049-party-bound-calls-write-once-statuses.md)). With `last_counts`, a leaf's older pending ballots become `skipped`, without verification, once a newer one is verified ([ADR-0040](../docs/adr/0040-per-credential-ballot-cap.md)). Which ballot counts, and which are superseded, is derived and not stored. `failed` means it never reached the chain. External ballots start at `on_chain`.
+**Status flow:** `staged → submitted → on_chain → verified | rejected | skipped`. The last three mirror the BBSC's final statuses and never change ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)). With `last_counts`, a leaf's older pending ballots become `skipped`, without verification, once a newer one is verified ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)). Which ballot counts, and which are superseded, is derived and not stored. `failed` means it never reached the chain. External ballots start at `on_chain`.
 
 **Indexes:** `(attempt_id, status)` for the verifier; `(attempt_id, leaf)` for re-voting.
 
@@ -265,7 +265,7 @@ DKG sessions and their transcript ([key generation](../docs/protocols/key-genera
 | `dkg_session` column | Type | Null | Meaning |
 |---|---|---|---|
 | `id` | uuid | no | Primary key |
-| `attempt_id` | uuid → election_attempt | no | Unique: one session per attempt; an aborted session ends the attempt ([ADR-0038](../docs/adr/0038-dkg-abort-ends-attempt.md)) |
+| `attempt_id` | uuid → election_attempt | no | Unique: one session per attempt; an aborted session ends the attempt ([BA-15](../docs/adr/Base_Architecture.md#ba-15-election-attempts-and-transitions)) |
 | `session_id` | bytea(32) | no | On-chain session ID |
 | `backend` | text | no | DKG backend ID |
 | `round` | integer | no | Current round |
@@ -307,7 +307,7 @@ References to the public keys and Core's own encrypted share.
 
 **Life cycle:**
 - Written at the end of the DKG (Starting).
-- `core_dsk_share` rows are never included in DB backups ([ADR-0045](../docs/adr/0045-key-material-excluded-from-backups.md)). **Proposed:** they live in a separate schema that backup jobs skip.
+- `core_dsk_share` rows are never included in DB backups ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)). **Proposed:** they live in a separate schema that backup jobs skip.
 - The `core_dsk_share` row's `data` is set to NULL and `destroyed_at` is set when the attempt reaches Finished, Cancelled or Failed.
 - Cached public objects (`data` for EK/EvK/CRS) may be purged at any time and re-fetched by `ref`.
 
@@ -327,10 +327,10 @@ References to the public keys and Core's own encrypted share.
 |---|---|---|---|
 | `id` | uuid | no | Primary key |
 | `attempt_id` | uuid → election_attempt | no | Unique with `party_index` |
-| `party_index` | smallint | no | Key holder; the BBSC accepts one partial per party ([ADR-0049](../docs/adr/0049-party-bound-calls-write-once-statuses.md)) |
+| `party_index` | smallint | no | Key holder; the BBSC accepts one partial per party ([BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)) |
 | `share_hash` | bytea(32) | no | Hash of share + proof |
 | `share_ref` | jsonb (BlobRef) | no | |
-| `status` | partial_status | no | Posted, then valid/invalid after Core's check (informational; verifiers attest the result, [ADR-0037](../docs/adr/0037-core-partial-first-attested-results.md)) |
+| `status` | partial_status | no | Posted, then valid/invalid after Core's check (informational; verifiers attest the result, [BA-23](../docs/adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results)) |
 | `tx_hash` | bytea(32) | yes | |
 | `created_at`, `updated_at` | timestamptz | no | |
 
@@ -401,7 +401,7 @@ Time-limited bundler API keys ([ballot submission §2.3](../docs/protocols/ballo
 | `file` | text | no | Artifact file name |
 | `sha256` | bytea(32) | no | Digest pinned on BBSCs and used for SRI |
 | `size` | bigint | no | |
-| `manifest_version` | text | no | The signed release manifest that lists this artifact ([ADR-0044](../docs/adr/0044-signed-release-manifest.md)) |
+| `manifest_version` | text | no | The signed release manifest that lists this artifact ([BA-24](../docs/adr/Base_Architecture.md#ba-24-signed-release-manifest)) |
 | `published_at` | timestamptz | no | |
 
 Unique: `(module, version, file)`.
@@ -438,7 +438,7 @@ The bulletin board itself when `target = none` ([data formats §6](../docs/proto
 **Append-only;** kept forever.
 
 ### 4.18 `registration_token` (Core-owned)
-One-time tokens for direct registration, e.g. from `rayshomar-cli` ([ADR-0030](../docs/adr/0030-cli-registration-tokens.md)).
+One-time tokens for direct registration, e.g. from `rayshomar-cli` ([BA-18](../docs/adr/Base_Architecture.md#ba-18-registration-and-eligibility)).
 
 | Column | Type | Null | Meaning |
 |---|---|---|---|
@@ -452,7 +452,7 @@ One-time tokens for direct registration, e.g. from `rayshomar-cli` ([ADR-0030](.
 **Life cycle:** issued by the Interface while the attempt is in Ready; consumed once; deleted after expiry.
 
 ### 4.19 `tally_attestation` (mirror)
-Verifier attestations of the cipher tally and of the result ([ADR-0018](../docs/adr/0018-tally-attestations-before-decryption.md), [ADR-0033](../docs/adr/0033-attestations-re-verify-every-ballot.md), [ADR-0037](../docs/adr/0037-core-partial-first-attested-results.md)).
+Verifier attestations of the cipher tally and of the result ([BA-22](../docs/adr/Base_Architecture.md#ba-22-tally-attestations), [BA-23](../docs/adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results)).
 
 | Column | Type | Null | Meaning |
 |---|---|---|---|
@@ -483,8 +483,8 @@ Every transition also appends to `state_transition`.
 **Retention:**
 - Public data (everything mirrored from chain) MAY be purged and re-indexed at any time.
 - Core-owned audit data (`state_transition`, `chain_tx`, `board_entry`) is kept.
-- The `external_id ↔ credential` mapping in `participant` is erased after the election's `mapping_retention_days` ([ADR-0021](../docs/adr/0021-credential-lifecycle.md), [security model T13](../docs/security-model.md#4-threats-and-mitigations)).
-- **Backups:** `core_dsk_share` rows are never backed up (§4.10). Backups are kept for at most the backup retention period *B*, so the mapping is fully gone `mapping_retention_days` + *B* after Finished ([ADR-0055](../docs/adr/0055-client-obligations-and-mapping-retention.md)).
+- The `external_id ↔ credential` mapping in `participant` is erased after the election's `mapping_retention_days` ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle), [security model T13](../docs/security-model.md#4-threats-and-mitigations)).
+- **Backups:** `core_dsk_share` rows are never backed up (§4.10). Backups are kept for at most the backup retention period *B*, so the mapping is fully gone `mapping_retention_days` + *B* after Finished ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)).
 
 ## 6. Migrations
 - Migrations live in `db/migrations/` and are managed with **sqlx** (`sqlx migrate add -r <name>` creates reversible up/down files; `sqlx migrate run` applies them). Core-API MAY also run them at startup with `sqlx::migrate!`.

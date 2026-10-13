@@ -1,8 +1,10 @@
 # Paper-Alignment Review: the Foundations Paper and the Design
 
-> **Status:** Review report · **Scope:** the [foundations paper](../foundations.md) compared with the design documentation at commit `e761ab1` (branch `8-api-redesign`): [overview](../overview.md), [security model](../security-model.md), ADRs 0001–0058, [protocols](../protocols/) and the four `Design.md` files · **Date:** 2026-10-12
+> **Status:** Review report · **Scope:** the [foundations paper](../foundations.md) compared with the design documentation at commit `e761ab1` (branch `8-api-redesign`): [overview](../overview.md), [security model](../security-model.md), ADRs 0001–0058 (since compacted into the [base architecture](../adr/Base_Architecture.md)), [protocols](../protocols/) and the four `Design.md` files · **Date:** 2026-10-12
 >
-> Terms and abbreviations: [overview §12](../overview.md#12-notation-and-glossary). This report uses the notation adopted in [ADR-0059](../adr/0059-foundations-paper-properties-and-notation.md): *q* attestations, key holders indexed by *k*, $\mathbf{c}_{\text{tally}}$. It compares and proposes; it changes nothing by itself. Each item the maintainers accept becomes an ADR or a callout in the paper, which cites the item's ID (for example `D1`). Decisions taken so far are in [§8](#8-resolution).
+> Terms and abbreviations: [overview §12](../overview.md#12-notation-and-glossary). This report uses the notation adopted in [BA-03](../adr/Base_Architecture.md#ba-03-paper-properties-and-notation): *q* attestations, key holders indexed by *k*, $\mathbf{c}_{\text{tally}}$. It compares and proposes; it changes nothing by itself. Each item the maintainers accept becomes an ADR or a callout in the paper, which cites the item's ID (for example `D1`). Decisions taken so far are in [§8](#8-resolution).
+>
+> Decision citations were rewritten on 2026-10-13 to the [base architecture](../adr/Base_Architecture.md) sections (BA-nn) that now hold the decisions of former ADRs 0001–0063 ([mapping](../adr/Base_Architecture.md#former-adr-numbers)). This report describes the design at the reviewed commit, so a cited section may already contain the change the report proposed.
 
 ---
 
@@ -14,7 +16,7 @@
   - `C`: a callout proposed for the paper.
 - **Severity, confidence and fix effort** are used as in the [2026-10-11 review §1](2026-10-11-security-ux-review.md#1-how-to-read-this-report).
 - **Options** are listed with the recommended one first.
-- **The paper is never edited.** Where the design has moved on, a callout is added after the paper's text, once approved ([ADR-0059](../adr/0059-foundations-paper-properties-and-notation.md)).
+- **The paper is never edited.** Where the design has moved on, a callout is added after the paper's text, once approved ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation)).
 
 ## 2. Summary
 
@@ -68,15 +70,15 @@ The design gives no such derivation, and its security model lists only the prope
 |---|---|---|
 | High | Likely | client, doc |
 
-**Affected:** [key generation §4](../protocols/key-generation.md#4-message-transport) (point-to-point payloads, **Proposed:** X25519 + an AEAD); S1; T31; [security model §5](../security-model.md#5-limitations-and-non-goals) ("no everlasting privacy"); [ADR-0045](../adr/0045-key-material-excluded-from-backups.md), [ADR-0042](../adr/0042-ballots-stay-on-chain.md). Paper: requirements of $\mathcal{S}_R$ (post-quantum FHE).
+**Affected:** [key generation §4](../protocols/key-generation.md#4-message-transport) (point-to-point payloads, **Proposed:** X25519 + an AEAD); S1; T31; [security model §5](../security-model.md#5-limitations-and-non-goals) ("no everlasting privacy"); [BA-07](../adr/Base_Architecture.md#ba-07-core-api-key-share), [BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability). Paper: requirements of $\mathcal{S}_R$ (post-quantum FHE).
 
 **Finding.**
 - The paper asks for post-quantum primitives. TFHE is lattice-based, so the ballot ciphertexts on chain are believed to resist a quantum adversary.
 - The DKG, however, sends private payloads between key holders. In a threshold DKG these carry secret-share material. Each payload is encrypted to the recipient's ephemeral X25519 key from round 0 and published through the BBSC, in calldata or on IPFS with its hash on chain.
-- Anyone can record these payloads today. Once a cryptographically relevant quantum computer exists, X25519 falls, the payloads open, and the attacker can rebuild the DSK. That decrypts every ballot of the attempt, and ballots stay public forever (ADR-0042).
+- Anyone can record these payloads today. Once a cryptographically relevant quantum computer exists, X25519 falls, the payloads open, and the attacker can rebuild the DSK. That decrypts every ballot of the attempt, and ballots stay public forever ([BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability)).
 - §5 already says there is no everlasting privacy against someone who later obtains *t* shares. This path needs no share at all, only the public record.
 
-**Why current mitigations miss it.** Destroying shares (ADR-0045, ADR-0019) deletes the shares, but not the public transcript that encodes them.
+**Why current mitigations miss it.** Destroying shares ([BA-07](../adr/Base_Architecture.md#ba-07-core-api-key-share), [BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent)) deletes the shares, but not the public transcript that encodes them.
 
 **Options.**
 1. **(Recommended) Hybrid post-quantum key encapsulation for DKG payloads.**
@@ -94,7 +96,7 @@ The design gives no such derivation, and its security model lists only the prope
 |---|---|---|
 | Medium | Speculative | research, doc |
 
-**Affected:** S1; [ADR-0031](../adr/0031-zk-compute-load-verify.md); [data formats](../protocols/data-formats.md) (proofs on chain); [security model §5](../security-model.md#5-limitations-and-non-goals).
+**Affected:** S1; [BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets); [data formats](../protocols/data-formats.md) (proofs on chain); [security model §5](../security-model.md#5-limitations-and-non-goals).
 
 **Finding.**
 - Ballot proofs are stored on chain next to the ballots.
@@ -134,7 +136,7 @@ The design gives no such derivation, and its security model lists only the prope
 |---|---|---|
 | Low | Confirmed | client, doc |
 
-**Affected:** [key generation §4](../protocols/key-generation.md#4-message-transport) (round 0); [ADR-0034](../adr/0034-authorities-approve-verifiers.md); [ADR-0014](../adr/0014-interface-driven-governance.md); [ADR-0020](../adr/0020-eligibility-root-publish-only.md). Paper: *Election Initialization* ("Authorities set the Parameters $\mathcal{P}$").
+**Affected:** [key generation §4](../protocols/key-generation.md#4-message-transport) (round 0); [BA-21](../adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters); [BA-15](../adr/Base_Architecture.md#ba-15-election-attempts-and-transitions); [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility). Paper: *Election Initialization* ("Authorities set the Parameters $\mathcal{P}$").
 
 **Finding.**
 - In the paper the authorities set $\mathcal{P}$. In the design the Interface sets it and Core-API deploys it.
@@ -144,9 +146,9 @@ The design gives no such derivation, and its security model lists only the prope
 **Options.**
 1. **(Recommended)**
    - The agent decodes $\mathcal{P}$ from the BBSC configuration and shows it, and the round-0 message signs its hash.
-   - An authority that disagrees does not join, and the DKG aborts ([ADR-0038](../adr/0038-dkg-abort-ends-attempt.md)).
-   - The eligibility list stays out, so ADR-0020 is unchanged.
-   - *Refines ADR-0034.*
+   - An authority that disagrees does not join, and the DKG aborts ([BA-15](../adr/Base_Architecture.md#ba-15-election-attempts-and-transitions)).
+   - The eligibility list stays out, so [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility) is unchanged.
+   - *Refines [BA-21](../adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters).*
 2. **No change.** Taking part counts as acceptance.
 
 ### D5 Censorship by the relay leaves no evidence
@@ -168,7 +170,7 @@ The design gives no such derivation, and its security model lists only the prope
    - The client keeps the receipt with the payload hash.
    - A receipt for a ballot that is still missing after the end time is public evidence of censorship.
    - A refused receipt tells the client at once to use another bundler.
-   - *New ADR; refines ADR-0055.*
+   - *New ADR; refines [BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability).*
 2. **No change.**
 
 ### D6 Passkeys bind a voter to one Interface
@@ -177,12 +179,12 @@ The design gives no such derivation, and its security model lists only the prope
 |---|---|---|
 | Medium | Confirmed | doc, client |
 
-**Affected:** T21, T9; [ADR-0010](../adr/0010-signature-schemes-p256-and-secp256k1.md); [ADR-0021](../adr/0021-credential-lifecycle.md); [wasm/Design.md §4](../../wasm/Design.md#4-module-signing); [eligibility §2](../protocols/eligibility.md#2-registration-state-ready); [client obligations §3](../protocols/client-obligations.md#3-registration-and-the-identity-mapping). Paper: *Rayshomar: Gluing Everything Together* ("an eligible voter could vote directly by Core or any Interface").
+**Affected:** T21, T9; [BA-12](../adr/Base_Architecture.md#ba-12-signature-schemes); [BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle); [wasm/Design.md §4](../../wasm/Design.md#4-module-signing); [eligibility §2](../protocols/eligibility.md#2-registration-state-ready); [client obligations §3](../protocols/client-obligations.md#3-registration-and-the-identity-mapping). Paper: *Rayshomar: Gluing Everything Together* ("an eligible voter could vote directly by Core or any Interface").
 
 **Finding.**
 - A WebAuthn credential is scoped to a relying-party ID, which is a domain. A synced platform passkey created on one Interface's domain works only there, and on origins that domain explicitly lists as related.
 - Another Interface, a third-party client or `rayshomar-cli` cannot sign with it. A roaming security key used through CTAP2 is not bound this way, but the design recommends synced passkeys.
-- Credentials cannot be replaced after Starting ([ADR-0021](../adr/0021-credential-lifecycle.md)).
+- Credentials cannot be replaced after Starting ([BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle)).
 - So a voter who registered with an Interface's passkey can vote only through that Interface's page. That is exactly the dependence T21's mitigation ("use the open-source CLI instead") is meant to let them avoid.
 
 **Options.**
@@ -200,7 +202,7 @@ The design gives no such derivation, and its security model lists only the prope
 |---|---|---|
 | Low | Confirmed | doc |
 
-**Affected:** [ADR-0044](../adr/0044-signed-release-manifest.md) (**Proposed:** "signed by a threshold of maintainer keys"); S9; T30; [overview §1](../overview.md#1-what-is-rayshomar) and [§6](../overview.md#6-actors-and-roles). Paper: *Neutrality*; *Rayshomar: Gluing Everything Together* ("who should lead this?").
+**Affected:** [BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest) (**Proposed:** "signed by a threshold of maintainer keys"); S9; T30; [overview §1](../overview.md#1-what-is-rayshomar) and [§6](../overview.md#6-actors-and-roles). Paper: *Neutrality*; *Rayshomar: Gluing Everything Together* ("who should lead this?").
 
 **Finding.**
 - The paper asks who leads an open-source Core, and requires the maintaining organization to stay neutral.
@@ -211,7 +213,7 @@ The design gives no such derivation, and its security model lists only the prope
 1. **(Recommended)**
    - Record neutrality as a governance goal in the overview.
    - **Proposed:** the manifest's signer threshold includes at least one signer independent of the Core operator, for example an external auditor.
-   - *Refines ADR-0044.*
+   - *Refines [BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest).*
 2. **Open question only:** a ❓ on governance.
 3. **Out of scope.**
 
@@ -221,7 +223,7 @@ The design gives no such derivation, and its security model lists only the prope
 |---|---|---|
 | Info | Confirmed | research, doc |
 
-**Affected:** S4, S7, S8; T19; [ADR-0018](../adr/0018-tally-attestations-before-decryption.md), [ADR-0033](../adr/0033-attestations-re-verify-every-ballot.md), [ADR-0037](../adr/0037-core-partial-first-attested-results.md). Paper: $\mathcal{S}_2$ step 2; *Voting process* and *Tally process* of $\mathcal{S}_R$.
+**Affected:** S4, S7, S8; T19; [BA-22](../adr/Base_Architecture.md#ba-22-tally-attestations), [BA-23](../adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results). Paper: $\mathcal{S}_2$ step 2; *Voting process* and *Tally process* of $\mathcal{S}_R$.
 
 **Finding.**
 - The paper's bulletin board itself runs `VerifyBallot`, `VerifyPartialDecrypt` and `Combine`, so an invalid ballot or partial never enters the record.
@@ -244,7 +246,7 @@ The design gives no such derivation, and its security model lists only the prope
 |---|---|---|
 | Low | Confirmed | client, doc |
 
-**Affected:** [client obligations](../protocols/client-obligations.md); [ADR-0055](../adr/0055-client-obligations-and-mapping-retention.md). Paper: *Rayshomar: Gluing Everything Together* ("Interfaces should obey some measures to be allowed as valid interfaces").
+**Affected:** [client obligations](../protocols/client-obligations.md); [BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability). Paper: *Rayshomar: Gluing Everything Together* ("Interfaces should obey some measures to be allowed as valid interfaces").
 
 **Options.**
 1. **(Recommended) An open conformance test suite in Core.**
@@ -267,7 +269,7 @@ The design gives no such derivation, and its security model lists only the prope
 - They don't ask clients to let voters supply their own endpoint.
 
 **Options.**
-1. **(Recommended)** Clients SHOULD let voters set their own RPC endpoint for the inclusion check, and their own bundler where the paymaster's sponsorship allows it. *Refines ADR-0055.*
+1. **(Recommended)** Clients SHOULD let voters set their own RPC endpoint for the inclusion check, and their own bundler where the paymaster's sponsorship allows it. *Refines [BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability).*
 2. **The same, as a MUST.**
 3. **No change.**
 
@@ -277,12 +279,12 @@ The design gives no such derivation, and its security model lists only the prope
 |---|---|---|
 | Info | Confirmed | doc |
 
-**Affected:** S4, S5; [ADR-0004](../adr/0004-homomorphic-ballot-sanitization.md); [ballot types §1](../protocols/ballot-types.md#1-the-ballot-type-framework). Paper: *Zero Knowledge Proofs*, notation of `Encrypt`.
+**Affected:** S4, S5; [BA-04](../adr/Base_Architecture.md#ba-04-homomorphic-sanitization); [ballot types §1](../protocols/ballot-types.md#1-the-ballot-type-framework). Paper: *Zero Knowledge Proofs*, notation of `Encrypt`.
 
 **Finding.**
 - In the paper, $\pi_i$ proves $\mathbf{v}_i \in \Omega$, and an invalid ballot is rejected when submitted.
 - In the design, the proof covers only well-formedness and metadata binding. $\Omega$ is enforced by sanitization, so an invalid ballot counts as zero and nobody learns it, the voter included.
-- ADR-0004 considered a custom ZK circuit (its option 3) and rejected it, because no available proof system covers TFHE encryption.
+- [BA-04](../adr/Base_Architecture.md#ba-04-homomorphic-sanitization) considered a custom ZK circuit (its option 3) and rejected it, because no available proof system covers TFHE encryption.
 - The consequences are already recorded ([2026-10-11 review UX-05](2026-10-11-security-ux-review.md#ux-05-silent-zeroing-puts-the-burden-on-every-client), [client obligations §2](../protocols/client-obligations.md#2-ballot-validation)).
 
 **Options.**
@@ -298,7 +300,7 @@ The paper does not say which side, Core or the Interface, must deliver each prop
 |---|---|---|
 | Eligibility | Shared: the Interface decides who is eligible; Core enforces it | S2 |
 | Privacy | Core, plus the voting client for its voter's own ballot (T21) | S1 |
-| Coercion-resistance | Core (protocol), Interface (voter guidance) | T10, [ADR-0046](../adr/0046-revoting-coercion-limits.md); not provided |
+| Coercion-resistance | Core (protocol), Interface (voter guidance) | T10, [BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap); not provided |
 | Ballot Validity | Core | S4, S5 |
 | Integrity | Core and the chain | S6 |
 | Uniqueness | Core, per credential; the Interface, one credential per person | S3 |
@@ -314,9 +316,9 @@ The paper does not say which side, Core or the Interface, must deliver each prop
 | Robustness | Everyone | The threat model as a whole |
 | Accountability | Core | Implicit: party-bound calls, named verifiers (D5) |
 | Availability | Core, the Interface and the chain | S12 |
-| Accessibility | **The Interface**; Core contributes the aided payment mode and device targets ([ADR-0048](../adr/0048-performance-targets-before-v1.md)) | — |
-| Generality | Core | [ADR-0007](../adr/0007-extensible-ballot-type-registry.md), [ADR-0025](../adr/0025-v1-ballot-feature-scope.md) |
-| Cost-Effectiveness | Core and the Interface | [ADR-0048](../adr/0048-performance-targets-before-v1.md), the fee estimate, the L2 default |
+| Accessibility | **The Interface**; Core contributes the aided payment mode and device targets ([BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets)) | — |
+| Generality | Core | [BA-05](../adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width) |
+| Cost-Effectiveness | Core and the Interface | [BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets), the fee estimate, the L2 default |
 
 ### 4.2 Same property, same name
 
@@ -345,12 +347,12 @@ The paper's *Privacy* is stronger than S1: "secret under any circumstances" incl
 | A1 | Fairness | **Integrate** as a security property, with its two leftovers (D3). |
 | A2 | Accountability | **Integrate:** misbehavior that breaks S2–S8 can be detected from public data and attributed to a party, because every action that affects the outcome is a signed on-chain transaction of a named party. Known gaps: T6 (undetectable stuffing), T21 (the voting page), relay censorship (until D5), DKG blame (depends on the backend). |
 | A3 | Byzantine Resilience | **Integrate** as **Fault tolerance (Byzantine resilience)**, with three bounds: privacy against fewer than *t* corrupt key holders; correctness against any number of them (proofs and recomputation); liveness only with all *n* in the DKG and at least *t* at Finishing. |
-| A4 | Coercion-resistance | **Integrate as a row marked "Not provided"** (re-voting resists only weakly, ADR-0046), so the gap shows in the table and not only in §5. |
+| A4 | Coercion-resistance | **Integrate as a row marked "Not provided"** (re-voting resists only weakly, [BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)), so the gap shows in the table and not only in §5. |
 | A5 | Neutrality | **A governance goal, not a security property** (D7). Marked in the paper. |
 | A6 | Robustness | **Exclude** as a single property: it is the threat model as a whole. In the paper's reference [6], "robustness" means tolerating faulty authorities, which is A3. Marked in the paper. |
-| A7 | Accessibility | **Exclude from Core:** the Interface is responsible. Core contributes the aided payment mode and device targets (ADR-0048). Marked in the paper. |
-| A8 | Generality | **A design goal** in the overview (ballot-type registry, ADR-0007), not a security property. |
-| A9 | Cost-Effectiveness | **A design goal** in the overview (ADR-0048, the fee estimate, the L2 default), not a security property. |
+| A7 | Accessibility | **Exclude from Core:** the Interface is responsible. Core contributes the aided payment mode and device targets ([BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets)). Marked in the paper. |
+| A8 | Generality | **A design goal** in the overview (ballot-type registry, [BA-05](../adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width)), not a security property. |
+| A9 | Cost-Effectiveness | **A design goal** in the overview ([BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets), the fee estimate, the L2 default), not a security property. |
 
 ### 4.5 Only in the design
 
@@ -367,7 +369,7 @@ These properties of the design are missing from the paper's catalog. Callout C3 
 
 ## 5. Notation (decided)
 
-Settled in [ADR-0059](../adr/0059-foundations-paper-properties-and-notation.md); the reference table is [overview §12.4](../overview.md#124-notation).
+Settled in [BA-03](../adr/Base_Architecture.md#ba-03-paper-properties-and-notation); the reference table is [overview §12.4](../overview.md#124-notation).
 
 ### 5.1 Mapping
 
@@ -388,7 +390,7 @@ Settled in [ADR-0059](../adr/0059-foundations-paper-properties-and-notation.md);
 | Clash | Resolution |
 |---|---|
 | *i*: voter in the paper, key holder in the design | Voters keep *i*; key holders take *k*, as authorities do in the paper |
-| *k*: authority index in the paper, attestation count in the design | The attestation count becomes *q*. ADRs 0001–0058 keep *k* |
+| *k*: authority index in the paper, attestation count in the design | The attestation count becomes *q*, in the base architecture too |
 | $\pi_i$: ballot proof in the paper, decryption proof in the design | Decryption proof $\pi_k^{\text{dec}}$ |
 | `T`: cipher tally, and threats T1–T32 | $\mathbf{c}_{\text{tally}}$ |
 | Ballot types used *n* for candidates, *k* for bit widths | $J$ and $j$ for candidates, *ℓ* for bit widths, *ρ* for rank positions |
@@ -450,23 +452,23 @@ These are for the author to fix in the source if wanted. The copy in `docs/` sta
 
 | Item | Decision | Recorded in |
 |---|---|---|
-| Place of the paper | `docs/foundations.md`; the text is never edited, approved callouts are added | [ADR-0059](../adr/0059-foundations-paper-properties-and-notation.md) |
-| Notation | The paper's indices; *q* for the attestation count; key holders indexed by *k* | [ADR-0059](../adr/0059-foundations-paper-properties-and-notation.md), [overview §12.4](../overview.md#124-notation) |
-| Property names (§4.3) | As recommended | [ADR-0059](../adr/0059-foundations-paper-properties-and-notation.md), [security model §3](../security-model.md#3-security-properties) |
+| Place of the paper | `docs/foundations.md`; the text is never edited, approved callouts are added | [BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) |
+| Notation | The paper's indices; *q* for the attestation count; key holders indexed by *k* | [BA-03](../adr/Base_Architecture.md#ba-03-paper-properties-and-notation), [overview §12.4](../overview.md#124-notation) |
+| Property names (§4.3) | As recommended | [BA-03](../adr/Base_Architecture.md#ba-03-paper-properties-and-notation), [security model §3](../security-model.md#3-security-properties) |
 | This review | Kept in `docs/reviews/` | — |
-| D1 | Option 3: research item; threat T33 stated | ❓ in [key generation §8](../protocols/key-generation.md#8-open-questions), [ADR-0060](../adr/0060-properties-and-limits-from-the-paper.md), security model T33 |
-| D2 | Option 1: ❓ on statistical zero-knowledge; post-quantum status of every published object | [ADR-0060](../adr/0060-properties-and-limits-from-the-paper.md), [security model §5.1](../security-model.md#51-post-quantum-status-of-published-data) |
-| D3, A1 | Option 1: Fairness becomes S13, with its leftovers | [ADR-0060](../adr/0060-properties-and-limits-from-the-paper.md) |
-| D4 | Option 1: the agent shows $\mathcal{P}$, round 0 signs `config_hash` | [ADR-0061](../adr/0061-authorities-approve-the-election-parameters.md) |
-| D5 | Option 1: signed submission receipts | [ADR-0062](../adr/0062-signed-submission-receipts.md) |
-| D6 | Options 1 and 2: the limit is documented; a backup credential per leaf is a research item | [ADR-0063](../adr/0063-client-portability-and-conformance.md) |
-| D7 | Option 2: open question; neutrality stated as a governance goal (A5) | ❓ in [overview §1.1](../overview.md#11-goals-beyond-security), [ADR-0060](../adr/0060-properties-and-limits-from-the-paper.md) |
-| D8 | Option 1: the trade-off is stated; succinct on-chain verification is a research item | [ADR-0060](../adr/0060-properties-and-limits-from-the-paper.md), [security model §5](../security-model.md#5-limitations-and-non-goals) |
-| D9 | Options 1 and 2: a conformance suite, and optional allowed origins per election (details **Proposed**; raw-key and wallet credentials unaffected) | [ADR-0063](../adr/0063-client-portability-and-conformance.md) |
-| D10 | Option 1: clients SHOULD let voters set their own endpoints | [ADR-0063](../adr/0063-client-portability-and-conformance.md) |
+| D1 | Option 3: research item; threat T33 stated | ❓ in [key generation §8](../protocols/key-generation.md#8-open-questions), [BA-03](../adr/Base_Architecture.md#ba-03-paper-properties-and-notation), security model T33 |
+| D2 | Option 1: ❓ on statistical zero-knowledge; post-quantum status of every published object | [BA-03](../adr/Base_Architecture.md#ba-03-paper-properties-and-notation), [security model §5.1](../security-model.md#51-post-quantum-status-of-published-data) |
+| D3, A1 | Option 1: Fairness becomes S13, with its leftovers | [BA-03](../adr/Base_Architecture.md#ba-03-paper-properties-and-notation) |
+| D4 | Option 1: the agent shows $\mathcal{P}$, round 0 signs `config_hash` | [BA-21](../adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters) |
+| D5 | Option 1: signed submission receipts | [BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability) |
+| D6 | Options 1 and 2: the limit is documented; a backup credential per leaf is a research item | [BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability) |
+| D7 | Option 2: open question; neutrality stated as a governance goal (A5) | ❓ in [overview §1.1](../overview.md#11-goals-beyond-security), [BA-03](../adr/Base_Architecture.md#ba-03-paper-properties-and-notation) |
+| D8 | Option 1: the trade-off is stated; succinct on-chain verification is a research item | [BA-03](../adr/Base_Architecture.md#ba-03-paper-properties-and-notation), [security model §5](../security-model.md#5-limitations-and-non-goals) |
+| D9 | Options 1 and 2: a conformance suite, and optional allowed origins per election (details **Proposed**; raw-key and wallet credentials unaffected) | [BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability) |
+| D10 | Option 1: clients SHOULD let voters set their own endpoints | [BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability) |
 | D11 | Option 1: a callout only | C6 |
-| A2–A4 | As recommended: S14 Accountability, S15 Fault tolerance, S16 Coercion resistance (not provided) | [ADR-0060](../adr/0060-properties-and-limits-from-the-paper.md) |
-| A5–A9 | As recommended: neutrality a governance goal; generality and cost-effectiveness design goals; robustness and accessibility not Core properties | [ADR-0060](../adr/0060-properties-and-limits-from-the-paper.md), [overview §1.1](../overview.md#11-goals-beyond-security) |
+| A2–A4 | As recommended: S14 Accountability, S15 Fault tolerance, S16 Coercion resistance (not provided) | [BA-03](../adr/Base_Architecture.md#ba-03-paper-properties-and-notation) |
+| A5–A9 | As recommended: neutrality a governance goal; generality and cost-effectiveness design goals; robustness and accessibility not Core properties | [BA-03](../adr/Base_Architecture.md#ba-03-paper-properties-and-notation), [overview §1.1](../overview.md#11-goals-beyond-security) |
 | C0–C17 | Approved and inserted | [foundations.md](../foundations.md) |
 
 Every item of this report now has a decision. What remains open is marked ❓ or **Proposed** in the ADRs.
