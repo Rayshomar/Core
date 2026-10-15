@@ -2,7 +2,7 @@
 
 How to run the development database and manage its schema. **Design:** [Design.md](Design.md) explains every table and column.
 
-> The schema loaded today is the **legacy** [`init.sql`](init.sql). The target schema in [Design.md](Design.md) will arrive as sqlx migrations in `db/migrations/`.
+> There is no schema yet: the legacy `init.sql` was removed with the prototype ([Design.md §7](Design.md#7-legacy-schema)). The target schema in [Design.md](Design.md) will arrive as sqlx migrations in `db/migrations/`.
 
 ## 1. Start the local stack
 
@@ -21,12 +21,7 @@ Data is kept in `db/data/` (git-ignored).
 
 ## 2. Schema
 
-**Today (legacy):**
-```bash
-psql -h 127.0.0.1 -p 5432 -U parsa -d crypto_db -f init.sql
-```
-
-**Target (migrations, once they exist):**
+Migrations, once they exist:
 ```bash
 cargo install sqlx-cli --no-default-features --features rustls,postgres
 export DATABASE_URL=postgresql://parsa:parsa@127.0.0.1:5432/crypto_db

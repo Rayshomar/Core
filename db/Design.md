@@ -1,6 +1,6 @@
 # Core DB — Design
 
-> **Status:** 📐 Designed. The existing `init.sql` is the **legacy** prototype schema (§7). · **Scope:** Core-API's PostgreSQL schema, the life cycle of its rows, retention and migrations · **Last updated:** 2026-10-12
+> **Status:** 📐 Designed. The legacy prototype schema was removed (§7). · **Scope:** Core-API's PostgreSQL schema, the life cycle of its rows, retention and migrations · **Last updated:** 2026-10-15
 >
 > Read [docs/overview.md](../docs/overview.md) first. Once migrations exist they become the reference: every table and column carries a SQL `COMMENT ON` matching this document, and this document is updated in the same merge request as the migration.
 
@@ -493,7 +493,7 @@ Every transition also appends to `state_transition`.
 - A migration that changes a table MUST update this document in the same merge request.
 
 ## 7. Legacy schema
-[`init.sql`](init.sql) is the prototype's schema. Its `election` table holds the full `secret_key`; that is incompatible with [P3](../docs/overview.md#10-design-principles) and is not carried over. `init.sql` stays only for the legacy prototype and integration test, and will be removed when the first migration lands.
+The prototype's schema (`init.sql`) was removed with the legacy prototype on 2026-10-15 ([src/Design.md §12](../src/Design.md#12-legacy-prototype-in-src)). Its `election` table held the full `secret_key`, which is incompatible with [P3](../docs/overview.md#10-design-principles); nothing from it is carried over. Until the first migration lands, the development database has no schema.
 
 ## 8. Open questions
 Deferred to implementation:

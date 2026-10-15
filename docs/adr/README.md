@@ -20,10 +20,10 @@ Each behavior in the docs cites the BA section or the ADR that decided it.
 - **Workflow:**
   1. Open an issue.
   2. Copy the template with the next number, status `Proposed`.
-  3. Open a merge request with the ADR and the doc changes it implies, including the status line of every BA section or ADR it changes.
+  3. Open a merge request with the ADR and the doc changes it implies, including the status line of every BA section or ADR it changes. Fill in the ADR's *Implementation impact* section, and set the markers of built parts it invalidates to `📐 since ADR-NNNN` ([BA-01](Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
   4. Discuss in the MR.
   5. The decider sets `Accepted` (with the date) or `Rejected`, and the MR is merged.
-  6. Implementation MRs cite the BA section or ADR number.
+  6. The planner turns the *Implementation impact* section into issues. Implementation MRs cite the BA section or ADR number and the requirement IDs they implement.
 - The design docs describe the *current* design; the base architecture and the ADRs record *why*.
 
 ## Index

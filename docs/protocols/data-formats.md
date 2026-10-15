@@ -21,7 +21,7 @@ TFHE objects (EK, EvK, CRS, ballot lists, cipher tally, DSK shares) MUST be seri
 
 Requirements:
 - Core-API and the CLI MUST deserialize every TFHE object received from outside with a size limit, and every ballot with conformance parameters derived from the ballot type ([ballot types](ballot-types.md)).
-- The raw `bincode` serialization used by the legacy prototype (`src/crypto.rs`) MUST NOT be used for new data.
+- The raw `bincode` serialization used by the removed legacy prototype ([src/Design.md §12](../../src/Design.md#12-legacy-prototype-in-src)) MUST NOT be used for new data.
 - Concrete size limits per object type are set during implementation, once parameters are fixed and sizes measured.
 
 ## 3. Hashing and domain separation

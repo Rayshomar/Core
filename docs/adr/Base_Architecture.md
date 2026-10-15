@@ -50,7 +50,7 @@
 ## BA-01: Decision records and documentation
 
 - **Status:** Accepted
-- **Date:** 2026-10-13
+- **Date:** 2026-10-13; point 4 added 2026-10-15 by the project owner, as an update of this section rather than a new ADR
 - **Deciders:** Rayshomar-Core maintainers
 - **Former ADRs:** 0001, 0002, 0059 (where the paper lives; notation in ADRs)
 
@@ -82,6 +82,12 @@ The design phase produced 63 ADRs in two days, many amending or refining earlier
    - Each behavior in the docs points to the BA section or the later ADR that decided it.
    - The [README](README.md) indexes the base sections and every later ADR.
 3. **Notation.** This file uses the paper's notation ([BA-03](#ba-03-paper-properties-and-notation)) throughout, so no translation of older letters is needed.
+4. **From design to code.** The docs describe the target; code and tests show what is built. The gap between them is kept visible as follows:
+   - **Requirement IDs.** Every testable normative statement (MUST, MUST NOT, SHOULD, SHOULD NOT) in `docs/protocols/` and `docs/security-model.md` starts with a stable ID in bold brackets, such as **[BS-07]**. The prefix names the document: `BT` ballot types, `BS` ballot submission, `EL` eligibility, `KG` key generation, `TD` threshold decryption, `DF` data formats, `CO` client obligations, `SM` security model. Numbers are never reused or renumbered. A requirement that a later ADR removes stays in place, struck through, with the ADR cited. Design docs cite these IDs, and so do code (rustdoc, NatSpec, SQL comments) and tests, always in the form `[BS-07]`, so one search finds the spec, the implementation and its tests.
+   - **Status markers mean merged state.** ✅ Implemented: on `main`, with tests that cite the section's requirement IDs. 🚧 Partly implemented: on `main`, but not all of it. 📐 Designed: not implemented, or the code no longer matches since an ADR, written `📐 since ADR-NNNN`. ❓ Open question. Who is working on what is recorded in GitLab issues and merge requests, never in the docs.
+   - **Who changes markers.** The merge request that implements a change updates its markers together with the code. The merge request of an ADR sets the markers of the built parts it invalidates back to 📐. Reviewers check both. A CI check of requirement-ID coverage (**Proposed**) will verify that every ID cited in code exists in the docs and that every ✅ section's IDs are cited by tests.
+   - **Implementation impact.** Every ADR has an *Implementation impact* section ([template](0000-template.md)) that names the affected docs and requirement IDs, the built code that no longer matches, the migration of existing state, the criticality and the order. The planner turns it into issues without having to reconstruct the delta from the code.
+   - **Conformance tests first for security-critical work.** For security-critical requirements (crypto, signature checks, access control, untrusted deserialization, key storage), the tests are written in their own issue and merge request, before the implementation and by a different session. That merge request adds the tests, citing the requirement IDs, with the minimal interface stubs they need to compile, and keeps them disabled until the implementation lands (`#[ignore = "pending #<issue>"]` in Rust, `vm.skip(true)` with the same note in Solidity), so `main` stays green. The implementation's merge request may only remove those markers; any other change to the conformance tests goes back to the planner.
 
 ### Consequences
 
@@ -89,9 +95,12 @@ The design phase produced 63 ADRs in two days, many amending or refining earlier
   - Each kind of question has one obvious place to look, and facts are not duplicated once code exists.
   - Decisions are traceable and reviewable in merge requests.
   - The design phase's decisions read in one place, in their final form.
+  - What is built, what is pending and what an ADR invalidated can be read from the docs and checked by a search for requirement IDs, without reading the code.
+  - Security-critical code is checked against tests derived from the spec, not against tests written by the same session to confirm its own reading.
 - **Negative:**
   - A small writing overhead per decision, and more files to keep in sync; `CLAUDE.md` lists which doc to update when each part changes.
   - How a base decision evolved is visible only in git history and in the reviews.
+  - Requirement IDs must be assigned to every new normative statement, and each security-critical feature takes two merge requests.
 
 ### Related
 

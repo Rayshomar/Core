@@ -1,8 +1,8 @@
 # Rayshomar-Core — Overview
 
-> **Status:** 📐 Designed (design phase; the code in `src/` is a legacy prototype) · **Scope:** the whole repository · **Last updated:** 2026-10-12
+> **Status:** 📐 Designed (implementation starting; `src/` holds a Core-API skeleton) · **Scope:** the whole repository · **Last updated:** 2026-10-15
 >
-> Status legend used across all docs: ✅ Implemented · 🚧 In progress · 📐 Designed · ❓ Open question. Ideas that are not yet confirmed are labelled **Proposed**.
+> Status legend used across all docs, describing what is merged on `main`: ✅ Implemented · 🚧 Partly implemented · 📐 Designed (or `📐 since ADR-NNNN`: built code no longer matches) · ❓ Open question. Ideas that are not yet confirmed are labelled **Proposed**.
 
 This is the entry point to the Rayshomar-Core documentation. It explains what Rayshomar and Rayshomar-Core are, how Core works with the proprietary Interface, what the parts of this repository do, and how an election moves through its life cycle. Every abbreviation is defined in [§12 Notation and glossary](#12-notation-and-glossary).
 
@@ -146,7 +146,7 @@ In **no-chain mode**, which is for development and tests only, the EVM box is re
 |---|---|---|---|---|
 | WASM modules | [`wasm/`](../wasm/) | Client-side cryptography run on participants' devices: in the browser for voters, natively in the key-holder agent for authorities | [wasm/Design.md](../wasm/Design.md) | 📐 |
 | Smart contracts | [`contracts/`](../contracts/) | On-chain bulletin board, accounts, paymaster and deployer | [contracts/Design.md](../contracts/Design.md) | 📐 |
-| Core-API | [`src/`](../src/) | Orchestrates elections, talks to chains, verifies and tallies | [src/Design.md](../src/Design.md) | 📐 (legacy prototype in place) |
+| Core-API | [`src/`](../src/) | Orchestrates elections, talks to chains, verifies and tallies | [src/Design.md](../src/Design.md) | 📐 (skeleton only) |
 | Core DB | [`db/`](../db/) | Election state, staging, internal job state | [db/Design.md](../db/Design.md) | 📐 |
 | CLI | `cli/` ([BA-25](adr/Base_Architecture.md#ba-25-native-cli-and-repository-layout)) | Native tool for direct participation, the authorities' key-holder agent ([BA-08](adr/Base_Architecture.md#ba-08-native-key-holder-agent)), testing, verification and attestation | [wasm/Design.md](../wasm/Design.md#9-local-use-rayshomar-cli) | 📐 |
 | Protocol specs | [`docs/protocols/`](protocols/) | Cross-cutting protocol definitions shared by all parts | see [doc map](#13-documentation-map-and-conventions) | 📐 |
@@ -539,7 +539,8 @@ Symbols are written as LaTeX math (`$…$`); Mermaid diagrams use plain text suc
 ### 13.2 Conventions
 - **Kinds of documentation.** *Explanation* lives in `docs/` and `*/Design.md`. *Reference* lives in the code: utoipa annotations → Swagger at `/docs`, rustdoc (which flows into the wasm-bindgen `.d.ts` files), Solidity NatSpec (→ `forge doc`), and SQL `COMMENT ON`. *How-to* lives in the `README.md` files.
 - **Single source of truth.** While a part is 📐, its design doc is the spec. Once it is ✅, the doc links to the code instead of repeating signatures.
-- **Status markers** (✅ 🚧 📐 ❓) on every part and section; **Proposed** marks ideas that are not yet confirmed.
+- **Status markers** (✅ 🚧 📐 ❓) on every part and section, describing what is merged on `main`, never who is working on it; **Proposed** marks ideas that are not yet confirmed ([BA-01](adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
+- **Requirement IDs.** Every testable normative statement in `docs/protocols/` and `docs/security-model.md` starts with a stable ID such as **[BS-07]**, which design docs, code and tests cite (BA-01 point 4).
 - **Normative words.** MUST, SHOULD and MAY ([RFC 2119](https://www.rfc-editor.org/rfc/rfc2119)) are used only in `docs/protocols/` and `docs/security-model.md`.
 - **Diagrams** are Mermaid, so they render on GitLab and in editors and can be reviewed in diffs.
 - **Decisions.** Each behavior cites the base-architecture section (BA-nn) or the later ADR that decided it. A change to anything either decided needs a new ADR that amends or supersedes it ([BA-01](adr/Base_Architecture.md#ba-01-decision-records-and-documentation)).

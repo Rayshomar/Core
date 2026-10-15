@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Rayshomar-Core is the open-source cryptography and blockchain core of **Rayshomar**, an online voting system. Ballots are encrypted on the voter's device with TFHE (Zama's TFHE-rs) along with a ZK proof, posted to a blockchain bulletin board, and counted homomorphically. Only the tally is decrypted, by a threshold of key holders. The proprietary **Interface** (React apps, .NET Main API) uses Core; Core never depends on the Interface.
 
-**Status: design phase.** The design is documented in `docs/`. The code in `src/` is a **legacy prototype** (server-side FHE: it stores the full `ClientKey` and decrypts validity checks) that contradicts the design and will be replaced. Contracts and WASM modules are not implemented yet (only Foundry's `Counter` boilerplate exists).
+**Status: implementation starting.** The design is documented in `docs/`. `src/` holds only a Core-API skeleton (axum server, Swagger UI, PostgreSQL pool, a `/health` endpoint). The legacy server-side-FHE prototype was removed; what is worth reusing from it is listed in `src/Design.md` §12. Contracts and WASM modules are not implemented yet (only Foundry's `Counter` boilerplate exists).
 
 Start any design or implementation task by reading `docs/overview.md`, which also holds the glossary (BBSC, SAC, PSC, DSC, SPK/SSK, DSK, EK, EvK, CRS, …). Why each decision was made is in `docs/adr/Base_Architecture.md` (sections BA-01–BA-27) and in later ADRs.
 
@@ -42,7 +42,9 @@ Election states: `Ready → Starting → InProgress → Stopped → Finishing �
 
 - `docs/overview.md`: big picture, life cycle, glossary. `docs/foundations.md`: the owner's academic paper (election model, ideal properties, why each building block); **never edit its text or references**, only add approved `> [!NOTE] Current design` callouts after the text they update (BA-01). `docs/security-model.md`: trust, threats T1–T32, properties S1–S16 linked to the paper's. `docs/adr/`: decisions. `docs/adr/Base_Architecture.md` holds the design phase's decisions compacted into sections BA-01–BA-27 (former ADRs 0001–0063, mapped in its last table); later decisions are ADR files from 0064 on. How they are used: `docs/adr/README.md`; a new decision is a new ADR, never an edit of an accepted BA section or ADR. Docs cite a behavior's BA section or ADR. `docs/reviews/`: design reviews whose finding IDs (`SEC-nn`, …) the decisions cite. `docs/protocols/`: cross-cutting specs (ballot types, eligibility, ballot submission, key generation, threshold decryption, data formats, client obligations). `*/Design.md`: per-part design. `*/README.md`: build/run/test how-to. `docs/reference/tfhe-rs/`: copies of upstream TFHE-rs pages.
 - Explanation lives in docs. **Reference lives in code**: utoipa → Swagger (`/docs`), rustdoc (→ wasm-bindgen `.d.ts`), Solidity NatSpec (→ `forge doc`), SQL `COMMENT ON`. Don't duplicate signatures in docs once code exists; link instead.
-- Status markers: ✅ Implemented · 🚧 In progress · 📐 Designed · ❓ Open question; **Proposed** = not yet confirmed. Keep them accurate when implementing.
+- Status markers describe what is merged on `main` (BA-01 point 4): ✅ Implemented (with tests citing the section's requirement IDs) · 🚧 Partly implemented · 📐 Designed, or `📐 since ADR-NNNN` when built code no longer matches · ❓ Open question; **Proposed** = not yet confirmed. Update them in the same MR as the code. Never record who is working on something in the docs; that lives in GitLab.
+- **Requirement IDs** (BA-01 point 4): every testable MUST / SHOULD (and their NOT forms) in `docs/protocols/` and `docs/security-model.md` starts with a bold ID: `BT` ballot types, `BS` ballot submission, `EL` eligibility, `KG` key generation, `TD` threshold decryption, `DF` data formats, `CO` client obligations, `SM` security model (e.g. **[BS-07]**). IDs are never reused or renumbered; a removed requirement stays struck through with the ADR that removed it. Code and tests cite them as `[BS-07]` in rustdoc, NatSpec, SQL comments and test doc comments.
+- **Security-critical work is test-first** (BA-01 point 4): conformance tests land in their own MR first, disabled with `#[ignore = "pending #<issue>"]` / `vm.skip(true)`. The implementation MR may only remove those markers; any other change to conformance tests needs the planner.
 - Notation follows the paper (overview §12.4, BA-03): voters $V_i$, candidates $C_j$, authorities $A_k$, key holders $k = 1 \dots n$ (Core-API is party $n$), attestation count *q*, cipher tally $\mathbf{c}_{\text{tally}}$. Write symbols as LaTeX `$…$`; plain text in Mermaid.
 - RFC 2119 words (MUST/SHOULD/MAY) only in `docs/protocols/` and `docs/security-model.md`. Diagrams are Mermaid (the repo is on GitLab). Avoid `&` in headings that are linked to (GitLab collapses the double hyphen in anchors), and avoid `;` inside sequence-diagram messages.
 - The project owner wants proposals and questions before assumptions: record unconfirmed ideas as **Proposed** / ❓, and settled decisions as ADRs (from 0064).
@@ -50,7 +52,9 @@ Election states: `Ready → Starting → InProgress → Stopped → Finishing �
 ### When you change X, update Y
 | Change | Update |
 |---|---|
-| A design decision (anything a BA section or ADR decided) | New ADR (next number from 0064) that amends or supersedes it; update the old one's status line and the affected docs |
+| A design decision (anything a BA section or ADR decided) | New ADR (next number from 0064) that amends or supersedes it, with its *Implementation impact* section; update the old one's status line and the affected docs; set markers of built parts it invalidates to `📐 since ADR-NNNN` |
+| A normative statement in `docs/protocols/` or `docs/security-model.md` | Give it the next free requirement ID of that document; never renumber |
+| Code that implements a requirement | Cite its ID in rustdoc / NatSpec / SQL comment and in the tests; update the section's status marker in the same MR |
 | Election states or transitions | `docs/overview.md` §8 (diagram + table), `contracts/Design.md` §2.2, `src/Design.md` §5, `db/Design.md` enums |
 | A ballot type | `docs/protocols/ballot-types.md` |
 | Credential / Merkle leaf format | `docs/protocols/eligibility.md`, `contracts/Design.md` §3 |
@@ -68,11 +72,10 @@ Election states: `Ready → Starting → InProgress → Stopped → Finishing �
 ## Development Commands
 
 ```bash
-# Core-API (legacy prototype) — needs DATABASE_URL (also at build time for sqlx::query!)
+# Core-API (skeleton) — DATABASE_URL needed at run time; also at build time once sqlx::query! is used (or offline .sqlx/)
 cargo build
-cargo run                     # 0.0.0.0:4591, Swagger UI at /docs
+cargo run                     # 0.0.0.0:4591, Swagger UI at /docs, GET /health
 cargo test
-cargo test --test integration_test -- --nocapture   # needs DB + running server
 cargo fmt && cargo clippy
 
 # Database (PostgreSQL + pgAdmin)
@@ -92,12 +95,12 @@ wasm-pack build wasm/<module> --target web --dev --out-dir ../../wasm-dist/<modu
 ## Key Dependencies
 
 - **axum** (web), **tokio** (async), **sqlx** (PostgreSQL), **utoipa** + utoipa-swagger-ui (OpenAPI), **serde/serde_json**
-- **tfhe** 1.8.x with `boolean`, `shortint`, `integer`, `zk-pok`. Commercial use needs Zama's patent license (❓ settled before launch, review FEAS-01). `zk-pok` also works for wasm32 (browser proof generation), but the TFHE-rs WASM API has **no homomorphic computation**: sanitization, tally and tally verification are native only. `set_server_key` is thread-local.
+- **tfhe** 1.8.x with `boolean`, `shortint`, `integer`, `zk-pok` (not a dependency of the current skeleton; it returns with the first crate that needs it). Commercial use needs Zama's patent license (❓ settled before launch, review FEAS-01). `zk-pok` also works for wasm32 (browser proof generation), but the TFHE-rs WASM API has **no homomorphic computation**: sanitization, tally and tally verification are native only. `set_server_key` is thread-local.
 - Planned: alloy (EVM), wasm-bindgen / wasm-pack, OpenZeppelin + ERC-4337 base contracts.
 
 ## Testing
 
-Legacy integration test in `tests/` (`tests/README.md`, `tests/EXPECTED_VALUES.md`); it still refers to the old `devDB/` path. Planned (see `wasm/Design.md` §10): native unit tests on module rlibs, `wasm-bindgen-test`, cross-implementation vectors (Merkle/hash/ABI between Rust and Solidity), and end-to-end runs with `rayshomar-cli` + Anvil.
+No tests exist yet (the legacy integration test was removed with the prototype). Every test that verifies a requirement cites its ID; security-critical requirements get conformance tests first (BA-01 point 4). Planned (see `wasm/Design.md` §10): native unit tests on module rlibs, `wasm-bindgen-test`, cross-implementation vectors (Merkle/hash/ABI between Rust and Solidity), and end-to-end runs with `rayshomar-cli` + Anvil.
 
 ## graphify
 

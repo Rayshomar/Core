@@ -1,58 +1,51 @@
-use axum::{http::StatusCode, routing, Router};
+//! HTTP routes and the OpenAPI document.
+//!
+//! Every handler carries a `#[utoipa::path]` annotation and is listed in
+//! [`ApiDoc`], so its reference documentation appears in Swagger UI at
+//! `/docs` (reference lives in code, BA-01).
+
+use axum::{Router, http::StatusCode, routing};
 use sqlx::PgPool;
 use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 
-use crate::handlers::{
-    calc_sum, decrypt_sum, get_keys, get_result, init_key_gen, test_vote, verify_vote,
-};
-use crate::models::{
-    GetKeysResponse, GetResultResponse, InitPayload, TestVotePayload, VerifyVotePayload,
-};
-
 #[derive(OpenApi)]
 #[openapi(
-    paths(
-        crate::handlers::election::init_key_gen,
-        crate::handlers::query::get_keys,
-        crate::handlers::vote::verify_vote,
-        crate::handlers::vote::test_vote,
-        crate::handlers::computation::calc_sum,
-        crate::handlers::computation::decrypt_sum,
-        crate::handlers::query::get_result,
-    ),
-    components(
-        schemas(InitPayload, crate::models::Specification, GetKeysResponse, 
-                VerifyVotePayload, TestVotePayload, GetResultResponse, 
-                crate::models::GroupResult)
-    ),
+    paths(health),
     tags(
-        (name = "Election", description = "Election management endpoints"),
-        (name = "Vote", description = "Vote submission endpoints"),
-        (name = "Computation", description = "Homomorphic computation endpoints"),
-        (name = "Query", description = "Query endpoints for keys and results")
+        (name = "Operations", description = "Health, readiness and metrics for operators")
     ),
     info(
-        title = "Rayshomar Crypto API",
-        version = "0.1.0",
-        description = "API for homomorphic encryption voting system using TFHE"
+        title = "Rayshomar Core-API",
+        version = "0.2.0",
+        description = "Election orchestration, ballot verification and homomorphic tally for Rayshomar"
     )
 )]
 struct ApiDoc;
 
+/// Builds the router with every route, Swagger UI and the shared state.
 pub fn create_router(dbpool: PgPool) -> Router {
     Router::new()
         .merge(SwaggerUi::new("/docs").url("/api-docs/openapi.json", ApiDoc::openapi()))
-        .route("/", routing::get(|| async { "Ayooo" }))
-        .route("/init_key_gen/{election_id}", routing::post(init_key_gen))
-        .route("/get_keys/{election_id}", routing::get(get_keys))
-        .route("/verify_vote/{election_id}", routing::post(verify_vote))
-        .route("/test_vote/{election_id}", routing::post(test_vote))
-        .route("/calc_sum/{election_id}", routing::post(calc_sum))
-        .route("/decrypt_sum/{election_id}", routing::post(decrypt_sum))
-        .route("/get_result/{election_id}", routing::get(get_result))
+        .route("/health", routing::get(health))
         .with_state(dbpool)
         .fallback(fallback)
+}
+
+/// Liveness check: answers as long as the process serves HTTP.
+///
+/// Placeholder for the Operations group (`src/Design.md` §4); readiness and
+/// metrics come later.
+#[utoipa::path(
+    get,
+    path = "/health",
+    tag = "Operations",
+    responses(
+        (status = 200, description = "The service is running", body = String)
+    )
+)]
+async fn health() -> &'static str {
+    "ok"
 }
 
 async fn fallback() -> (StatusCode, &'static str) {

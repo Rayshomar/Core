@@ -6,7 +6,7 @@
 - Only the final tally is decrypted, and only jointly by a threshold of key holders.
 - Everything is recorded on a public blockchain bulletin board, so anyone can verify the result.
 
-> **Project status: design phase.** The architecture is documented and decided (see [docs/](docs/overview.md)). The code in `src/` is a legacy prototype that will be replaced. The contracts and WASM modules are not implemented yet.
+> **Project status: implementation starting.** The architecture is documented and decided (see [docs/](docs/overview.md)). `src/` holds a Core-API skeleton. The contracts and WASM modules are not implemented yet.
 
 ## Documentation
 
@@ -27,11 +27,10 @@ Start with **[docs/overview.md](docs/overview.md)**: what Rayshomar and Rayshoma
 
 ```
 docs/        overview, security model, base architecture and ADRs, protocol specs
-src/         Core-API (Rust, axum) — legacy prototype today
+src/         Core-API (Rust, axum) — skeleton today
 contracts/   Solidity smart contracts (Foundry)
 wasm/        client-side WebAssembly modules (planned)
 db/          PostgreSQL dev stack, schema and migrations
-tests/       integration test of the legacy prototype
 ```
 
 ## Quick start (development)
@@ -42,7 +41,7 @@ Requirements: Rust (edition 2024 toolchain), Docker, [Foundry](https://book.getf
 # 1. Database (PostgreSQL + pgAdmin)
 cd db && docker compose up -d && cd ..
 
-# 2. Core-API (legacy prototype) — listens on 0.0.0.0:4591, Swagger UI at /docs
+# 2. Core-API (skeleton) — listens on 0.0.0.0:4591, Swagger UI at /docs
 export DATABASE_URL=postgresql://parsa:parsa@127.0.0.1:5432/crypto_db
 cargo build
 cargo run

@@ -38,19 +38,19 @@ Turn the documented design into an **implementation roadmap of tasks that indivi
 1. [CLAUDE.md](../../CLAUDE.md): hard rules, the change-propagation table, commands.
 2. [docs/overview.md](../../docs/overview.md), [docs/security-model.md](../../docs/security-model.md), [docs/adr/README.md](../../docs/adr/README.md) (all ADRs).
 3. [docs/protocols/*](../../docs/protocols/): these define the interfaces tasks must implement.
-4. [wasm/Design.md](../../wasm/Design.md), [contracts/Design.md](../../contracts/Design.md), [src/Design.md](../../src/Design.md) (§12 lists the legacy code to reuse), [db/Design.md](../../db/Design.md) (19 tables).
+4. [wasm/Design.md](../../wasm/Design.md), [contracts/Design.md](../../contracts/Design.md), [src/Design.md](../../src/Design.md) (§12 lists what to reuse from the removed legacy code), [db/Design.md](../../db/Design.md) (19 tables).
 5. The security review report, if Handoff 01 has run (`docs/reviews/` or `.claude/reviews/`).
-6. The legacy code, only to judge reuse: `src/routes.rs`, `src/crypto.rs`, `src/handlers/vote.rs`, `src/handlers/computation.rs`. Use `graphify query` first, as CLAUDE.md requires.
+6. The removed legacy code, only to judge reuse: it is linked from src/Design.md §12 (commit `14725b4` on `main`).
 
 ## 4. Repository facts that affect tasks
 
-- `src/` is a legacy axum/sqlx/tfhe 1.8 prototype (server-held key). The target design replaces it; reuse is listed in src/Design.md §12.
+- `src/` is a Core-API skeleton (axum, Swagger UI, sqlx pool, `GET /health`); the legacy prototype was removed on 2026-10-15 and reuse is listed in src/Design.md §12.
 - `contracts/` has only Foundry's `Counter`; `lib/forge-std` is committed (not a submodule).
 - `wasm/` has only `Design.md` and `README.md`; no crates yet. The target layout is root workspace + `protocol/` + `cli/` + `wasm/<module>/` ([BA-25](../../docs/adr/Base_Architecture.md#ba-25-native-cli-and-repository-layout)).
-- `db/` has `docker-compose.yml` and a legacy `init.sql`; there are no migrations yet.
+- `db/` has `docker-compose.yml`; there is no schema and no migrations yet.
 - `.cargo/config.toml` points crates.io to a **private Nexus mirror**. Outside that network, builds fail unless it is overridden.
 - `Dockerfile` copies a stale binary name (`Rayshomar-CryptoAPI`) and hard-codes a DB URL with credentials.
-- `tests/` is the legacy integration test (old `devDB/` path).
+- There are no tests yet. Requirement IDs (BA-01 point 4) are what tests cite.
 - `sqlx::query!` macros need a live DB or `.sqlx` offline data at build time.
 - The production key backend is **not chosen**; build on `insecure-dev` ([BA-06](../../docs/adr/Base_Architecture.md#ba-06-threshold-key-backend)).
 

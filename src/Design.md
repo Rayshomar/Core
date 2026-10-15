@@ -1,6 +1,6 @@
 # Core-API — Design
 
-> **Status:** 📐 Designed. The code currently in `src/` is a **legacy prototype** (§12) that will be replaced. · **Scope:** the Core-API service: its role, internal structure and relationships · **Last updated:** 2026-10-12
+> **Status:** 📐 Designed. `src/` holds only a skeleton (§12). · **Scope:** the Core-API service: its role, internal structure and relationships · **Last updated:** 2026-10-15
 >
 > Read [docs/overview.md](../docs/overview.md) first. Endpoint-level reference is the Swagger UI served at `/docs` (generated from utoipa annotations). This document does not repeat it.
 
@@ -133,7 +133,7 @@ Secrets, plaintext keys and external IDs never appear in logs.
 
 ## 9. Compute and performance
 - FHE work is CPU-heavy. It runs on a dedicated blocking thread pool (e.g. `spawn_blocking` / rayon), never on the async executor's threads.
-- TFHE-rs's `set_server_key` is **thread-local**: each compute thread must set the EvK it needs. (The legacy handlers set it inside async handlers, which is fragile.)
+- TFHE-rs's `set_server_key` is **thread-local**: each compute thread must set the EvK it needs. (The removed legacy handlers set it inside async handlers, which is fragile.)
 - The EvK is large: load it once per attempt and share it across workers.
 - Verification and tally are parallel by ballot, so Core can scale out to more workers.
 
@@ -142,7 +142,7 @@ Secrets, plaintext keys and external IDs never appear in logs.
 | Variable | Meaning |
 |---|---|
 | `DATABASE_URL` | PostgreSQL connection |
-| `BIND_ADDR` | Listen address (legacy: `0.0.0.0:4591`) |
+| `BIND_ADDR` | Listen address (the skeleton hard-codes `0.0.0.0:4591`) |
 | `CORE_INSTANCE_ID` | Unique ID of this deployment ([data formats §5](../docs/protocols/data-formats.md#5-api-and-identifier-conventions)) |
 | `MAIN_API_TOKENS` | Accepted Bearer tokens (or a reference to them) |
 | `CHAINS` | Per chain: RPC/NaaS URLs, bundler URLs, EntryPoint, confirmations, operator key reference; public or permissioned; forced-inclusion delay ([BA-10](../docs/adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)) |
@@ -159,20 +159,22 @@ Secrets, plaintext keys and external IDs never appear in logs.
 
 ## 12. Legacy prototype in `src/`
 
-The current code is an earlier, **server-side-FHE** design: Core generated and stored the full `ClientKey` and decrypted per-ballot checks. That contradicts [P3](../docs/overview.md#10-design-principles). Parts of it are still useful:
+The earlier code was a **server-side-FHE** prototype: Core generated and stored the full `ClientKey` and decrypted per-ballot checks. That contradicts [P3](../docs/overview.md#10-design-principles), so it was removed on 2026-10-15, together with its integration test (`tests/`) and schema (`db/init.sql`). The last version is on `main` at commit [`14725b4`](https://gitlab.raygostaran.ir/rayshomar/core/-/blob/14725b46c66a0440b9406e5e0d4d32434e212ec2/src).
 
-| Reuse | From |
-|---|---|
-| axum router + utoipa `OpenApi` + Swagger UI pattern | `create_router`, `ApiDoc` in [routes.rs](routes.rs) |
-| PostgreSQL pool setup | [db.rs](db.rs) |
-| TFHE parameter choice (compute, compact-PK and casting parameters) | `generate_tfhe_config` in [crypto.rs](crypto.rs); becomes a DKG input |
-| Proof verification and expansion (`ProvenCompactCiphertextList::verify_and_expand`) | [handlers/vote.rs](handlers/vote.rs) |
-| Homomorphic summation loop | `calc_sum` in [handlers/computation.rs](handlers/computation.rs) |
+What stayed in `src/` is the skeleton: [main.rs](main.rs) (start-up), [db.rs](db.rs) (PostgreSQL pool) and [routes.rs](routes.rs) (axum router, utoipa `OpenApi` with Swagger UI at `/docs`, a fallback, and `GET /health` as a placeholder for the Operations group of §4 and an example of the inline-documentation pattern).
 
-| Discard | Why |
+Still worth reusing from the removed code:
+
+| Reuse | From (commit `14725b4`) |
 |---|---|
-| `init_key_gen` ([handlers/election.rs](handlers/election.rs)), server-side `generate_keys` / `generate_crs` | Keys and CRS come from the DKG |
-| Decrypting validity checks with `secret_key` ([handlers/vote.rs](handlers/vote.rs)) | Replaced by sanitization ([BA-04](../docs/adr/Base_Architecture.md#ba-04-homomorphic-sanitization)) |
+| TFHE parameter choice: `PARAM_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128` for compute, `PARAM_PKE_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128` for the compact public key, `PARAM_KEYSWITCH_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128` for casting; becomes a DKG input | `generate_tfhe_config` in [crypto.rs](https://gitlab.raygostaran.ir/rayshomar/core/-/blob/14725b46c66a0440b9406e5e0d4d32434e212ec2/src/crypto.rs) |
+| Proof verification and expansion (`ProvenCompactCiphertextList::verify_and_expand`) | [handlers/vote.rs](https://gitlab.raygostaran.ir/rayshomar/core/-/blob/14725b46c66a0440b9406e5e0d4d32434e212ec2/src/handlers/vote.rs) |
+| Homomorphic summation loop | `calc_sum` in [handlers/computation.rs](https://gitlab.raygostaran.ir/rayshomar/core/-/blob/14725b46c66a0440b9406e5e0d4d32434e212ec2/src/handlers/computation.rs) |
+
+| Not carried over | Why |
+|---|---|
+| `init_key_gen`, server-side `generate_keys` / `generate_crs` | Keys and CRS come from the DKG |
+| Decrypting validity checks with `secret_key` | Replaced by sanitization ([BA-04](../docs/adr/Base_Architecture.md#ba-04-homomorphic-sanitization)) |
 | `decrypt_sum` | Replaced by threshold decryption |
 | Raw `bincode` (de)serialization | Replaced by safe serialization ([data formats §2](../docs/protocols/data-formats.md#2-tfhe-objects)) |
 | Fixed `ENCRYPTION_METADATA` | Replaced by per-ballot metadata binding |
