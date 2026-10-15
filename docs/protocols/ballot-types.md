@@ -1,8 +1,8 @@
 # Ballot Types
 
-> **Status:** 📐 Designed · **Scope:** encoding, validity and tally of ballots; shared by WASM modules, Core-API and the CLI · **Last updated:** 2026-10-12
+> **Status:** 📐 Designed · **Scope:** encoding, validity and tally of ballots; shared by WASM modules, Core-API and the CLI · **Last updated:** 2026-10-15
 >
-> Decisions: [BA-04](../adr/Base_Architecture.md#ba-04-homomorphic-sanitization) (sanitization, invalid count), [BA-05](../adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width) (registry, v1 scope, tally width checks), [BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets) (size limits), [BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations) (public weights). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
+> Decisions: [BA-04](../adr/Base_Architecture.md#ba-04-homomorphic-sanitization) (sanitization, invalid count), [BA-05](../adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width) (registry, v1 scope, tally width checks), [BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets) (size limits), [BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations) (public weights). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `BT-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
 A **ballot type** defines how a voter's choices become an encrypted ballot, what makes a ballot valid, and how ballots add up to a result. Rayshomar intends to support every standard ballot type eventually. This document defines the framework every type follows and the initial catalog.
 
@@ -32,15 +32,17 @@ $$
 It depends on the parameters and, for `weighting = budget`, on the voter's weight $w$. The paper proves $\mathbf{v}_i \in \Omega$ inside the ballot's ZK proof. Here the proof covers only well-formedness, and $\Omega$ is enforced by sanitization ([BA-04](../adr/Base_Architecture.md#ba-04-homomorphic-sanitization)).
 
 Requirements:
-- The BBSC MUST store the ballot type `id` and the `params_hash`. Every client MUST check them before encoding.
-- `encode` MUST produce exactly the number and types of entries the type declares for the given parameters. Core-API rejects any other shape during proof verification ([ballot submission](ballot-submission.md)).
-- The encryption module MUST run `validate` before encrypting. Sanitization silently zeroes invalid ballots ([BA-04](../adr/Base_Architecture.md#ba-04-homomorphic-sanitization)), so honest mistakes have to be caught on the client. Nobody tells the voter that a ballot was zeroed. A third-party client that validates or encodes differently can therefore lose votes unnoticed, so clients MUST use this crate's `validate` and `encode` ([client obligations §2](client-obligations.md#2-ballot-validation)). With `report_invalid`, a rise in zeroed ballots at least shows in the result (§1.4).
-- `Valid` and the tally MUST be deterministic functions of the public inputs: parameters, the voter's weight from the eligibility leaf, the ciphertexts and the EvK. That way anyone can recompute the cipher tally. ❓ Verifiers compare tallies by hash, so the computation must also be bit-identical across machines; whether TFHE-rs guarantees that across CPU types and backends is open ([review FEAS-03](../reviews/2026-10-11-security-ux-review.md#feas-03-tally-recomputation-must-be-bit-exact)).
-- Types MUST choose entry types so the ZK proof's range guarantee does as much work as possible. For example, 0/1 entries are encrypted as `FheBool`, so the proof alone ensures each is 0 or 1 and `Valid` only checks sums.
+- **[BT-01]** The BBSC MUST store the ballot type `id` and the `params_hash`.
+- **[BT-02]** Every client MUST check them before encoding.
+- **[BT-03]** `encode` MUST produce exactly the number and types of entries the type declares for the given parameters. Core-API rejects any other shape during proof verification ([ballot submission](ballot-submission.md)).
+- **[BT-04]** The encryption module MUST run `validate` before encrypting. Sanitization silently zeroes invalid ballots ([BA-04](../adr/Base_Architecture.md#ba-04-homomorphic-sanitization)), so honest mistakes have to be caught on the client. Nobody tells the voter that a ballot was zeroed.
+- **[BT-05]** A third-party client that validates or encodes differently can therefore lose votes unnoticed, so clients MUST use this crate's `validate` and `encode` ([client obligations §2](client-obligations.md#2-ballot-validation)). With `report_invalid`, a rise in zeroed ballots at least shows in the result (§1.4).
+- **[BT-06]** `Valid` and the tally MUST be deterministic functions of the public inputs: parameters, the voter's weight from the eligibility leaf, the ciphertexts and the EvK. That way anyone can recompute the cipher tally. ❓ Verifiers compare tallies by hash, so the computation must also be bit-identical across machines; whether TFHE-rs guarantees that across CPU types and backends is open ([review FEAS-03](../reviews/2026-10-11-security-ux-review.md#feas-03-tally-recomputation-must-be-bit-exact)).
+- **[BT-07]** Types MUST choose entry types so the ZK proof's range guarantee does as much work as possible. For example, 0/1 entries are encrypted as `FheBool`, so the proof alone ensures each is 0 or 1 and `Valid` only checks sums.
 - **Integer entries are block-aligned.** TFHE-rs encrypts an integer as blocks of `message_modulus` values each, for example 2 bits per block with `MESSAGE_2_CARRY_2` parameters. Expanding a proven list forces each boolean block to 0 or 1 and each integer block to be carry-free, so a block holds a value in `[0, message_modulus)`. An integer entry of *b* blocks can therefore hold any value up to `message_modulus^b − 1`, not just up to the type's declared maximum ([review CONS-04](../reviews/2026-10-11-security-ux-review.md#cons-04-integer-entry-ranges-are-block-aligned)). Hence:
   - entry widths are whole blocks: `FheUint<ℓ>` below means the smallest block-aligned width with at least *ℓ* bits;
-  - `Valid` MUST always check the declared upper bound of every integer entry, so a malicious client cannot give a higher value;
-  - Core-API and verifiers MUST expand ballots in the sanitizing mode, with the casting key from the EvK. The mode without casting skips the block checks.
+  - **[BT-08]** `Valid` MUST always check the declared upper bound of every integer entry, so a malicious client cannot give a higher value;
+  - **[BT-09]** Core-API and verifiers MUST expand ballots in the sanitizing mode, with the casting key from the EvK. The mode without casting skips the block checks.
 
   These rules also make `value_max` a true bound for the tally-width check (§1.2).
 
@@ -65,7 +67,12 @@ Entries are encrypted with the smallest types possible: small ballots and cheap 
 W ≥ ⌈log₂(N · weight_max · value_max + 1)⌉
 ```
 
-$N = \lvert\mathcal{V}\rvert$ is the number of voters, i.e. of voter leaves in the eligibility tree, `weight_max` is the largest weight (1 when unweighted) and `value_max` is the largest value an entry can take. Core-API MUST compute `W` at Starting and record it in the BBSC configuration. Verifiers, key-holder agents and `rayshomar-cli verify` MUST compute the minimum `W` themselves, with $N$ and `weight_max` taken from the published leaf list, and MUST refuse a smaller recorded `W` ([BA-05](../adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width)). Every type MUST therefore define `value_max` exactly.
+$N = \lvert\mathcal{V}\rvert$ is the number of voters, i.e. of voter leaves in the eligibility tree, `weight_max` is the largest weight (1 when unweighted) and `value_max` is the largest value an entry can take.
+
+- **[BT-10]** Core-API MUST compute `W` at Starting and record it in the BBSC configuration.
+- **[BT-11]** Verifiers, key-holder agents and `rayshomar-cli verify` MUST compute the minimum `W` themselves, with $N$ and `weight_max` taken from the published leaf list ([BA-05](../adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width)).
+- **[BT-12]** Verifiers, key-holder agents and `rayshomar-cli verify` MUST refuse a smaller recorded `W` ([BA-05](../adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width)).
+- **[BT-13]** Every type MUST therefore define `value_max` exactly.
 
 ### 1.3 Weighting
 

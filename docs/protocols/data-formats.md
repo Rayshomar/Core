@@ -1,8 +1,8 @@
 # Data Formats
 
-> **Status:** 📐 Designed · **Scope:** serialization, hashing, identifiers and large-data references used across all parts · **Last updated:** 2026-10-12
+> **Status:** 📐 Designed · **Scope:** serialization, hashing, identifiers and large-data references used across all parts · **Last updated:** 2026-10-15
 >
-> Decisions: [BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust) (no-chain board), [BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability) (storage strategies, IPFS, ballots on chain, pinning and archive), [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility) (registration message), [BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest) (release manifest). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
+> Decisions: [BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust) (no-chain board), [BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability) (storage strategies, IPFS, ballots on chain, pinning and archive), [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility) (registration message), [BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest) (release manifest). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `DF-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
 ---
 
@@ -13,15 +13,16 @@
 
 ## 2. TFHE objects
 
-TFHE objects (EK, EvK, CRS, ballot lists, cipher tally, DSK shares) MUST be serialized with TFHE-rs's **safe serialization** (`tfhe::safe_serialization` in Rust, the `safe_serialize` / `safe_deserialize` methods in the JS API):
+**[DF-01]** TFHE objects (EK, EvK, CRS, ballot lists, cipher tally, DSK shares) MUST be serialized with TFHE-rs's **safe serialization** (`tfhe::safe_serialization` in Rust, the `safe_serialize` / `safe_deserialize` methods in the JS API):
 
 - it embeds a type and version header, so objects remain readable across TFHE-rs versions;
 - deserialization takes a **size limit** and fails safely above it;
 - for ciphertext lists, **conformant deserialization** additionally checks the object against expected parameters (parameter set, number and types of entries) before use.
 
 Requirements:
-- Core-API and the CLI MUST deserialize every TFHE object received from outside with a size limit, and every ballot with conformance parameters derived from the ballot type ([ballot types](ballot-types.md)).
-- The raw `bincode` serialization used by the removed legacy prototype ([src/Design.md §12](../../src/Design.md#12-legacy-prototype-in-src)) MUST NOT be used for new data.
+- **[DF-02]** Core-API and the CLI MUST deserialize every TFHE object received from outside with a size limit.
+- **[DF-03]** Core-API and the CLI MUST deserialize every ballot with conformance parameters derived from the ballot type ([ballot types](ballot-types.md)).
+- **[DF-04]** The raw `bincode` serialization used by the removed legacy prototype ([src/Design.md §12](../../src/Design.md#12-legacy-prototype-in-src)) MUST NOT be used for new data.
 - Concrete size limits per object type are set during implementation, once parameters are fixed and sizes measured.
 
 ## 3. Hashing and domain separation
@@ -69,9 +70,9 @@ For `calldata`, the bytes are located through the event that carries them (trans
 | Partial decryptions + proofs | Small to medium (backend-dependent) | any |
 | Result | Small | storage |
 
-Every consumer MUST check `keccak256(bytes) == hash` before using fetched bytes.
+**[DF-05]** Every consumer MUST check `keccak256(bytes) == hash` before using fetched bytes.
 
-Before a step uses an off-chain object, its availability MUST be checked ([BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability)): a DKG message that cannot be fetched counts as missing for its round, keys that cannot be fetched block `unlock()`, and verifiers do not attest a tally or result whose inputs they cannot fetch.
+**[DF-06]** Before a step uses an off-chain object, its availability MUST be checked ([BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability)): a DKG message that cannot be fetched counts as missing for its round, keys that cannot be fetched block `unlock()`, and verifiers do not attest a tally or result whose inputs they cannot fetch.
 
 Off-chain objects stay available beyond Core-API's own pinning ([BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability)):
 - verifiers pin every object they fetch for attestation;
