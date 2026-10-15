@@ -1,8 +1,8 @@
 # Key Generation (DKG)
 
-> **Status:** 📐 Interface designed · protocol: `insecure-dev` backend for development; production backend chosen before the first production election ([BA-06](../adr/Base_Architecture.md#ba-06-threshold-key-backend)) · **Scope:** creating the election keys in state `Starting` · **Last updated:** 2026-10-12
+> **Status:** 📐 Interface designed · protocol: `insecure-dev` backend for development; production backend chosen before the first production election ([BA-06](../adr/Base_Architecture.md#ba-06-threshold-key-backend)) · **Scope:** creating the election keys in state `Starting` · **Last updated:** 2026-10-15
 >
-> Decisions: [BA-04](../adr/Base_Architecture.md#ba-04-homomorphic-sanitization) (EvK needed), [BA-06](../adr/Base_Architecture.md#ba-06-threshold-key-backend) (pluggable, protocol TBD), [BA-07](../adr/Base_Architecture.md#ba-07-core-api-key-share) (Core holds one share), [BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent) (key-holder agent, share backups), [BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust) (submission routes), [BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship) (leaf-bound messages), [BA-15](../adr/Base_Architecture.md#ba-15-election-attempts-and-transitions) (abort ends the attempt), [BA-16](../adr/Base_Architecture.md#ba-16-deadline-schedule) (deadlines), [BA-21](../adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters) (parameters and verifier set approved in the session). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
+> Decisions: [BA-04](../adr/Base_Architecture.md#ba-04-homomorphic-sanitization) (EvK needed), [BA-06](../adr/Base_Architecture.md#ba-06-threshold-key-backend) (pluggable, protocol TBD), [BA-07](../adr/Base_Architecture.md#ba-07-core-api-key-share) (Core holds one share), [BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent) (key-holder agent, share backups), [BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust) (submission routes), [BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship) (leaf-bound messages), [BA-15](../adr/Base_Architecture.md#ba-15-election-attempts-and-transitions) (abort ends the attempt), [BA-16](../adr/Base_Architecture.md#ba-16-deadline-schedule) (deadlines), [BA-21](../adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters) (parameters and verifier set approved in the session). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `KG-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
 This document defines **what** distributed key generation must produce and **how its messages flow** through the bulletin board. It does not fix the cryptographic protocol. The DKG module, Core-API and the BBSC are built against this interface, so a concrete protocol (a "backend") can be plugged in later.
 
@@ -35,10 +35,11 @@ Party indices are fixed by the order in the BBSC configuration. Core-API is alwa
 | **$\mathrm{DSK}_k$** | Secret, party *k* only | Partial decryption | Party *k*'s key-holder agent ([BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent)) / Core's encrypted store |
 
 Security requirements on any backend:
-- A coalition of fewer than *t* parties MUST NOT be able to learn anything about the full DSK. ❓ The bound a backend actually achieves may be lower (§8).
-- A single party MUST NOT be able to learn the CRS's secret randomness (trapdoor). Otherwise it could forge ballot proofs. CRS generation MUST therefore be part of the distributed ceremony or an equivalent multi-party setup.
-- The public outputs MUST be verifiably derived from the published transcript. Each party checks this before accepting the outputs.
-- The full DSK MUST NOT exist at any point, not even briefly at a dealer. This excludes the legacy "split the ClientKey with Shamir" plan.
+- **[KG-01]** A coalition of fewer than *t* parties MUST NOT be able to learn anything about the full DSK. ❓ The bound a backend actually achieves may be lower (§8).
+- **[KG-02]** A single party MUST NOT be able to learn the CRS's secret randomness (trapdoor). Otherwise it could forge ballot proofs.
+- **[KG-03]** CRS generation MUST therefore be part of the distributed ceremony or an equivalent multi-party setup.
+- **[KG-04]** The public outputs MUST be verifiably derived from the published transcript. Each party checks this before accepting the outputs.
+- **[KG-05]** The full DSK MUST NOT exist at any point, not even briefly at a dealer. This excludes the legacy "split the ClientKey with Shamir" plan.
 
 ## 3. Module interface
 
@@ -74,20 +75,22 @@ sequenceDiagram
 ```
 
 - Every message is `{session_id, round, from, to (broadcast or party j), payload, signature by from's SPK}`.
-- **Before round 0**, each authority's agent MUST check that its own SPK is in the on-chain party list, and MUST show the SPK fingerprints of all parties so the authorities can compare them out of band ([BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent)). It MUST also show the election parameters $\mathcal{P}$ (ballot type and decoded parameters, voting window, re-voting policy, ballot cap, deadlines, labels), the verifier set, *q* and `min_counted`. Its round-0 message signs `config_hash` and the verifier parameters, and an authority that does not approve them does not join ([BA-21](../adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)).
-- **Point-to-point payloads MUST be encrypted to the recipient.** SPKs are signing keys (and WebAuthn keys cannot do key agreement), so in round 0 each party publishes a fresh **ephemeral encryption public key** signed with its SSK. Later private payloads are encrypted to that key (**Proposed:** X25519 + an AEAD).
+- **[KG-06]** **Before round 0**, each authority's agent MUST check that its own SPK is in the on-chain party list ([BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent)).
+- **[KG-07]** **Before round 0**, each authority's agent MUST show the SPK fingerprints of all parties so the authorities can compare them out of band ([BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent)).
+- **[KG-08]** **Before round 0**, each authority's agent MUST also show the election parameters $\mathcal{P}$ (ballot type and decoded parameters, voting window, re-voting policy, ballot cap, deadlines, labels), the verifier set, *q* and `min_counted`. Its round-0 message signs `config_hash` and the verifier parameters, and an authority that does not approve them does not join ([BA-21](../adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)).
+- **[KG-09]** **Point-to-point payloads MUST be encrypted to the recipient.** SPKs are signing keys (and WebAuthn keys cannot do key agreement), so in round 0 each party publishes a fresh **ephemeral encryption public key** signed with its SSK. Later private payloads are encrypted to that key (**Proposed:** X25519 + an AEAD).
 - Large payloads follow the attempt's storage strategy ([BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability)). With `offchain`, the sender uploads to IPFS itself ([BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability)). The BBSC always stores the hash.
-- Core-API indexes messages and MAY serve them to parties for convenience, but parties MUST check them against the on-chain hashes, read through an RPC endpoint they trust.
+- Core-API indexes messages and MAY serve them to parties for convenience, but **[KG-10]** parties MUST check them against the on-chain hashes, read through an RPC endpoint they trust.
 - Authority messages reach the BBSC through the aided path (SAC/PSC) with `role = authority`, signed by the agent ([BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship), [BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent), [eligibility](eligibility.md)). Core-API posts its own messages with its operator key.
   - Each call carries the authority's leaf, and the BBSC records the message under that leaf's party index ([BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)).
   - The PSC sponsors each authority's messages up to the backend's count per party ([BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)).
-  - The agent MUST submit through a bundler its operator chooses, with fallbacks, and not only through Core-API's endpoint ([BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)).
+  - **[KG-11]** The agent MUST submit through a bundler its operator chooses, with fallbacks, and not only through Core-API's endpoint ([BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)).
 
 ## 5. Coordination and failure
 - Core-API opens the session, sets a deadline per round (`dkg_round_secs`, longer than the chain's forced-inclusion delay; [BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust), [BA-16](../adr/Base_Architecture.md#ba-16-deadline-schedule)), and closes a round when every expected message is present or the deadline passes.
 - If a round cannot complete (missing or invalid messages beyond what the backend tolerates, or an authority that does not approve the session parameters), Core-API aborts the session and calls `abort(reason)` on the BBSC. The attempt becomes `Failed` with the blame output recorded, and the election may open a new attempt ([BA-15](../adr/Base_Architecture.md#ba-15-election-attempts-and-transitions), [overview §8.3](../overview.md#83-starting)). Each attempt has exactly one DKG session.
-- Every authority MUST take part in every round before its deadline. The design accepts that a dropout fails the attempt; an unattended agent mode stays **Proposed**, and the production backend is not required to tolerate dropouts ([BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations)).
-- Before using the outputs, every party MUST check that the published EK, EvK and CRS hashes match what its own `dkg_finalize` produced.
+- **[KG-12]** Every authority MUST take part in every round before its deadline. The design accepts that a dropout fails the attempt; an unattended agent mode stays **Proposed**, and the production backend is not required to tolerate dropouts ([BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations)).
+- **[KG-13]** Before using the outputs, every party MUST check that the published EK, EvK and CRS hashes match what its own `dkg_finalize` produced.
 
 ## 6. Storing DSK shares
 - **Authorities:**
@@ -104,9 +107,12 @@ sequenceDiagram
 | `insecure-dev` | One party generates a normal key and pretends to share it. For local development and tests **only**. | 📐 Accepted for development ([BA-06](../adr/Base_Architecture.md#ba-06-threshold-key-backend)) |
 
 Requirements for `insecure-dev`:
-- It MUST be compiled out of production builds.
+- **[KG-14]** It MUST be compiled out of production builds.
 - The BBSC records `backend_id`, so an election run with it is publicly identifiable.
-- `rayshomar-cli verify` MUST flag it, and MUST check every `backend_id` against the signed release manifest and re-verify the DKG transcript with the declared backend ([BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest)). Key-holder agents MUST refuse a backend not in the manifest.
+- **[KG-15]** `rayshomar-cli verify` MUST flag it ([BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest)).
+- **[KG-16]** `rayshomar-cli verify` MUST check every `backend_id` against the signed release manifest ([BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest)).
+- **[KG-17]** `rayshomar-cli verify` MUST re-verify the DKG transcript with the declared backend ([BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest)).
+- **[KG-18]** Key-holder agents MUST refuse a backend not in the manifest.
 
 ## 8. Open questions
 Deferred until the production backend is chosen ([BA-06](../adr/Base_Architecture.md#ba-06-threshold-key-backend)):

@@ -1,8 +1,8 @@
 # Eligibility and Credentials
 
-> **Status:** 📐 Designed · **Scope:** who may submit to a BBSC, and how that is proven on chain · **Last updated:** 2026-10-12
+> **Status:** 📐 Designed · **Scope:** who may submit to a BBSC, and how that is proven on chain · **Last updated:** 2026-10-15
 >
-> Decisions: [BA-02 P1](../adr/Base_Architecture.md#ba-02-design-principles) (no PII), [BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent) (authorities register with tokens), [BA-12](../adr/Base_Architecture.md#ba-12-signature-schemes) (signature schemes), [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility) (tokens, replacement, statistics, token-only, attempt-bound registration), [BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle) (authority exclusion, register early, mapping retention). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
+> Decisions: [BA-02 P1](../adr/Base_Architecture.md#ba-02-design-principles) (no PII), [BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent) (authorities register with tokens), [BA-12](../adr/Base_Architecture.md#ba-12-signature-schemes) (signature schemes), [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility) (tokens, replacement, statistics, token-only, attempt-bound registration), [BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle) (authority exclusion, register early, mapping retention). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `EL-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
 The Interface decides **who** is eligible, by opaque external ID. This document defines how each eligible participant gets a **credential**, how the credentials are committed into a Merkle tree at Starting, and how the contracts check membership.
 
@@ -18,9 +18,9 @@ The Interface decides **who** is eligible, by opaque external ID. This document 
 
 - A participant has **exactly one** credential per attempt and chooses its kind, and so their payment mode, at registration.
 - A WebAuthn passkey is bound to the domain that created it. A voter who registers one can sign only through that client for the rest of the attempt; a raw P-256 key in the CLI, a secp256k1 key or a wallet keeps other clients open ([BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability)). **Proposed:** an election may restrict the origins whose WebAuthn signatures the SAC accepts.
-- A credential value MUST NOT be registered for two participants of the same election.
+- **[EL-01]** A credential value MUST NOT be registered for two participants of the same election.
 - The same external ID MAY be both a voter and an authority of one election, for example a committee member who also votes. Each role is then a separate participant with its own credential. On chain, authority calls name their leaf and ballots from party-list leaves are refused, so the roles stay apart ([BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)).
-- Authorities MUST use an SPK (kind 1 or 2), generated in their key-holder agent and registered with a one-time token ([BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent)).
+- **[EL-02]** Authorities MUST use an SPK (kind 1 or 2), generated in their key-holder agent and registered with a one-time token ([BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent)).
 
 ## 2. Registration (state `Ready`)
 
@@ -45,7 +45,7 @@ sequenceDiagram
 
 Voter registration normally goes through the Interface. A participant may also register directly with Core-API using a **one-time registration token** that the Interface issues, bound to (election, external ID). Core-API stores only the token's hash and accepts it once ([BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility)).
 
-- **Authorities** always register directly, from their key-holder agent, with a token. Core-API MUST NOT accept an authority credential submitted with the Interface's bearer token ([BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent)).
+- **Authorities** always register directly, from their key-holder agent, with a token. **[EL-03]** Core-API MUST NOT accept an authority credential submitted with the Interface's bearer token ([BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent)).
 - **Registration mode** ([BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility)) is set per election:
   - `interface_or_token` (default): both paths above;
   - `token_only`: Core-API accepts only one-time tokens, which the organizer distributes through its own channel. **Proposed:** Core-API then returns the tokens encrypted to an organizer-supplied public key, so the Interface relays them without being able to read them.
@@ -58,7 +58,7 @@ reg_msg = keccak256( "rayshomar/register/v1"
                    ‖ kind ‖ credential )
 ```
 
-- Core-API MUST accept a new registration or a replacement only with a PoP made for the current `attempt_no`.
+- **[EL-04]** Core-API MUST accept a new registration or a replacement only with a PoP made for the current `attempt_no`.
 - A registration carried over to a new attempt keeps its original PoP. Core-API stores the attempt number the PoP was made for and verifies the PoP against it.
 - After a reset, old PoPs therefore cannot be replayed.
 
@@ -68,11 +68,13 @@ reg_msg = keccak256( "rayshomar/register/v1"
 | secp256k1 SPK | Signature over `reg_msg` that `ecrecover`s to the credential address |
 | EOA | EIP-191 `personal_sign` of `reg_msg` by the wallet |
 
-- Core-API MUST verify the PoP before storing a credential.
-- A participant MAY replace their credential while the attempt is in `Ready`. Once a credential is registered, Core-API MUST accept a replacement only with either a signature by the currently registered credential over the new `reg_msg`, or a fresh one-time token. The Interface's bearer token alone can register a first credential but cannot replace one ([BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility)). **Proposed:** the signature is over `keccak256("rayshomar/replace/v1" ‖ reg_msg_new)`, made the same way as the PoP for the old credential's kind; `reg_msg_new` includes the attempt number, so the authorization cannot be replayed in another attempt. The last valid registration wins.
+- **[EL-05]** Core-API MUST verify the PoP before storing a credential.
+- A participant MAY replace their credential while the attempt is in `Ready`. **[EL-06]** Once a credential is registered, Core-API MUST accept a replacement only with either a signature by the currently registered credential over the new `reg_msg`, or a fresh one-time token. The Interface's bearer token alone can register a first credential but cannot replace one ([BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility)). **Proposed:** the signature is over `keccak256("rayshomar/replace/v1" ‖ reg_msg_new)`, made the same way as the PoP for the old credential's kind; `reg_msg_new` includes the attempt number, so the authorization cannot be replayed in another attempt. The last valid registration wins.
 - Voters without a credential when Starting begins are **excluded** from the attempt.
 - Authorities without a credential are excluded only after the Interface confirms it, having been shown the resulting *n*, *t* and collusion bound. Core-API refuses a start with missing authorities until then, and refuses any configuration with *t* > *n* ([BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle)).
-- Registration stays before Starting. Clients SHOULD register participants at invitation time, remind them before the freeze, and show them their registration status ([BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle)).
+- Registration stays before Starting. **[EL-07]** Clients SHOULD register participants at invitation time ([BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle)).
+- **[EL-08]** Clients SHOULD remind them before the freeze ([BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle)).
+- **[EL-09]** Clients SHOULD show them their registration status ([BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle)).
 - When a new attempt is opened after `Cancelled` / `Failed`, **the Interface decides** whether registrations carry over or are reset ([BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle)).
 - **No recovery after Starting.** A credential cannot be replaced once the participant set is frozen. Voters should prefer synced passkeys so a lost device does not mean a lost key ([BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle)).
 
@@ -93,7 +95,7 @@ leaf = keccak256( keccak256( abi.encode(uint8 role, uint8 kind, bytes credential
 | `credential` | the stored credential value |
 | `weight` | voter weight (`1` unless the ballot type uses weighting); `0` for authorities |
 
-**Tree.** Leaves are sorted, and pairs are hashed in sorted order with keccak256 (`StandardMerkleTree` / `MerkleProof.verify` compatible). The Rust implementation in Core-API and the CLI MUST produce byte-identical roots to the OpenZeppelin implementation.
+**Tree.** Leaves are sorted, and pairs are hashed in sorted order with keccak256 (`StandardMerkleTree` / `MerkleProof.verify` compatible). **[EL-10]** The Rust implementation in Core-API and the CLI MUST produce byte-identical roots to the OpenZeppelin implementation.
 
 **Outputs.**
 - `eligibility_root` is written to the BBSC at deployment.
@@ -124,7 +126,8 @@ leaf = keccak256( keccak256( abi.encode(uint8 role, uint8 kind, bytes credential
 ## 5. Privacy notes
 - Leaves contain public keys and addresses only. The mapping `external_id ↔ credential` exists only in the Core DB and at the Interface ([P1](../overview.md#10-design-principles)).
 - On chain a voter is **pseudonymous**: their credential is visible whenever they submit, but their ballot content is not.
-- Core erases the `external_id ↔ credential` mapping after a **retention period configured per election** (0 = at `Finished`) ([BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle)). Core's DB backups keep it until they expire, so the effective retention is the period plus the backup retention. Clients, the Interface included, MUST NOT keep credentials after registration and MUST erase their own link between person and credential within the same period ([BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability), [client obligations §3](client-obligations.md#3-registration-and-the-identity-mapping)).
+- Core erases the `external_id ↔ credential` mapping after a **retention period configured per election** (0 = at `Finished`) ([BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle)). Core's DB backups keep it until they expire, so the effective retention is the period plus the backup retention. **[EL-11]** Clients, the Interface included, MUST NOT keep credentials after registration ([BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability), [client obligations §3](client-obligations.md#3-registration-and-the-identity-mapping)).
+- **[EL-12]** Clients, the Interface included, MUST erase their own link between person and credential within the same period ([BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability), [client obligations §3](client-obligations.md#3-registration-and-the-identity-mapping)).
 - In weighted elections, each leaf carries the voter's weight, so the published leaf list reveals it. The Interface MAY round weights into buckets ([BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations)).
 - A credential reused in several elections, for example one passkey, links the voter's participation across them. Clients may register a new credential per election; nothing requires it ([BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations)).
 
