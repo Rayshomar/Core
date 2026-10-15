@@ -1,8 +1,8 @@
 # Security and Trust Model
 
-> **Status:** 📐 Designed · **Scope:** the whole Rayshomar-Core system · **Last updated:** 2026-10-12
+> **Status:** 📐 Designed · **Scope:** the whole Rayshomar-Core system · **Last updated:** 2026-10-15
 >
-> Terms and abbreviations: see [overview §12](overview.md#12-notation-and-glossary). The words MUST, MUST NOT, SHOULD and MAY are used as defined in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
+> Terms and abbreviations: see [overview §12](overview.md#12-notation-and-glossary). The words MUST, MUST NOT, SHOULD and MAY are used as defined in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `SM-nn` ([BA-01](adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
 This document states what Rayshomar-Core protects, whom it trusts and for what, which threats it addresses, and what it explicitly does **not** guarantee. It is written for auditors, contributors and operators. A design change that weakens any property below needs an ADR.
 
@@ -71,24 +71,45 @@ The properties are measured against the ideal catalog of the [foundations paper]
 The paper's *Transparency* is also served by [P4 and P6](overview.md#10-design-principles). Its remaining properties are not security properties of Core ([BA-03](adr/Base_Architecture.md#ba-03-paper-properties-and-notation)): *Neutrality* is a governance goal and *Generality* and *Cost-Effectiveness* are design goals ([overview §1.1](overview.md#11-goals-beyond-security)); *Robustness* is this threat model as a whole (§4); *Accessibility* is the Interface's responsibility, to which Core contributes the aided payment mode and device targets ([BA-09](adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets)).
 
 Requirements that follow:
-- The threshold *t* MUST be at least 2, and Core-API MUST NOT hold more than one DSK share.
-- Every ballot's ZK proof MUST be bound to the chain ID, the BBSC address and the submitting credential.
-- Core-API MUST deserialize untrusted cryptographic data only with size-limited, versioned safe deserialization ([data formats](protocols/data-formats.md)).
-- The plaintext of an individual ballot MUST NOT be decrypted at any point of the protocol. Only the cipher tally is decrypted.
-- Core-API MUST store its DSK share encrypted at rest, MUST NOT include it in backups, and MUST destroy it when the attempt reaches `Finished`, `Cancelled` or `Failed` ([BA-07](adr/Base_Architecture.md#ba-07-core-api-key-share)).
-- Ballot bytes MUST be stored on chain, in calldata or contract storage, never only off chain ([BA-11](adr/Base_Architecture.md#ba-11-data-storage-and-availability)).
-- Verifiers, key-holder agents and `rayshomar-cli verify` MUST recompute the minimum tally width from the published leaf list and refuse a smaller recorded width ([BA-05](adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width)).
-- Core-API MUST pin only WASM digests from a signed release manifest. Key-holder agents MUST refuse an election whose digests or `backend_id` are not in a manifest they trust ([BA-24](adr/Base_Architecture.md#ba-24-signed-release-manifest)).
-- Authorities' DSK shares MUST be generated, stored and used only in a key-holder agent the authority controls, never in a page served by the Interface. Authorities MUST register their credentials with a one-time registration token ([BA-08](adr/Base_Architecture.md#ba-08-native-key-holder-agent)).
-- A decryption client MUST refuse to produce a partial decryption unless the BBSC, read through an RPC endpoint its operator trusts, holds at least *q* tally attestations for exactly the tally it is given, from the verifier set it approved, over a counted list of at least `min_counted` ballots. Core-API MUST NOT be a tally verifier ([BA-22](adr/Base_Architecture.md#ba-22-tally-attestations), [BA-10](adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)).
-- A tally verifier MUST re-verify every ballot that can affect the counted list and MUST attest only if its own counted list and tally equal the posted ones. *q* MUST be at least 2 outside development, and the verifier set MUST be approved by every authority in DKG round 0 ([BA-22](adr/Base_Architecture.md#ba-22-tally-attestations), [BA-21](adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)).
-- The BBSC MUST accept authority partial decryptions only after Core-API's own partial, MUST accept a result only with *q* verifier result attestations, and MUST allow `fail()` after the decryption deadline only if fewer than *t* partials were posted ([BA-23](adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results)).
-- Core-API MUST NOT replace a registered credential without a signature by that credential or a fresh one-time token ([BA-18](adr/Base_Architecture.md#ba-18-registration-and-eligibility)), and MUST NOT exclude a configured authority at Starting without the Interface's explicit confirmation ([BA-19](adr/Base_Architecture.md#ba-19-credential-life-cycle)).
-- Each key-holder agent MUST show the authority the election parameters $\mathcal{P}$ read from the BBSC, and its round-0 message MUST sign `config_hash` ([BA-21](adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)).
-- Core-API's bundler endpoint MUST return a submission receipt, signed with the operator key, for every UserOp it accepts. Clients MUST keep it and show it to the voter ([BA-26](adr/Base_Architecture.md#ba-26-client-obligations-and-portability)).
-- Core-API MUST accept a registration or a replacement only with a proof of possession made for the current attempt ([BA-18](adr/Base_Architecture.md#ba-18-registration-and-eligibility)).
-- The BBSC MUST accept authority calls only with a leaf from its party list, MUST record at most one partial decryption per party and count partials by party, and MUST refuse ballots from party-list leaves. A ballot's status MUST NOT change once it is final ([BA-13](adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship), [BA-20](adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)).
-- Key-holder agents and verifiers MUST be able to submit through routes their operators choose, never only through Core-API's endpoint. Every on-chain deadline MUST exceed the target chain's forced-inclusion delay plus a margin. Elections on permissioned chains MUST be labelled as giving no guarantee against the chain operator ([BA-10](adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust), [BA-16](adr/Base_Architecture.md#ba-16-deadline-schedule)).
+- **[SM-01]** The threshold *t* MUST be at least 2.
+- **[SM-02]** Core-API MUST NOT hold more than one DSK share.
+- **[SM-03]** Every ballot's ZK proof MUST be bound to the chain ID, the BBSC address and the submitting credential.
+- **[SM-04]** Core-API MUST deserialize untrusted cryptographic data only with size-limited, versioned safe deserialization ([data formats](protocols/data-formats.md)).
+- **[SM-05]** The plaintext of an individual ballot MUST NOT be decrypted at any point of the protocol. Only the cipher tally is decrypted.
+- **[SM-06]** Core-API MUST store its DSK share encrypted at rest ([BA-07](adr/Base_Architecture.md#ba-07-core-api-key-share)).
+- **[SM-07]** Core-API MUST NOT include its DSK share in backups ([BA-07](adr/Base_Architecture.md#ba-07-core-api-key-share)).
+- **[SM-08]** Core-API MUST destroy its DSK share when the attempt reaches `Finished`, `Cancelled` or `Failed` ([BA-07](adr/Base_Architecture.md#ba-07-core-api-key-share)).
+- **[SM-09]** Ballot bytes MUST be stored on chain, in calldata or contract storage, never only off chain ([BA-11](adr/Base_Architecture.md#ba-11-data-storage-and-availability)).
+- **[SM-10]** Verifiers, key-holder agents and `rayshomar-cli verify` MUST recompute the minimum tally width from the published leaf list and refuse a smaller recorded width ([BA-05](adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width)).
+- **[SM-11]** Core-API MUST pin only WASM digests from a signed release manifest ([BA-24](adr/Base_Architecture.md#ba-24-signed-release-manifest)).
+- **[SM-12]** Key-holder agents MUST refuse an election whose digests or `backend_id` are not in a manifest they trust ([BA-24](adr/Base_Architecture.md#ba-24-signed-release-manifest)).
+- **[SM-13]** Authorities' DSK shares MUST be generated, stored and used only in a key-holder agent the authority controls, never in a page served by the Interface ([BA-08](adr/Base_Architecture.md#ba-08-native-key-holder-agent)).
+- **[SM-14]** Authorities MUST register their credentials with a one-time registration token ([BA-08](adr/Base_Architecture.md#ba-08-native-key-holder-agent)).
+- **[SM-15]** A decryption client MUST refuse to produce a partial decryption unless the BBSC, read through an RPC endpoint its operator trusts, holds at least *q* tally attestations for exactly the tally it is given, from the verifier set it approved, over a counted list of at least `min_counted` ballots ([BA-22](adr/Base_Architecture.md#ba-22-tally-attestations), [BA-10](adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)).
+- **[SM-16]** Core-API MUST NOT be a tally verifier ([BA-22](adr/Base_Architecture.md#ba-22-tally-attestations)).
+- **[SM-17]** A tally verifier MUST re-verify every ballot that can affect the counted list ([BA-22](adr/Base_Architecture.md#ba-22-tally-attestations)).
+- **[SM-18]** A tally verifier MUST attest only if its own counted list and tally equal the posted ones ([BA-22](adr/Base_Architecture.md#ba-22-tally-attestations)).
+- **[SM-19]** *q* MUST be at least 2 outside development ([BA-22](adr/Base_Architecture.md#ba-22-tally-attestations)).
+- **[SM-20]** The verifier set MUST be approved by every authority in DKG round 0 ([BA-21](adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)).
+- **[SM-21]** The BBSC MUST accept authority partial decryptions only after Core-API's own partial ([BA-23](adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results)).
+- **[SM-22]** The BBSC MUST accept a result only with *q* verifier result attestations ([BA-23](adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results)).
+- **[SM-23]** The BBSC MUST allow `fail()` after the decryption deadline only if fewer than *t* partials were posted ([BA-23](adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results)).
+- **[SM-24]** Core-API MUST NOT replace a registered credential without a signature by that credential or a fresh one-time token ([BA-18](adr/Base_Architecture.md#ba-18-registration-and-eligibility)).
+- **[SM-25]** Core-API MUST NOT exclude a configured authority at Starting without the Interface's explicit confirmation ([BA-19](adr/Base_Architecture.md#ba-19-credential-life-cycle)).
+- **[SM-26]** Each key-holder agent MUST show the authority the election parameters $\mathcal{P}$ read from the BBSC ([BA-21](adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)).
+- **[SM-27]** Each key-holder agent's round-0 message MUST sign `config_hash` ([BA-21](adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)).
+- **[SM-28]** Core-API's bundler endpoint MUST return a submission receipt, signed with the operator key, for every UserOp it accepts ([BA-26](adr/Base_Architecture.md#ba-26-client-obligations-and-portability)).
+- **[SM-29]** Clients MUST keep the submission receipt ([BA-26](adr/Base_Architecture.md#ba-26-client-obligations-and-portability)).
+- **[SM-30]** Clients MUST show the submission receipt to the voter ([BA-26](adr/Base_Architecture.md#ba-26-client-obligations-and-portability)).
+- **[SM-31]** Core-API MUST accept a registration or a replacement only with a proof of possession made for the current attempt ([BA-18](adr/Base_Architecture.md#ba-18-registration-and-eligibility)).
+- **[SM-32]** The BBSC MUST accept authority calls only with a leaf from its party list ([BA-13](adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)).
+- **[SM-33]** The BBSC MUST record at most one partial decryption per party ([BA-13](adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)).
+- **[SM-34]** The BBSC MUST count partials by party ([BA-13](adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)).
+- **[SM-35]** The BBSC MUST refuse ballots from party-list leaves ([BA-13](adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)).
+- **[SM-36]** A ballot's status MUST NOT change once it is final ([BA-20](adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)).
+- **[SM-37]** Key-holder agents and verifiers MUST be able to submit through routes their operators choose, never only through Core-API's endpoint ([BA-10](adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)).
+- **[SM-38]** Every on-chain deadline MUST exceed the target chain's forced-inclusion delay plus a margin ([BA-10](adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust), [BA-16](adr/Base_Architecture.md#ba-16-deadline-schedule)).
+- **[SM-39]** Elections on permissioned chains MUST be labelled as giving no guarantee against the chain operator ([BA-10](adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)).
 
 ## 4. Threats and mitigations
 
