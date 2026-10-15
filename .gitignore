@@ -1,4 +1,6 @@
 /target
-/devDB/data
+/db/data
 .env
 /React-test
+graphify-out/
+/wasm-dist/

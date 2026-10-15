@@ -1,66 +1,27 @@
-## Foundry
+# Smart Contracts
 
-**Foundry is a blazing fast, portable and modular toolkit for Ethereum application development written in Rust.**
+How to build and test the contracts. **Design:** [Design.md](Design.md). **Function reference:** NatSpec in the sources (`forge doc`).
 
-Foundry consists of:
+> Only Foundry's `Counter` example exists today. It is to be replaced by the BBSC, SAC, PSC and DSC described in [Design.md](Design.md).
 
-- **Forge**: Ethereum testing framework (like Truffle, Hardhat and DappTools).
-- **Cast**: Swiss army knife for interacting with EVM smart contracts, sending transactions and getting chain data.
-- **Anvil**: Local Ethereum node, akin to Ganache, Hardhat Network.
-- **Chisel**: Fast, utilitarian, and verbose solidity REPL.
+## Requirements
+- [Foundry](https://book.getfoundry.sh/) (`forge`, `cast`, `anvil`)
+- `lib/forge-std` is committed in the repository (its `.gitmodules` entry is not registered as a submodule of this repo), so no extra step is needed.
 
-## Documentation
-
-https://book.getfoundry.sh/
-
-## Usage
-
-### Build
-
-```shell
-$ forge build
+## Commands
+```bash
+forge build                 # compile
+forge test                  # run tests (add -vvv for traces)
+forge fmt                   # format
+forge snapshot              # gas snapshots
+forge doc                   # generate reference docs from NatSpec
+anvil                       # local chain for development and end-to-end tests
 ```
 
-### Test
-
-```shell
-$ forge test
+## Layout
 ```
-
-### Format
-
-```shell
-$ forge fmt
-```
-
-### Gas Snapshots
-
-```shell
-$ forge snapshot
-```
-
-### Anvil
-
-```shell
-$ anvil
-```
-
-### Deploy
-
-```shell
-$ forge script script/Counter.s.sol:CounterScript --rpc-url <your_rpc_url> --private-key <your_private_key>
-```
-
-### Cast
-
-```shell
-$ cast <subcommand>
-```
-
-### Help
-
-```shell
-$ forge --help
-$ anvil --help
-$ cast --help
+src/       contracts
+test/      forge tests
+script/    deployment scripts
+lib/       dependencies (forge-std, vendored)
 ```

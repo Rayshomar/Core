@@ -1,0 +1,37 @@
+# Architecture Decision Records
+
+Decisions are recorded in two places ([BA-01](Base_Architecture.md#ba-01-decision-records-and-documentation)):
+
+- **[Base_Architecture.md](Base_Architecture.md)**: the decisions of the design phase, compacted on 2026-10-13 into sections **BA-01 to BA-27**, one per topic, each holding its final decision. Former ADRs 0001–0063 map to these sections ([table](Base_Architecture.md#former-adr-numbers)).
+- **ADR files** `NNNN-short-title.md`: every decision taken after that, one per file, numbered from **0064**. Template: [0000-template.md](0000-template.md).
+
+Each behavior in the docs cites the BA section or the ADR that decided it.
+
+## How ADRs are used here
+
+- **Life cycle:** `Proposed → Accepted`, or `Rejected` (kept, to record why not). An accepted ADR or base section can later become `Deprecated` or `Superseded by` a newer ADR.
+- **Accepted ADRs and base sections are not rewritten.** Only their status line changes. A change of mind is a **new** ADR.
+- Status-line links, on the BA section or ADR being changed:
+  - **Amended by**: a later ADR *changes* part of this decision;
+  - **Refined by**: a later ADR *settles an open follow-up* of this decision without changing it;
+  - **Superseded by**: a later ADR *replaces* this decision entirely.
+
+  The new ADR names what it changes on its own *Amends*, *Refines* or *Supersedes* line.
+- **Workflow:**
+  1. Open an issue.
+  2. Copy the template with the next number, status `Proposed`.
+  3. Open a merge request with the ADR and the doc changes it implies, including the status line of every BA section or ADR it changes. Fill in the ADR's *Implementation impact* section, and set the markers of built parts it invalidates to `📐 since ADR-NNNN` ([BA-01](Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
+  4. Discuss in the MR.
+  5. The decider sets `Accepted` (with the date) or `Rejected`, and the MR is merged.
+  6. The planner turns the *Implementation impact* section into issues. Implementation MRs cite the BA section or ADR number and the requirement IDs they implement.
+- The design docs describe the *current* design; the base architecture and the ADRs record *why*.
+
+## Index
+
+Base architecture: see its [index](Base_Architecture.md#index).
+
+Later ADRs:
+
+| ADR | Title | Status |
+|---|---|---|
+| — | None yet | — |

@@ -6,8 +6,6 @@ edition = "2024"
 [dependencies]
 axum = "0.8.9"
 dotenvy = "0.15.7"
-rand = "0.10.3"
-serde = "1.0.229"
 sqlx = {version = "0.9.0", features = [
     "runtime-tokio",
     "tls-rustls",
@@ -15,14 +13,7 @@ sqlx = {version = "0.9.0", features = [
     "uuid",
     "macros"
 ] }
-tfhe = { version = "1.8.1", features = ["boolean", "shortint", "integer","zk-pok"] }
 tokio = { version = "1.53.2", features = ["macros", "rt-multi-thread"] }
-serde_json = "1.0.151"
 utoipa = { version = "6.0.0", features = ["axum_extras"] }
-utoipa-scalar = { version = "0.4.0", features = ["axum"] }
 utoipa-swagger-ui = { version = "10.0.1", features = ["axum"] }
-postcard = "1.1.3"
-
-[dev-dependencies]
-reqwest = { version = "0.13.5", features = ["json"] }
 
