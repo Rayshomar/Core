@@ -49,7 +49,7 @@
 
 ## BA-01: Decision records and documentation
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0064](0064-development-conventions-and-toolchain.md)
 - **Date:** 2026-10-13; point 4 added 2026-10-15 by the project owner, as an update of this section rather than a new ADR
 - **Deciders:** Rayshomar-Core maintainers
 - **Former ADRs:** 0001, 0002, 0059 (where the paper lives; notation in ADRs)
@@ -259,7 +259,7 @@ A further question was whether results should report how many ballots sanitizati
 
 ## BA-05: Ballot types and tally width
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0065](0065-canonical-encodings.md)
 - **Date:** 2026-10-12
 - **Deciders:** Rayshomar-Core maintainers
 - **Former ADRs:** 0007, 0025, 0043, 0058
@@ -317,7 +317,7 @@ The legacy prototype hard-coded two election types: type 0 (0/1 entries with min
 
 ## BA-06: Threshold key backend
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0066](0066-cryptographic-building-blocks.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Former ADRs:** 0005, 0016
@@ -365,7 +365,7 @@ Whatever protocol is chosen must produce the EK, the EvK (needed for [BA-04](#ba
 
 ## BA-07: Core-API key share
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0066](0066-cryptographic-building-blocks.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Former ADRs:** 0006, 0028, 0045
@@ -402,7 +402,7 @@ Core-API was to destroy its envelope-encrypted share when an attempt ends, by se
 
 ## BA-08: Native key-holder agent
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0066](0066-cryptographic-building-blocks.md), [ADR-0068](0068-v1-scope-archive-and-retention.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Former ADRs:** 0032, 0019; 0017 (superseded, see *Context*)
@@ -490,7 +490,7 @@ TFHE-rs lets the prover choose `ZkComputeLoad`, which shifts work between buildi
 
 ## BA-10: Deployment targets and chain trust
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0067](0067-bulletin-board-and-life-cycle.md)
 - **Date:** 2026-10-12
 - **Deciders:** Rayshomar-Core maintainers
 - **Former ADRs:** 0008, 0035, 0052
@@ -538,7 +538,7 @@ The [2026-10-11 review](../reviews/2026-10-11-security-ux-review.md) found that 
 
 ## BA-11: Data storage and availability
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0068](0068-v1-scope-archive-and-retention.md)
 - **Date:** 2026-10-12
 - **Deciders:** Rayshomar-Core maintainers
 - **Former ADRs:** 0009, 0027, 0042, 0057
@@ -592,7 +592,7 @@ At first, the `offchain` strategy also covered ballots: the voter uploaded the b
 
 ## BA-12: Signature schemes
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0066](0066-cryptographic-building-blocks.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Former ADRs:** 0010
@@ -622,7 +622,7 @@ Aided voters authenticate UserOps with an SSK. The Interface wants to manage SSK
 
 ## BA-13: ERC-4337 accounts and sponsorship
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0064](0064-development-conventions-and-toolchain.md), [ADR-0068](0068-v1-scope-archive-and-retention.md)
 - **Date:** 2026-10-12
 - **Deciders:** Rayshomar-Core maintainers
 - **Former ADRs:** 0026, 0051, 0049 (party-bound calls)
@@ -758,7 +758,7 @@ An aborted DKG was first to return the same attempt to Ready. [Review CONS-01](.
 
 ## BA-16: Deadline schedule
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0067](0067-bulletin-board-and-life-cycle.md)
 - **Date:** 2026-10-12
 - **Deciders:** Rayshomar-Core maintainers
 - **Former ADRs:** 0053, 0040 (the Stopped deadline)
@@ -845,7 +845,7 @@ Options considered: a readiness report plus an organizer guide; a guide and an e
 
 ## BA-18: Registration and eligibility
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0065](0065-canonical-encodings.md), [ADR-0066](0066-cryptographic-building-blocks.md)
 - **Date:** 2026-10-12
 - **Deciders:** Rayshomar-Core maintainers
 - **Former ADRs:** 0020, 0030, 0036, 0050
@@ -904,7 +904,7 @@ The [2026-10-11 review](../reviews/2026-10-11-security-ux-review.md) found more 
 
 ## BA-19: Credential life cycle
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0067](0067-bulletin-board-and-life-cycle.md), [ADR-0068](0068-v1-scope-archive-and-retention.md)
 - **Date:** 2026-10-12
 - **Deciders:** Rayshomar-Core maintainers
 - **Former ADRs:** 0021, 0039, 0041, 0055 (mapping retention)
@@ -1012,7 +1012,7 @@ The [2026-10-11 review](../reviews/2026-10-11-security-ux-review.md) then found:
 
 ## BA-21: Approval of the election parameters
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0065](0065-canonical-encodings.md)
 - **Date:** 2026-10-12
 - **Deciders:** Rayshomar-Core maintainers
 - **Former ADRs:** 0061, 0034 (approval of the verifier set)
@@ -1054,7 +1054,7 @@ Round 0 then approved only the party list, the verifier set, *q* and `min_counte
 
 ## BA-22: Tally attestations
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0066](0066-cryptographic-building-blocks.md), [ADR-0067](0067-bulletin-board-and-life-cycle.md), [ADR-0068](0068-v1-scope-archive-and-retention.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Former ADRs:** 0018, 0033, 0034 (*q* ≥ 2)
@@ -1102,7 +1102,7 @@ Options considered: re-verification with a minimum counted set; re-verification 
 
 ## BA-23: Partial decryption and attested results
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0067](0067-bulletin-board-and-life-cycle.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Former ADRs:** 0037
@@ -1137,7 +1137,7 @@ Options considered: Core posts first, with open, attested result posting; Core p
 
 ## BA-24: Signed release manifest
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0066](0066-cryptographic-building-blocks.md)
 - **Date:** 2026-10-12
 - **Deciders:** Rayshomar-Core maintainers
 - **Former ADRs:** 0044; the open question on signers from 0060
@@ -1211,7 +1211,7 @@ Participants and auditors must be able to take part in, or verify, an election w
 
 ## BA-26: Client obligations and portability
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0068](0068-v1-scope-archive-and-retention.md)
 - **Date:** 2026-10-12
 - **Deciders:** Rayshomar-Core maintainers
 - **Former ADRs:** 0055 (client obligations, bundlers), 0062, 0063
@@ -1268,7 +1268,7 @@ The paper expects one Core and many Interfaces, which voters can choose between.
 
 ## BA-27: Accepted v1 limitations
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0068](0068-v1-scope-archive-and-retention.md)
 - **Date:** 2026-10-12
 - **Deciders:** Rayshomar-Core maintainers
 - **Former ADRs:** 0047, 0056

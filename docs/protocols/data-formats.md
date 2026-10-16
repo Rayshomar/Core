@@ -1,8 +1,8 @@
 # Data Formats
 
-> **Status:** 📐 Designed · **Scope:** serialization, hashing, identifiers and large-data references used across all parts · **Last updated:** 2026-10-15
+> **Status:** 📐 Designed · **Scope:** serialization, hashing, identifiers and large-data references used across all parts · **Last updated:** 2026-10-16
 >
-> Decisions: [BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust) (no-chain board), [BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability) (storage strategies, IPFS, ballots on chain, pinning and archive), [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility) (registration message), [BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest) (release manifest). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `DF-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
+> Decisions: [BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust) (no-chain board), [BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability) (storage strategies, IPFS, ballots on chain, pinning and archive), [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility) (registration message), [BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest) (release manifest), [ADR-0064](../adr/0064-development-conventions-and-toolchain.md) (identifiers), [ADR-0065](../adr/0065-canonical-encodings.md) (canonical encodings), [ADR-0066](../adr/0066-cryptographic-building-blocks.md) (HPKE, sealed secrets, release manifest), [ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md) (no-chain board), [ADR-0068](../adr/0068-v1-scope-archive-and-retention.md) (archive format, deferrals). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `DF-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
 ---
 
@@ -32,17 +32,23 @@ The hash function is **keccak256** everywhere data is referenced on chain, so co
 | Tag | Used for | Defined in |
 |---|---|---|
 | `rayshomar/register/v1` | Registration message signed as proof of possession; bound to the attempt ([BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility)) | [eligibility](eligibility.md#2-registration-state-ready) |
-| `rayshomar/replace/v1` (**Proposed**) | Authorization of a credential replacement, signed by the currently registered credential ([BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility)) | [eligibility](eligibility.md#2-registration-state-ready) |
+| `rayshomar/replace/v1` | Authorization of a credential replacement, signed by the currently registered credential ([BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility), [ADR-0065](../adr/0065-canonical-encodings.md)) | [eligibility](eligibility.md#2-registration-state-ready) |
 | *(OpenZeppelin standard leaf, no tag)* | Eligibility leaves | [eligibility](eligibility.md#3-the-eligibility-tree-state-starting) |
 | `rayshomar/ballot/v1` | ZK proof metadata of a ballot | [ballot submission](ballot-submission.md#1-the-ballot-payload) |
 | `rayshomar/dkg/v1` | DKG session ID | [key generation](key-generation.md#1-parties-and-parameters) |
 | `rayshomar/board/v1` | No-chain board entries | §6 |
-| `rayshomar/config/v1` | `config_hash`, the hash of the BBSC configuration that authorities sign in DKG round 0 ([BA-21](../adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)); **Proposed** encoding: `abi.encode` of the configuration struct | [key generation](key-generation.md#4-message-transport) |
+| `rayshomar/config/v1` | `config_hash`, the hash of the BBSC configuration that authorities sign in DKG round 0 ([BA-21](../adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)); encoding below | [key generation](key-generation.md#4-message-transport) |
 | `rayshomar/receipt/v1` | Submission receipt signed by Core-API's operator key: `user_op_hash ‖ bbsc_address ‖ received_at` ([BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability)) | [ballot submission](ballot-submission.md#2-aided-path-erc-4337) |
 
-**Exception:** WASM artifacts are identified by their **SHA-256** digest, so the same value works for browser Subresource Integrity (`integrity="sha256-…"`) and for the BBSC record. The maintainers' signed **release manifest** lists the approved digests ([BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest); format ❓).
+**Exception:** WASM artifacts are identified by their **SHA-256** digest, so the same value works for browser Subresource Integrity (`integrity="sha256-…"`) and for the BBSC record. The maintainers' signed **release manifest** lists the approved digests ([BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest), §8).
 
 Payload hashes are always taken over the exact serialized bytes (`payload_hash = keccak256(bytes)`).
+
+**Configuration hash** ([ADR-0065](../adr/0065-canonical-encodings.md)). The configuration group of the BBSC ([contracts/Design.md §2.1](../../contracts/Design.md#21-state)) is defined once, as the Solidity struct `ElectionConfig` in `contracts/src/interfaces/`, and bound in Rust with alloy's `sol!`. Every field of it, the WASM digests included, is set at deployment.
+
+- **[DF-07]** `config_hash` MUST be `keccak256(abi.encode("rayshomar/config/v1", config, parties, t))`, over the `ElectionConfig`, the ordered party list and the threshold *t*. It MUST NOT cover the eligibility root or the leaf list ([BA-21](../adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters) point 6).
+
+Ballot parameters ([ballot types §1](ballot-types.md#1-the-ballot-type-framework)) and registration statistics ([eligibility §3](eligibility.md#3-the-eligibility-tree-state-starting)) are ABI-encoded structs as well, hashed as payloads.
 
 ## 4. Large data and blob references
 
@@ -65,7 +71,7 @@ For `calldata`, the bytes are located through the event that carries them (trans
 | **EvK** | **Very large** (tens to hundreds of MB, parameter- and compression-dependent) | **off-chain only** |
 | DKG messages | Backend-dependent | any |
 | Eligibility leaf list | ~100 bytes × participants | any |
-| Registration statistics ([BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility)) | Small | any |
+| Registration statistics ([BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility); ABI-encoded struct, [EL-14]) | Small | any |
 | Cipher tally | Small to medium | any |
 | Partial decryptions + proofs | Small to medium (backend-dependent) | any |
 | Result | Small | storage |
@@ -76,7 +82,9 @@ For `calldata`, the bytes are located through the event that carries them (trans
 
 Off-chain objects stay available beyond Core-API's own pinning ([BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability)):
 - verifiers pin every object they fetch for attestation;
-- when an attempt reaches a terminal state after deployment, Core-API exports and pins an **archive** of every off-chain object its BBSC references (**Proposed:** IPFS's CAR format). Each object in it is checked against its BlobRef hash, so the archive needs no on-chain reference.
+- when an attempt reaches a terminal state after deployment, Core-API exports and pins an **archive** of every off-chain object its BBSC references. Each object in it is checked against its BlobRef hash, so the archive needs no on-chain reference.
+
+**[DF-16]** The attempt archive MUST be a CAR file (IPFS's content-addressed archive format) holding every off-chain object the BBSC references, each matching its BlobRef hash ([ADR-0068](../adr/0068-v1-scope-archive-and-retention.md)).
 
 ## 5. API and identifier conventions
 - **JSON over HTTP** (Core-API). Hashes, addresses, public keys and signatures are `0x`-prefixed lowercase hex; addresses MAY use EIP-55 checksums. Large binary objects are transferred as `application/octet-stream` or referenced by URI, never embedded in JSON.
@@ -85,7 +93,7 @@ Off-chain objects stay available beyond Core-API's own pinning ([BA-11](../adr/B
 
 | Identifier | Format |
 |---|---|
-| `election_id`, `attempt_id`, other Core-internal IDs | UUID (**Proposed:** v7, time-ordered) |
+| `election_id`, `attempt_id`, other Core-internal IDs | UUID v7, time-ordered ([ADR-0064](../adr/0064-development-conventions-and-toolchain.md)) |
 | External IDs from the Interface (election, voter, authority, organization) | Opaque strings, at most 128 characters, never PII ([P1](../overview.md#10-design-principles)) |
 | `chain_id` | EIP-155 chain ID; `0` in no-chain mode |
 | `core_instance_id` | Configured per Core deployment, so registration messages from different Core deployments can't collide |
@@ -103,15 +111,47 @@ In no-chain mode, which is for development and tests only ([BA-10](../adr/Base_A
 | `timestamp` | Core's clock |
 | `entry_hash` | `keccak256(abi.encode("rayshomar/board/v1", seq, prev_hash, kind, payload, timestamp))` |
 | `signature` | Core's operator key over `entry_hash` (secp256k1, EIP-191) |
+| Submitter signature | For DKG messages and partials, the authority's SSK signature over `keccak256(payload)`, whose payload names the authority's leaf; for attestations, the verifier's account-key signature. Empty for Core's own entries |
 
 - Core returns `(seq, entry_hash, head_hash)` as a signed receipt for every submission.
 - Anyone given the log can verify the chain of hashes and signatures.
-- **Proposed:** periodically anchor the head hash on a public chain, so later rewriting would be detectable.
 
-## 7. Open questions
+Requirements ([ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md)):
+- **[DF-13]** Core-API MUST append an authority's DKG message or partial only with a valid signature by the SSK of a party-list leaf named in its payload, and a verifier's attestation only with a valid signature by an approved verifier's account key. It MUST store that signature in the entry.
+- **[DF-14]** Core-API MUST serve an attempt's board log, entries and signatures, so clients can verify it themselves.
+- **[DF-15]** Core-API MUST mark a no-chain election as a test election in its API and in the board's configuration entry.
+- The `board_entry` table is append-only, enforced by a trigger and by DB grants ([db/Design.md §4.16](../../db/Design.md#416-board_entry-core-owned-no-chain-mode-only)).
+- Deferred after v1 ([ADR-0068](../adr/0068-v1-scope-archive-and-retention.md)): periodically anchoring the head hash on a public chain, so later rewriting would be detectable.
+
+## 7. Encryption to a party and sealed secrets
+
+Decided in [ADR-0066](../adr/0066-cryptographic-building-blocks.md).
+
+**Encryption to a party.** DKG point-to-point payloads ([key generation §4](key-generation.md#4-message-transport)), the shares the `insecure-dev` dealer sends ([key generation §7](key-generation.md#7-backends)) and registration tokens in `token_only` elections ([eligibility §2](eligibility.md#2-registration-state-ready)) are encrypted to the recipient's X25519 public key.
+
+- **[DF-08]** Encryption to a party's public key MUST use HPKE (RFC 9180) in base mode with DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and ChaCha20-Poly1305. Each use binds its context in the HPKE `info`; for DKG payloads, see [KG-19].
+
+X25519 is not post-quantum ([security model §5.1](../security-model.md#51-post-quantum-status-of-published-data), T33).
+
+**Sealed secrets.** One versioned envelope holds every secret that a participant's device keeps at rest: the browser's `SealedSecret` ([wasm/Design.md §3](../../wasm/Design.md#3-shared-types-and-conventions)), the CLI keystore and DSK share backups ([key generation §6](key-generation.md#6-storing-dsk-shares)). Core-API's own share is envelope-encrypted under a KEK instead ([BA-07](../adr/Base_Architecture.md#ba-07-core-api-key-share)).
+
+- **[DF-09]** The envelope MUST carry a header with its version, its kind and the Argon2id parameters, and MUST encrypt with XChaCha20-Poly1305 under a key derived from the passphrase with Argon2id.
+
+Unlocking is by passphrase; the operating system's keychain comes later. **Proposed:** a WebAuthn PRF output as a further unlock method in browsers.
+
+## 8. Release manifest
+
+The maintainers publish a signed manifest for every release ([BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest), [ADR-0066](../adr/0066-cryptographic-building-blocks.md)). Core-API pins only digests from it ([SM-11]), and key-holder agents and `rayshomar-cli verify` check digests and backend IDs against it ([KG-16], [KG-18], [SM-12]).
+
+- **[DF-10]** A release manifest MUST be canonical JSON (RFC 8785) listing every artifact (WASM modules, JS glue, the CLI and key-holder agent binaries) with its name, SHA-256 digest and size, the approved DKG backend IDs, and the protocol and TFHE-rs versions.
+- **[DF-11]** A consumer MUST accept a manifest only with valid detached Ed25519 signatures by at least *k* of the *m* keys in its trust list. Core-API's trust list is configured; the CLI's is built in.
+- **[DF-12]** The development key, which signs development manifests, MUST NOT be in any release trust list.
+
+`insecure-dev` is never an approved backend in a release manifest ([BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest)). ❓ Who signs, and whether one signer must be independent of the Core operator ([BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest)).
+
+## 9. Open questions
 Deferred to implementation:
 - ❓ Size limits per object type (§2).
 - ❓ Compressed EvK format (depends on the production key backend).
-- ❓ Whether the board in no-chain mode should also be signed by authorities.
 - ❓ Which IPFS pinning services Core and clients use.
 - ❓ Format and signing scheme of the release manifest ([BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest)).

@@ -1,6 +1,6 @@
 # Smart Contracts — Design
 
-> **Status:** 📐 Designed (only Foundry's `Counter` boilerplate exists today) · **Scope:** BBSC, SAC, PSC, DSC and their use of ERC-4337 · **Last updated:** 2026-10-12
+> **Status:** 📐 Designed (only Foundry's `Counter` boilerplate exists today) · **Scope:** BBSC, SAC, PSC, DSC and their use of ERC-4337 · **Last updated:** 2026-10-16
 >
 > Read [docs/overview.md](../docs/overview.md) first. Protocols used here: [eligibility](../docs/protocols/eligibility.md), [ballot submission](../docs/protocols/ballot-submission.md), [key generation](../docs/protocols/key-generation.md), [threshold decryption](../docs/protocols/threshold-decryption.md), [data formats](../docs/protocols/data-formats.md). Function-level reference will live in NatSpec (`forge doc`).
 
@@ -57,7 +57,7 @@ flowchart TB
 ### 2.1 State
 | Group | Contents | Written |
 |---|---|---|
-| **Configuration** | Election reference (`keccak256(core_instance_id, election_id, attempt)`), name, start/end time, ballot type `id` + `params_hash` (params as BlobRef), tally width, re-voting policy, storage strategy, protocol version, TFHE-rs version + parameter set, DKG `backend_id`, `ZkComputeLoad`, `report_invalid`, WASM artifact digests (from a signed release manifest, [BA-24](../docs/adr/Base_Architecture.md#ba-24-signed-release-manifest)), operator address, DSC address, registered SACs, **verifier set + q + `min_counted`** (approved by the authorities in DKG round 0; [BA-22](../docs/adr/Base_Architecture.md#ba-22-tally-attestations), [BA-21](../docs/adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)), `max_ballots_per_leaf` ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)), the deadline durations ([BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule)), the permissioned-chain label ([BA-10](../docs/adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)), **Proposed** `allowed_origins` ([BA-26](../docs/adr/Base_Architecture.md#ba-26-client-obligations-and-portability)) | At deployment; never changed |
+| **Configuration** | Election reference (`keccak256(core_instance_id, election_id, attempt)`), name, start/end time, ballot type `id` + `params_hash` (params as BlobRef), tally width, re-voting policy, storage strategy, protocol version, TFHE-rs version + parameter set, DKG `backend_id`, `ZkComputeLoad`, `report_invalid`, WASM artifact digests (from a signed release manifest, [BA-24](../docs/adr/Base_Architecture.md#ba-24-signed-release-manifest)), operator address, DSC address, registered SACs, **verifier set + q + `min_counted`** (approved by the authorities in DKG round 0; [BA-22](../docs/adr/Base_Architecture.md#ba-22-tally-attestations), [BA-21](../docs/adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)), `max_ballots_per_leaf` ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)), the deadline durations ([BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule)), the permissioned-chain label ([BA-10](../docs/adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)), `allowed_origins`, deferred after v1 ([ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md), [BA-26](../docs/adr/Base_Architecture.md#ba-26-client-obligations-and-portability)) | At deployment; never changed |
 | **Eligibility** | `eligibility_root`, leaf-list BlobRef, registration-statistics BlobRef ([BA-18](../docs/adr/Base_Architecture.md#ba-18-registration-and-eligibility)), voter and authority counts | At deployment |
 | **Key holders** | Ordered party list (authority leaves + Core operator), mapping each authority leaf to its party index; *t* | At deployment |
 | **Keys** | BlobRefs for EK, EvK, CRS; $\mathrm{VK}_k$; DKG transcript hash | Starting |
@@ -68,6 +68,8 @@ flowchart TB
 | **Decryption** | Partials `(party, BlobRef, status)`, at most one per party; the operator's partial first | Finishing |
 | **Result** | Result bytes + hash | Finishing → Finished |
 | **Phase** | See §2.2 | Every transition |
+
+The configuration group is one Solidity struct, `ElectionConfig` in `src/interfaces/`, which Rust binds with alloy's `sol!`. `configHash()` is `keccak256(abi.encode("rayshomar/config/v1", config, parties, t))`; the ballot parameters are `abi.encode(id, params)` with a parameter struct per ballot type ([ADR-0065](../docs/adr/0065-canonical-encodings.md), [data formats §3](../docs/protocols/data-formats.md#3-hashing-and-domain-separation)).
 
 ### 2.2 Phases
 The BBSC mirrors the attempt's state ([overview §8](../docs/overview.md#8-election-life-cycle)) in its own phase machine. Phases only move forward.
@@ -80,7 +82,7 @@ The BBSC mirrors the attempt's state ([overview §8](../docs/overview.md#8-elect
 | `Tallying` | Finishing | `postTally()` by the operator, after every ballot has a verification status. Inside this phase the **decryption window** opens only after *q* verifier attestations for the posted tally, and only if the counted list has at least `min_counted` entries ([BA-22](../docs/adr/Base_Architecture.md#ba-22-tally-attestations)). |
 | `Finished` | Finished | `postResult()` by **anyone**, once *q* verifiers attested the same result ([BA-23](../docs/adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results)) |
 | `Cancelled` | Cancelled | `cancel()` by the operator from `Locked` or `Open` only, never after voting ends ([BA-15](../docs/adr/Base_Architecture.md#ba-15-election-attempts-and-transitions)) |
-| `Failed` | Failed | `abort(reason)` by the operator from `Locked` when the DKG cannot complete ([BA-15](../docs/adr/Base_Architecture.md#ba-15-election-attempts-and-transitions)); `fail(reason)` by the operator from `Tallying` after the attestation deadline, or after the decryption deadline if fewer than *t* partials were posted ([BA-15](../docs/adr/Base_Architecture.md#ba-15-election-attempts-and-transitions), [BA-23](../docs/adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results)). **Proposed:** also from `Closed` when verification misses its deadline ([BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule)) |
+| `Failed` | Failed | `abort(reason)` by the operator from `Locked` when the DKG cannot complete ([BA-15](../docs/adr/Base_Architecture.md#ba-15-election-attempts-and-transitions)); `fail(reason)` by the operator from `Tallying` after the attestation deadline, or after the decryption deadline if fewer than *t* partials were posted ([BA-15](../docs/adr/Base_Architecture.md#ba-15-election-attempts-and-transitions), [BA-23](../docs/adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results)). `fail(verification_timeout)` from `Closed` when a ballot is still pending at the end of the verification window, and `fail(invalid_partials)` from `Tallying` when *t* or more partials were posted but no result has *q* attestations at the end of the result window ([BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule), [ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)) |
 
 ### 2.3 Functions (conceptual)
 | Function | Caller | Phase | Effect |
@@ -96,10 +98,10 @@ The BBSC mirrors the attempt's state ([overview §8](../docs/overview.md#8-elect
 | `postVerification(indices, statuses, witnesses)` | Operator | `Open`, `Closed` | Sets each `pending` ballot's final status: `verified`, `rejected(reason)`, or `skipped` with the index of a newer `verified` ballot of the same leaf as witness (`last_counts` only). A final status never changes ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)) |
 | `stop()` / `close()` | Operator | `Open → Closed` | Stops accepting ballots |
 | `postTally(countedList, cipherTally)` | Operator | `Closed → Tallying` | Requires no pending ballot |
-| `attestTally(tallyHash)` | Verifier of the approved set (never the operator) | `Tallying` | Records an attestation for the posted counted list and tally, made after re-verifying the ballots ([BA-22](../docs/adr/Base_Architecture.md#ba-22-tally-attestations)); *q* distinct ones open the decryption window if the counted list has at least `min_counted` entries |
+| `attestTally(tallyHash)` | Verifier of the approved set (never the operator), as `msg.sender` in a plain transaction ([ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)) | `Tallying` | Records an attestation for the posted counted list and tally, made after re-verifying the ballots ([BA-22](../docs/adr/Base_Architecture.md#ba-22-tally-attestations)); *q* distinct ones open the decryption window if the counted list has at least `min_counted` entries |
 | `postPartialDecryption(leaf, data)` | Key holders: the operator first, then authorities via SAC with their leaf | `Tallying`, window open | Records the party's partial, at most one per party; authority partials are accepted only after the operator's ([BA-23](../docs/adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results), [BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)) |
 | `postPartialVerification(party, valid)` | Operator | `Tallying` | Records Core's verification result (informational) |
-| `attestResult(resultHash)` | Verifier of the approved set | `Tallying` | Records that the verifier checked the partials and combined them into this result ([BA-23](../docs/adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results)) |
+| `attestResult(resultHash)` | Verifier of the approved set, as `msg.sender` in a plain transaction | `Tallying` | Records that the verifier checked the partials and combined them into this result ([BA-23](../docs/adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results)) |
 | `postResult(result)` | Anyone | `Tallying → Finished` | Requires *q* distinct result attestations for `keccak256(result)` |
 | `cancel()` / `fail(reason)` | Operator | see §2.2 | Terminal; `fail` only under the conditions in §2.2 |
 
@@ -114,19 +116,19 @@ Every function emits an event carrying everything an indexer needs, including th
 - No partial decryption is accepted before *q* distinct verifiers of the approved set have attested to the posted tally hash, nor when the counted list has fewer than `min_counted` entries. No authority partial is accepted before the operator's partial.
 - `postResult` requires *q* distinct result attestations for the posted result.
 - No leaf submits more than `max_ballots_per_leaf` ballots.
-- `fail()` after the decryption deadline is possible only if fewer than *t* partials were posted.
+- `fail()` after the decryption deadline is possible only if fewer than *t* partials were posted, or with reason `invalid_partials` once the result window has ended without an attested result.
 - The ballot type, storage strategy and WASM digests cannot be changed by anyone, the operator included, once ballots can be cast.
 
 ## 3. SAC: Smart Account Contract
 
 **Role.** An ERC-4337 account shared by a batch of aided voters (and authorities). It authenticates each UserOp with eligibility data instead of a single owner key.
 
-**State.** Owner (its DSC); `roots[bbsc] → eligibility_root`, registered by the DSC per election; **Proposed** `eligible[leaf]` cache; **Proposed** `origins[bbsc]`, the hashes of the election's allowed client origins, registered with the root (empty = no restriction; [BA-26](../docs/adr/Base_Architecture.md#ba-26-client-obligations-and-portability)).
+**State.** Owner (its DSC); `roots[bbsc] → eligibility_root`, registered by the DSC per election. Deferred after v1 ([ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)): an `eligible[leaf]` cache, and `origins[bbsc]`, the hashes of the election's allowed client origins, registered with the root (empty = no restriction; [BA-26](../docs/adr/Base_Architecture.md#ba-26-client-obligations-and-portability)).
 
 **`validateUserOp`** MUST check, in order ([ballot submission §2.2](../docs/protocols/ballot-submission.md#22-what-each-contract-must-check)):
 1. decode `signature` = `(role, kind, credential, weight, merkle_proof, sig)` and compute the leaf;
 2. Merkle proof of the leaf against `roots[target BBSC]`;
-3. `sig` over `userOpHash`: P-256 raw or WebAuthn (precompile when available, Solidity fallback), or secp256k1. **Proposed:** for a WebAuthn assertion, when `origins[target BBSC]` is not empty, the hash of the `clientDataJSON` origin must be in it;
+3. `sig` over `userOpHash`: P-256 raw or WebAuthn (precompile when available, Solidity fallback), or secp256k1. A WebAuthn assertion needs the UP and UV flags, `type` `webauthn.get` and `userOpHash` as its challenge ([EL-15], [ADR-0066](../docs/adr/0066-cryptographic-building-blocks.md)). After v1: for a WebAuthn assertion, when `origins[target BBSC]` is not empty, the hash of the `clientDataJSON` origin must be in it;
 4. `callData` is `execute(BBSC, f(leaf, …))`, where `f` is `submitBallot` for voters, or an authority function for authorities, **with the same leaf** (authority functions take it as their first argument, [BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship));
 5. the nonce key equals `uint192(keccak256(leaf))` (2D nonces let many voters share the account).
 
@@ -193,7 +195,7 @@ sequenceDiagram
 
 ## 8. Gas and storage
 - Storage strategy dominates cost ([BA-11](../docs/adr/Base_Architecture.md#ba-11-data-storage-and-availability)). Ballots always use `calldata` or `storage` ([BA-11](../docs/adr/Base_Architecture.md#ba-11-data-storage-and-availability)). `calldata` pays for the bytes once and keeps only 32-byte hashes in storage; `storage` pays for every 32-byte word; `offchain` pays only for the reference.
-- Merkle verification costs about `log₂(N)` hashes. The **Proposed** eligibility cache makes re-votes cheaper.
+- Merkle verification costs about `log₂(N)` hashes. An eligibility cache, deferred after v1, would make re-votes cheaper.
 - P-256 verification costs a few thousand gas with a precompile but hundreds of thousands with the Solidity fallback, and WebAuthn adds parsing on top. Fee estimation must use the target chain's real numbers.
 - Verification flags are posted in **batches**.
 
@@ -208,15 +210,15 @@ contracts/
   test/                      forge tests (incl. cross-implementation vectors from Rust)
   script/                    deployment scripts
 ```
-- Dependencies (**Proposed**): ERC-4337 reference account/paymaster base contracts; OpenZeppelin (`MerkleProof`, P-256/WebAuthn verification, `Create2`).
+- Toolchain and dependencies ([ADR-0064](../docs/adr/0064-development-conventions-and-toolchain.md)): the newest stable Solidity 0.8.x, pinned to one exact version; OpenZeppelin Contracts 5.x (`MerkleProof`, `P256`, `WebAuthn`, `Create2`); Safe for the DSC ([BA-14](../docs/adr/Base_Architecture.md#ba-14-deployer-contract)). The ERC-4337 base contracts follow the EntryPoint version (§10).
 - Every external function, event and error carries **NatSpec** (`@notice`, `@dev`, `@param`, `@return`); `forge doc` generates the reference.
 - The `Counter` example contract, script and test are to be removed.
 
 ## 10. Open questions
 Deferred to implementation:
 - ❓ SAC batch size (benchmark).
-- ❓ Solidity version and EntryPoint version(s) to support.
-- ❓ How verifiers submit attestations (**Proposed:** their own accounts, through an RPC endpoint they choose, [BA-10](../docs/adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)), and the default deadline values ([BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule)).
+- ❓ The EntryPoint version: the newest one the target chains' bundlers support, chosen from the ERC-4337 feasibility research ([ADR-0064](../docs/adr/0064-development-conventions-and-toolchain.md)).
+- ❓ The default deadline values ([BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule)). Verifiers attest from their own accounts ([ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)).
 - ❓ The `min_counted` floor and the `max_ballots_per_leaf` default ([BA-22](../docs/adr/Base_Architecture.md#ba-22-tally-attestations), [BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)).
 - ❓ The authority allowance per DKG backend and its retry margin ([BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)).
 - ❓ The forced-inclusion delay and timestamp drift of each supported public chain ([BA-10](../docs/adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)).
