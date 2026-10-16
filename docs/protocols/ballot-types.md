@@ -1,8 +1,8 @@
 # Ballot Types
 
-> **Status:** 📐 Designed · **Scope:** encoding, validity and tally of ballots; shared by WASM modules, Core-API and the CLI · **Last updated:** 2026-10-15
+> **Status:** 📐 Designed · **Scope:** encoding, validity and tally of ballots; shared by WASM modules, Core-API and the CLI · **Last updated:** 2026-10-16
 >
-> Decisions: [BA-04](../adr/Base_Architecture.md#ba-04-homomorphic-sanitization) (sanitization, invalid count), [BA-05](../adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width) (registry, v1 scope, tally width checks), [BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets) (size limits), [BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations) (public weights). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `BT-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
+> Decisions: [BA-04](../adr/Base_Architecture.md#ba-04-homomorphic-sanitization) (sanitization, invalid count), [BA-05](../adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width) (registry, v1 scope, tally width checks), [BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets) (size limits), [BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations) (public weights), [ADR-0065](../adr/0065-canonical-encodings.md) (parameter encoding). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `BT-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
 A **ballot type** defines how a voter's choices become an encrypted ballot, what makes a ballot valid, and how ballots add up to a result. Rayshomar intends to support every standard ballot type eventually. This document defines the framework every type follows and the initial catalog.
 
@@ -15,7 +15,7 @@ Every ballot type is a module in the shared `protocol` crate (**Proposed** locat
 | Element | Signature (conceptual) | Runs in |
 |---|---|---|
 | **Identifier** | `id`, e.g. `multi_choice/v1` | — |
-| **Parameters** | JSON object validated against the type's schema; canonical encoding hashed as `params_hash` | Interface → Core-API → BBSC |
+| **Parameters** | A Solidity-ABI struct per type; the parameter bytes `abi.encode(id, params)` are hashed as `params_hash` ([BT-14]). The API shows them as JSON | Interface → Core-API → BBSC |
 | **Encoding** | `encode(params, choices) → [m₀ … m_{L−1}]` with a declared FHE type per entry | Encryption module (WASM/CLI) |
 | **Client-side validation** | `validate(params, choices) → Ok / Err` on plaintext | Encryption module |
 | **Validity predicate** | `Valid(params, weight, ct) → FheBool` evaluated homomorphically | Core-API (and any verifier) |
@@ -33,6 +33,7 @@ It depends on the parameters and, for `weighting = budget`, on the voter's weigh
 
 Requirements:
 - **[BT-01]** The BBSC MUST store the ballot type `id` and the `params_hash`.
+- **[BT-14]** The parameter bytes MUST be `abi.encode(id, params)`, where `params` is the type's Solidity-ABI parameter struct, and `params_hash` MUST be `keccak256` of these bytes ([ADR-0065](../adr/0065-canonical-encodings.md)). The JSON form of the parameters is only the API's view of the struct.
 - **[BT-02]** Every client MUST check them before encoding.
 - **[BT-03]** `encode` MUST produce exactly the number and types of entries the type declares for the given parameters. Core-API rejects any other shape during proof verification ([ballot submission](ballot-submission.md)).
 - **[BT-04]** The encryption module MUST run `validate` before encrypting. Sanitization silently zeroes invalid ballots ([BA-04](../adr/Base_Architecture.md#ba-04-homomorphic-sanitization)), so honest mistakes have to be caught on the client. Nobody tells the voter that a ballot was zeroed.

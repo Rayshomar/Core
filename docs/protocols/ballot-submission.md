@@ -1,8 +1,8 @@
 # Ballot Submission
 
-> **Status:** 📐 Designed · **Scope:** from an encrypted ballot on the voter's device to a verified ballot on the bulletin board · **Last updated:** 2026-10-15
+> **Status:** 📐 Designed · **Scope:** from an encrypted ballot on the voter's device to a verified ballot on the bulletin board · **Last updated:** 2026-10-16
 >
-> Decisions: [BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability) (storage, ballots on chain), [BA-12](../adr/Base_Architecture.md#ba-12-signature-schemes) (signatures), [BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship) (sponsorship), [BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap) (re-voting and its limits, rejections, ballot cap, verification order, write-once statuses), [BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability) (bundlers, [client obligations](client-obligations.md)), [BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations) (stated limits). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `BS-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
+> Decisions: [BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability) (storage, ballots on chain), [BA-12](../adr/Base_Architecture.md#ba-12-signature-schemes) (signatures), [BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship) (sponsorship), [BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap) (re-voting and its limits, rejections, ballot cap, verification order, write-once statuses), [BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability) (bundlers, [client obligations](client-obligations.md)), [BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations) (stated limits), [ADR-0066](../adr/0066-cryptographic-building-blocks.md) (WebAuthn assertions), [ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md) (no-chain board, `verification_timeout`), [ADR-0068](../adr/0068-v1-scope-archive-and-retention.md) (v1 deferrals). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `BS-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
 There are two paths to the BBSC: **aided** (an ERC-4337 UserOp sponsored by the organizer) and **self-pay** (a normal transaction from the voter's wallet). Both produce the same ballot record and go through the same verification.
 
@@ -77,8 +77,8 @@ sequenceDiagram
 ### 2.2 What each contract MUST check
 - **SAC:**
   - **[BS-03]** the Merkle proof of the leaf against the root it holds for the target BBSC;
-  - **[BS-04]** the signature by the credential;
-  - **Proposed** when the election lists allowed origins, the WebAuthn origin ([BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability));
+  - **[BS-04]** the signature by the credential; a WebAuthn assertion only as [EL-15] allows;
+  - after v1, when the election lists allowed origins, the WebAuthn origin ([BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability), [ADR-0068](../adr/0068-v1-scope-archive-and-retention.md));
   - **[BS-05]** **that `callData` targets the BBSC's `submitBallot` (or, for `role = authority`, an authority function) with the same `leaf`**. Without this check, voter A could submit as voter B or call arbitrary contracts;
   - **[BS-06]** the nonce key equals `H(leaf)`.
 - **PSC** ([BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)):
@@ -97,7 +97,7 @@ sequenceDiagram
 ### 2.3 Bundler API keys
 - Issued by Core-API through the Interface, scoped to one election and one credential, short-lived, and rate-limited.
 - For every UserOp it accepts, the endpoint returns a **submission receipt** signed with the operator key (`rayshomar/receipt/v1`, [data formats §3](data-formats.md#3-hashing-and-domain-separation)). A receipt for a ballot that never reaches the BBSC is evidence against the relay; no receipt tells the client to use another bundler ([BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability)).
-- They gate access to Core-API's bundler endpoint. For now that endpoint pre-verifies ballots and forwards them to NaaS bundlers; Core-API will run its own bundler later ([BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)). Permissioned chains need a bundler provided by the chain operator until then.
+- They gate access to Core-API's bundler endpoint. For now that endpoint pre-verifies ballots and forwards them to NaaS bundlers; Core-API's own bundler is deferred after v1 ([BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship), [ADR-0068](../adr/0068-v1-scope-archive-and-retention.md)). Permissioned chains need a bundler provided by the chain operator until then.
 - A voter MAY instead use any public bundler that supports the EntryPoint in use. Most public bundlers need an account or API key, so for most voters this is not a practical way around a censoring relay ([security model T9](../security-model.md#4-threats-and-mitigations)).
 - **[BS-17]** Clients SHOULD therefore offer at least two independent bundlers ([client obligations §4](client-obligations.md#4-submission-paths)).
 - **[BS-18]** Clients SHOULD tell voters that they can switch to self-pay by re-registering before the freeze ([client obligations §4](client-obligations.md#4-submission-paths)).
@@ -148,7 +148,8 @@ When the ballot came through Core-API's bundler endpoint, step 3 already ran bef
 
 **Order and deadline** ([BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap), [BA-16](../adr/Base_Architecture.md#ba-16-deadline-schedule)):
 - Under `last_counts`, Core verifies each leaf's ballots from newest to oldest. Once one is verified, the leaf's older pending ballots are marked `skipped` without verification, each with the newer verified ballot's index as witness.
-- **[BS-19]** Every ballot MUST have a final status within `verification_window_secs` after the end time. **Proposed:** otherwise `fail()` is allowed with reason `verification_timeout`.
+- **[BS-19]** Every ballot MUST have a final status within `verification_window_secs` after the end time.
+- **[BS-24]** If a ballot is still `pending` when the verification window ends, the BBSC MUST allow the operator's `fail()` from `Closed` with reason `verification_timeout` ([ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md)).
 
 **Re-verification.** Before attesting the tally, every verifier repeats steps 2–3 for every ballot that can affect the counted list, and does not rely on Core's flags ([BA-22](../adr/Base_Architecture.md#ba-22-tally-attestations)). Anyone else can do the same with the CLI.
 
@@ -165,6 +166,7 @@ When the ballot came through Core-API's bundler endpoint, step 3 already ran bef
 For development and tests only ([BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)).
 - The voter's client sends `ct` with an SSK signature over `keccak256(metadata ‖ payload_hash)` and their Merkle proof to Core-API.
 - Core-API performs the SAC + BBSC checks itself, verifies the proof, and appends an entry to the DB board ([data formats §6](data-formats.md#6-no-chain-board-entries)).
+- Authorities' DKG messages and partials, and verifiers' attestations, carry their own signatures, which Core-API checks and stores ([DF-13]). Core-API serves the whole log, so clients verify it themselves ([DF-14]), and marks the election as a test election ([DF-15]).
 - Core-API returns a signed receipt: entry sequence number, entry hash and board head hash.
 
 ## 8. Limits

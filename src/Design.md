@@ -1,6 +1,6 @@
 # Core-API — Design
 
-> **Status:** 📐 Designed. `src/` holds only a skeleton (§12). · **Scope:** the Core-API service: its role, internal structure and relationships · **Last updated:** 2026-10-15
+> **Status:** 📐 Designed. `src/` holds only a skeleton (§12). · **Scope:** the Core-API service: its role, internal structure and relationships · **Last updated:** 2026-10-16
 >
 > Read [docs/overview.md](../docs/overview.md) first. Endpoint-level reference is the Swagger UI served at `/docs` (generated from utoipa annotations). This document does not repeat it.
 
@@ -55,15 +55,15 @@ flowchart TB
 
 | Module | Responsibility |
 |---|---|
-| `http` | axum router, request validation, error mapping, utoipa/Swagger at `/docs`; **Proposed:** versioned under `/v1` |
+| `http` | axum router, request validation, error mapping, utoipa/Swagger at `/docs`; endpoints versioned under `/v1` ([ADR-0064](../docs/adr/0064-development-conventions-and-toolchain.md)) |
 | `auth` | Main API Bearer tokens; issuing and checking short-lived voter API keys ([ballot submission §2.3](../docs/protocols/ballot-submission.md#23-bundler-api-keys)); one-time registration tokens ([BA-18](../docs/adr/Base_Architecture.md#ba-18-registration-and-eligibility)) |
 | `elections` | Elections, attempts, configuration validation (*t ≥ 2*, ballot type, target), transition guards, audit trail |
 | `registry` | Participants by external ID, credential registration with PoP checks, freezing, Merkle tree and proofs ([eligibility](../docs/protocols/eligibility.md)) |
 | `keys` | DKG sessions as coordinator; running Core's own party; envelope-encrypted storage (KEK in a pluggable secret backend, [BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)) and destruction of Core's DSK share; EK/EvK/CRS references ([key generation](../docs/protocols/key-generation.md)) |
 | `crypto` | TFHE operations through the shared `protocol` crate: safe deserialization, proof verification, sanitization and tally, partial decryption (own share), `verify_partial`, `combine`, result decoding |
 | `bulletin` | The `BulletinBoard` abstraction with `EvmBoard` and `DbBoard` implementations ([BA-10](../docs/adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)) |
-| `chain` | RPC/NaaS provider management per chain, contract bindings (**Proposed:** alloy), transaction outbox with nonce management and gas bumping, fee estimation for Starting |
-| `bundler` | ERC-4337 JSON-RPC endpoint (`eth_sendUserOperation`, receipts) that pre-verifies ballot proofs, returns a signed submission receipt for each UserOp it accepts ([BA-26](../docs/adr/Base_Architecture.md#ba-26-client-obligations-and-portability)) and forwards to NaaS bundlers. Core-API will run its own bundler later ([BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)). |
+| `chain` | RPC/NaaS provider management per chain, contract bindings (alloy, [ADR-0064](../docs/adr/0064-development-conventions-and-toolchain.md)), transaction outbox with nonce management and gas bumping, fee estimation for Starting |
+| `bundler` | ERC-4337 JSON-RPC endpoint (`eth_sendUserOperation`, receipts) that pre-verifies ballot proofs, returns a signed submission receipt for each UserOp it accepts ([BA-26](../docs/adr/Base_Architecture.md#ba-26-client-obligations-and-portability)) and forwards to NaaS bundlers. Core-API's own bundler is deferred after v1 ([BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship), [ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)). |
 | `wasm` | Registry of module artifacts and SHA-256 digests, imported from signed release manifests; serving to authenticated Main APIs |
 | `workers` | Background jobs (§6) |
 | `storage` | sqlx repositories for the [Core DB](../db/Design.md); IPFS client for fetching and pinning off-chain blobs ([BA-11](../docs/adr/Base_Architecture.md#ba-11-data-storage-and-availability)) |
@@ -76,7 +76,7 @@ flowchart TB
 | Participants | Main API; clients holding a registration token | Add/remove voters and authorities by external ID (Ready); issue one-time registration tokens; register credentials with PoP (voters via the Main API or with a token; authorities only with a token, [BA-08](../docs/adr/Base_Architecture.md#ba-08-native-key-holder-agent)); replace credentials (with the current key's signature or a fresh token, [BA-18](../docs/adr/Base_Architecture.md#ba-18-registration-and-eligibility)); registration progress and statistics; fetch a participant's eligibility proof |
 | Voting support | Main API (for a voter), voter clients | Issue bundler API keys; bundler JSON-RPC; ballot status by leaf |
 | Key holders | Key-holder agents ([BA-08](../docs/adr/Base_Architecture.md#ba-08-native-key-holder-agent)); Main API (status only) | DKG and decryption session status, message index, deadlines |
-| Election data | Main API, verifiers, auditors | Cached on-chain data: configuration (including the permissioned-chain label), counts, verification progress, results, verification reports; the attempt archive ([BA-11](../docs/adr/Base_Architecture.md#ba-11-data-storage-and-availability)); the effective mapping retention ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)) |
+| Election data | Main API, verifiers, auditors | Cached on-chain data: configuration (including the permissioned-chain label), counts, verification progress, results, verification reports; the attempt archive ([BA-11](../docs/adr/Base_Architecture.md#ba-11-data-storage-and-availability)); in no-chain mode the board log with its signatures ([ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)); the effective mapping retention ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)) |
 | WASM | Main API | Module list, versions, digests, downloads |
 | Operations | Operators | Health, readiness, metrics |
 
@@ -88,11 +88,11 @@ Every transition runs as **one DB transaction**: it validates the guard, changes
 
 | State | What Core-API does |
 |---|---|
-| Ready | Accept configuration edits and registrations; validate PoPs (made for the current attempt, [BA-18](../docs/adr/Base_Architecture.md#ba-18-registration-and-eligibility)) and replacement authorizations ([BA-18](../docs/adr/Base_Architecture.md#ba-18-registration-and-eligibility)); refuse deadlines below the chain's lower bound ([BA-10](../docs/adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust), [BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule)); serve the readiness report ([BA-17](../docs/adr/Base_Architecture.md#ba-17-readiness-report)); check DSC presence and an approved budget ([BA-14](../docs/adr/Base_Architecture.md#ba-14-deployer-contract)); on a start request, refuse if authorities are missing unless the Interface confirms their exclusion ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)); on a new attempt, keep or reset registrations as the Interface requests ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)) |
-| Starting | Fee estimate vs. DSC balance (wait / timeout → Ready); freeze participants; Merkle tree + proofs; publish leaf list and registration statistics; deploy via DSC (with verifier set, *q*, `min_counted`, ballot cap); run DKG as coordinator and party; on a DKG failure, `abort()` the BBSC → Failed ([BA-15](../docs/adr/Base_Architecture.md#ba-15-election-attempts-and-transitions)); publish key references and WASM digests; unlock |
+| Ready | Accept configuration edits and registrations; validate PoPs (made for the current attempt, [BA-18](../docs/adr/Base_Architecture.md#ba-18-registration-and-eligibility)) and replacement authorizations ([BA-18](../docs/adr/Base_Architecture.md#ba-18-registration-and-eligibility)); refuse deadlines below the chain's lower bound ([BA-10](../docs/adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust), [BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule)); serve the readiness report ([BA-17](../docs/adr/Base_Architecture.md#ba-17-readiness-report)); check DSC presence and an approved budget ([BA-14](../docs/adr/Base_Architecture.md#ba-14-deployer-contract)); on a start request, refuse if authorities are missing unless the Interface confirms their exclusion ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)); at a scheduled start time with authorities missing, stay in Ready and report them ([ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)); on a new attempt, keep or reset registrations as the Interface requests ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)) |
+| Starting | Fee estimate vs. DSC balance (wait / timeout → Ready); freeze participants; Merkle tree + proofs; publish leaf list and registration statistics; deploy via DSC (with verifier set, *q*, `min_counted`, ballot cap and WASM digests, all covered by `config_hash`, [ADR-0065](../docs/adr/0065-canonical-encodings.md)); run DKG as coordinator and party; on a DKG failure, `abort()` the BBSC → Failed ([BA-15](../docs/adr/Base_Architecture.md#ba-15-election-attempts-and-transitions)); publish key references; unlock |
 | InProgress | Bundler endpoint with pre-verification; index ballots; verify proofs (newest first per leaf under `last_counts`, [BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)); post final statuses in batches: `verified`, `rejected` or `skipped` with its witness ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)); honor the re-voting policy |
-| Stopped | Close at end time (or on request); finish verifying pending ballots within the verification window ([BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule)) |
-| Finishing | Build the counted-ballot list; sanitize and tally (plus the invalid count when `report_invalid`); publish; wait for *q* verifier attestations ([BA-22](../docs/adr/Base_Architecture.md#ba-22-tally-attestations)); post own partial **first**; verify partials (informational); combine; post the result once *q* result attestations exist ([BA-23](../docs/adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results)); mark `Failed` only under the conditions of [BA-23](../docs/adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results) and [BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule) |
+| Stopped | Close at end time (or on request); finish verifying pending ballots within the verification window, or else `fail(verification_timeout)` ([BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule), [ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)) |
+| Finishing | Build the counted-ballot list; sanitize and tally (plus the invalid count when `report_invalid`); publish; wait for *q* verifier attestations ([BA-22](../docs/adr/Base_Architecture.md#ba-22-tally-attestations)); post own partial **first**; verify partials (informational); combine; post the result once *q* result attestations exist ([BA-23](../docs/adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results)); mark `Failed` only under the conditions of [BA-23](../docs/adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results), [BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule) and [ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md) (`attestation_timeout`, fewer than *t* partials, `invalid_partials`) |
 | Finished / Cancelled / Failed | Destroy Core's DSK share; revoke API keys; if a BBSC was deployed, export and pin the attempt archive ([BA-11](../docs/adr/Base_Architecture.md#ba-11-data-storage-and-availability)); erase the identity mapping after the election's retention period ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)); apply retention rules ([db/Design.md](../db/Design.md)) |
 
 ## 6. Background workers
@@ -116,20 +116,21 @@ Every transition runs as **one DB transaction**: it validates the guard, changes
 | Storage | BBSC + storage strategy | Hash-chained, signed `board_entry` rows ([data formats §6](../docs/protocols/data-formats.md#6-no-chain-board-entries)) |
 | Ballot intake | SAC (aided) or EOA (self-pay) | Core-API endpoint; Core runs the SAC/BBSC checks |
 | Finality | Confirmations | Immediate (signed receipt) |
-| Public verifiability | Yes | Only for whoever is given the log |
+| Party messages | Signed by their senders on chain | DKG messages, partials and attestations carry their senders' signatures, checked before appending ([ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)) |
+| Public verifiability | Yes | Only for whoever is given the log; Core-API serves it with all signatures, and labels the election a test election ([ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)) |
 
 ## 8. Keys and secrets
 
 | Secret | Held as | Notes |
 |---|---|---|
 | Operator keys (per chain) | Pluggable secret backend: env/file in development; Vault, cloud KMS or HSM in production ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)) | Used only by the outbox sender |
-| Core's DSK share | Envelope-encrypted in `key_material`; KEK in the same pluggable backend | Never included in DB backups; destroyed at the attempt's terminal state ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)) |
+| Core's DSK share | Envelope-encrypted in `key_material`, in a separate DB schema that backup jobs exclude ([ADR-0066](../docs/adr/0066-cryptographic-building-blocks.md)); KEK in the same pluggable backend | Never included in DB backups; destroyed at the attempt's terminal state ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)) |
 | Main API tokens | Configuration / secret store | Rotatable |
 | Voter API keys, registration tokens | Only their hash is stored | Short-lived, scoped; tokens usable once |
 
 Secrets, plaintext keys and external IDs never appear in logs.
 
-**Backups.** DB backups never contain Core's DSK share ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)). Backups that contain the identity mapping are kept for at most the backup retention period *B*, so an election's effective mapping retention is `mapping_retention_days` + *B*. Core-API reports it to the Interface ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)). **Proposed:** *B* ≤ 30 days.
+**Backups.** DB backups never contain Core's DSK share ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)). Backups that contain the identity mapping are kept for at most the backup retention period *B*, so an election's effective mapping retention is `mapping_retention_days` + *B*. Core-API reports it to the Interface ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)). *B* is at most 30 days ([ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)).
 
 ## 9. Compute and performance
 - FHE work is CPU-heavy. It runs on a dedicated blocking thread pool (e.g. `spawn_blocking` / rayon), never on the async executor's threads.
@@ -146,15 +147,15 @@ Secrets, plaintext keys and external IDs never appear in logs.
 | `CORE_INSTANCE_ID` | Unique ID of this deployment ([data formats §5](../docs/protocols/data-formats.md#5-api-and-identifier-conventions)) |
 | `MAIN_API_TOKENS` | Accepted Bearer tokens (or a reference to them) |
 | `CHAINS` | Per chain: RPC/NaaS URLs, bundler URLs, EntryPoint, confirmations, operator key reference; public or permissioned; forced-inclusion delay ([BA-10](../docs/adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)) |
-| `BACKUP_RETENTION_DAYS` | *B*: how long DB backups are kept ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)) |
+| `BACKUP_RETENTION_DAYS` | *B*: how long DB backups are kept, at most 30 ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle), [ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)) |
 | `KEK_REF` | Where the key-encryption key for Core's share lives |
 | `DA_ENDPOINTS` | Off-chain storage endpoints |
 | `WASM_DIST_DIR` | Directory of built module artifacts |
 | `RUST_LOG` | Log level |
 
 ## 11. Observability
-- Structured logs (**Proposed:** `tracing`) with request and attempt IDs. The bundler endpoint does not log client IP addresses, and request logs are kept briefly (**Proposed:** at most 7 days; [BA-27](../docs/adr/Base_Architecture.md#ba-27-accepted-v1-limitations)).
-- Metrics (**Proposed:** Prometheus): queue depths, verification throughput, outbox status, indexer lag.
+- Structured logs (`tracing`, [ADR-0064](../docs/adr/0064-development-conventions-and-toolchain.md)) with request and attempt IDs. The bundler endpoint does not log client IP addresses, and request logs are kept for at most 7 days ([BA-27](../docs/adr/Base_Architecture.md#ba-27-accepted-v1-limitations), [ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)).
+- Metrics (Prometheus, [ADR-0064](../docs/adr/0064-development-conventions-and-toolchain.md)): queue depths, verification throughput, outbox status, indexer lag.
 - The `state_transition` table is the audit trail of every transition and its actor.
 
 ## 12. Legacy prototype in `src/`
@@ -178,13 +179,12 @@ Still worth reusing from the removed code:
 | `decrypt_sum` | Replaced by threshold decryption |
 | Raw `bincode` (de)serialization | Replaced by safe serialization ([data formats §2](../docs/protocols/data-formats.md#2-tfhe-objects)) |
 | Fixed `ENCRYPTION_METADATA` | Replaced by per-ballot metadata binding |
-| `AppResult = Result<T, (StatusCode, String)>` | **Proposed:** a typed error enum mapped to HTTP responses |
+| `AppResult = Result<T, (StatusCode, String)>` | Replaced by a typed error enum mapped to HTTP responses ([ADR-0064](../docs/adr/0064-development-conventions-and-toolchain.md)) |
 
 ## 13. Open questions
 Deferred to implementation:
 - ❓ Fee-estimation formula for Starting.
-- ❓ When Core-API gets its own bundler ([BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)).
 - ❓ Which IPFS pinning services to use.
 - ❓ Default deadline values, and the forced-inclusion delay of each supported chain ([BA-10](../docs/adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust), [BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule)).
-- ❓ Schema of the readiness report ([BA-17](../docs/adr/Base_Architecture.md#ba-17-readiness-report)) and format of the attempt archive ([BA-11](../docs/adr/Base_Architecture.md#ba-11-data-storage-and-availability)).
+- ❓ Schema of the readiness report ([BA-17](../docs/adr/Base_Architecture.md#ba-17-readiness-report)). The attempt archive is a CAR file ([DF-16](../docs/protocols/data-formats.md#4-large-data-and-blob-references), [ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)).
 - ❓ Bit-identical tally computation across machines ([review FEAS-03](../docs/reviews/2026-10-11-security-ux-review.md#feas-03-tally-recomputation-must-be-bit-exact)), and the verification and tally benchmarks of [BA-09](../docs/adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets).

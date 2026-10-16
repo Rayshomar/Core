@@ -1,6 +1,6 @@
 # Core DB — Design
 
-> **Status:** 📐 Designed. The legacy prototype schema was removed (§7). · **Scope:** Core-API's PostgreSQL schema, the life cycle of its rows, retention and migrations · **Last updated:** 2026-10-15
+> **Status:** 📐 Designed. The legacy prototype schema was removed (§7). · **Scope:** Core-API's PostgreSQL schema, the life cycle of its rows, retention and migrations · **Last updated:** 2026-10-16
 >
 > Read [docs/overview.md](../docs/overview.md) first. Once migrations exist they become the reference: every table and column carries a SQL `COMMENT ON` matching this document, and this document is updated in the same merge request as the migration.
 
@@ -13,7 +13,7 @@
   - **Core-owned:** state that exists only in Core, such as configuration before deployment, registrations, API keys, Core's key share, the outbox and job state. It must be backed up, except Core's DSK share, which never enters a backup ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)).
   - **Mirror:** copies of on-chain data (contracts, ballots, DKG messages, tally, partials, results) that the indexer can **rebuild from the chain**. In no-chain mode, `board_entry` is the bulletin board itself and is Core-owned.
 - **Secrets are encrypted or hashed.** Core's DSK share is envelope-encrypted; API keys are stored as hashes.
-- **IDs:** UUID primary keys (**Proposed:** v7). On-chain values are stored as raw `bytea`: addresses 20 bytes, hashes 32 bytes.
+- **IDs:** UUID v7 primary keys ([ADR-0064](../docs/adr/0064-development-conventions-and-toolchain.md)). On-chain values are stored as raw `bytea`: addresses 20 bytes, hashes 32 bytes.
 
 ## 2. Entity-relationship overview
 
@@ -123,7 +123,7 @@ The stable identity and configuration of an election across attempts.
 | `revote_policy` | revote_policy | no | [BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap) |
 | `storage_strategy` | storage_strategy | no | [BA-11](../docs/adr/Base_Architecture.md#ba-11-data-storage-and-availability) |
 | `verifier_set` | jsonb | no | Addresses of the tally verifiers proposed by the Interface and approved by the authorities in DKG round 0; must not include Core's operator ([BA-22](../docs/adr/Base_Architecture.md#ba-22-tally-attestations), [BA-21](../docs/adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)) |
-| `attestations_required` | smallint | no | *q*; `CHECK (attestations_required >= 1)`. Core-API requires at least 2 (**Proposed:** 1 only with the `insecure-dev` backend) ([BA-22](../docs/adr/Base_Architecture.md#ba-22-tally-attestations)) |
+| `attestations_required` | smallint | no | *q*; `CHECK (attestations_required >= 1)`. Core-API requires at least 2, and allows 1 only with the `insecure-dev` backend ([BA-22](../docs/adr/Base_Architecture.md#ba-22-tally-attestations), [ADR-0066](../docs/adr/0066-cryptographic-building-blocks.md)) |
 | `min_counted` | integer | no | Minimum counted ballots for decryption; `CHECK (min_counted >= 1)`; protocol floor ❓ ([BA-22](../docs/adr/Base_Architecture.md#ba-22-tally-attestations)) |
 | `max_ballots_per_leaf` | smallint | no | Ballot cap per credential, rejected ones included; `CHECK (max_ballots_per_leaf >= 1)` ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)) |
 | `dkg_round_secs` | integer | no | Length of each DKG round ([BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule)) |
@@ -137,7 +137,7 @@ The stable identity and configuration of an election across attempts.
 | `target` | deployment_target | no | `evm` or `none` (no-chain mode) |
 | `chain_id` | bigint | yes | Required when `target = evm` |
 | `deployer_id` | uuid → deployer | yes | DSC funding it; required when `target = evm` |
-| `allowed_origins` | text[] | yes | **Proposed:** client origins whose WebAuthn signatures the SAC accepts; NULL = no restriction ([BA-26](../docs/adr/Base_Architecture.md#ba-26-client-obligations-and-portability)) |
+| `allowed_origins` | text[] | yes | Deferred after v1, so not created in v1 ([ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)): client origins whose WebAuthn signatures the SAC accepts; NULL = no restriction ([BA-26](../docs/adr/Base_Architecture.md#ba-26-client-obligations-and-portability)) |
 | `current_attempt_id` | uuid → election_attempt | yes | The latest attempt |
 | `created_at`, `updated_at` | timestamptz | no | |
 
@@ -165,7 +165,7 @@ One run of an election ([BA-15](../docs/adr/Base_Architecture.md#ba-15-election-
 | `backend_id` | text | yes | DKG backend recorded on the BBSC; must be in a signed release manifest ([BA-24](../docs/adr/Base_Architecture.md#ba-24-signed-release-manifest)) |
 | `chain_permissioned` | boolean | no | Default false. True if the target chain is permissioned; the attempt then carries the label "no guarantee against the chain operator" ([BA-10](../docs/adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)) |
 | `archive_ref` | jsonb (BlobRef) | yes | Archive of the attempt's off-chain objects, exported at its terminal state ([BA-11](../docs/adr/Base_Architecture.md#ba-11-data-storage-and-availability)) |
-| `failure_reason` | text | yes | For `failed` (e.g. `dkg_aborted`, [BA-15](../docs/adr/Base_Architecture.md#ba-15-election-attempts-and-transitions)) and for returns from Starting to Ready (funds timeout) |
+| `failure_reason` | text | yes | For `failed` (e.g. `dkg_aborted`, [BA-15](../docs/adr/Base_Architecture.md#ba-15-election-attempts-and-transitions); `verification_timeout`, `attestation_timeout`, `invalid_partials`, [BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule), [ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)) and for returns from Starting to Ready (funds timeout) |
 | `excluded_authorities` | jsonb | yes | Authorities excluded at Starting with the Interface's confirmation, and when it was given ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)) |
 | `registration_stats_ref` | jsonb (BlobRef) | yes | Published registration statistics ([BA-18](../docs/adr/Base_Architecture.md#ba-18-registration-and-eligibility)) |
 | `registrations_reset` | boolean | no | Default false (always false for attempt 1). For later attempts: whether the Interface asked to reset registrations ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)) |
@@ -307,7 +307,7 @@ References to the public keys and Core's own encrypted share.
 
 **Life cycle:**
 - Written at the end of the DKG (Starting).
-- `core_dsk_share` rows are never included in DB backups ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)). **Proposed:** they live in a separate schema that backup jobs skip.
+- `core_dsk_share` rows are never included in DB backups ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)). They live in a separate schema (for example `core_secret`) that backup jobs exclude; [db/README.md](README.md) documents the backup configuration ([ADR-0066](../docs/adr/0066-cryptographic-building-blocks.md)).
 - The `core_dsk_share` row's `data` is set to NULL and `destroyed_at` is set when the attempt reaches Finished, Cancelled or Failed.
 - Cached public objects (`data` for EK/EvK/CRS) may be purged at any time and re-fetched by `ref`.
 
@@ -419,8 +419,9 @@ The bulletin board itself when `target = none` ([data formats §6](../docs/proto
 | `created_at` | timestamptz | no | Core's timestamp (part of the hash) |
 | `entry_hash` | bytea(32) | no | |
 | `signature` | bytea | no | Core operator signature |
+| `submitter_signature` | bytea | yes | Authority or verifier signature over `keccak256(payload)` for DKG messages, partials and attestations ([data formats §6](../docs/protocols/data-formats.md#6-no-chain-board-entries), [ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)) |
 
-**Append-only:** no updates or deletes. **Proposed:** enforced by a trigger and by DB permissions.
+**Append-only:** no updates or deletes, enforced by a trigger and by DB grants ([ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)).
 
 ### 4.17 `state_transition` (Core-owned) — audit trail
 
@@ -484,7 +485,7 @@ Every transition also appends to `state_transition`.
 - Public data (everything mirrored from chain) MAY be purged and re-indexed at any time.
 - Core-owned audit data (`state_transition`, `chain_tx`, `board_entry`) is kept.
 - The `external_id ↔ credential` mapping in `participant` is erased after the election's `mapping_retention_days` ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle), [security model T13](../docs/security-model.md#4-threats-and-mitigations)).
-- **Backups:** `core_dsk_share` rows are never backed up (§4.10). Backups are kept for at most the backup retention period *B*, so the mapping is fully gone `mapping_retention_days` + *B* after Finished ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)).
+- **Backups:** `core_dsk_share` rows are never backed up: they live in a schema that backup jobs exclude (§4.10). Backups are kept for at most the backup retention period *B*, at most 30 days ([ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)), so the mapping is fully gone `mapping_retention_days` + *B* after Finished ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)).
 
 ## 6. Migrations
 - Migrations live in `db/migrations/` and are managed with **sqlx** (`sqlx migrate add -r <name>` creates reversible up/down files; `sqlx migrate run` applies them). Core-API MAY also run them at startup with `sqlx::migrate!`.

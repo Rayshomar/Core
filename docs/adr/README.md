@@ -34,4 +34,8 @@ Later ADRs:
 
 | ADR | Title | Status |
 |---|---|---|
-| — | None yet | — |
+| [0064](0064-development-conventions-and-toolchain.md) | Adopt the development conventions and the contract toolchain | Accepted |
+| [0065](0065-canonical-encodings.md) | Define the canonical encodings of the configuration, ballot parameters, replacements and registration statistics | Accepted |
+| [0066](0066-cryptographic-building-blocks.md) | Specify the cryptographic building blocks | Accepted |
+| [0067](0067-bulletin-board-and-life-cycle.md) | Settle the no-chain board, the remaining failure outcomes and how verifiers attest | Accepted |
+| [0068](0068-v1-scope-archive-and-retention.md) | Defer seven Proposed features after v1, archive attempts as CAR files and bound retention | Accepted |
