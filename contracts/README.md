@@ -2,11 +2,11 @@
 
 How to build and test the contracts. **Design:** [Design.md](Design.md). **Function reference:** NatSpec in the sources (`forge doc`).
 
-> Only Foundry's `Counter` example exists today. It is to be replaced by the BBSC, SAC, PSC and DSC described in [Design.md](Design.md).
+> No contracts exist yet. The BBSC, SAC, PSC and DSC are described in [Design.md](Design.md).
 
 ## Requirements
 - [Foundry](https://book.getfoundry.sh/) (`forge`, `cast`, `anvil`)
-- `lib/forge-std` is committed in the repository (its `.gitmodules` entry is not registered as a submodule of this repo), so no extra step is needed.
+- `lib/forge-std` is committed in the repository (it is not a submodule), so no extra step is needed.
 
 ## Commands
 ```bash
