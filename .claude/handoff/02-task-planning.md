@@ -77,7 +77,7 @@ So a planning issue is good when the planner can split it without guessing: clea
 
 ## 7. Model and effort rubric
 
-The dispatcher uses per-role defaults from `agents.conf`; a label `model:<alias>` or `effort:<level>` on a task issue or MR overrides them. Put a recommendation for the slice in each planning issue, so the planner can repeat it per task and the owner can add the labels.
+The planner and reviewer bots always run Opus at high effort. The developer bot runs **Sonnet at high effort** by default; `Security-critical` tasks get Opus automatically, and the planner adds `model:opus` (hardness 3 and up) or `effort:medium` (docs-only, mechanical) to individual tasks. Put the expected mix in each planning issue so the planner labels the tasks accordingly. The rubric below is the guide; Haiku is not used by default.
 
 | Task profile | Model · effort | Examples |
 |---|---|---|
