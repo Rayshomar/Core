@@ -24,6 +24,9 @@ pub fn run_migrations_requested() -> bool {
 }
 
 /// Applies the pending embedded migrations and returns how many were applied.
+///
+/// The count is a before/after difference taken outside sqlx's migration lock, so it can include
+/// another instance's migrations when two start at once; it is only for the log line.
 pub async fn run_migrations(pool: &PgPool) -> Result<usize, sqlx::migrate::MigrateError> {
     let mut conn = pool.acquire().await?;
     conn.ensure_migrations_table(TABLE).await?;
@@ -42,10 +45,12 @@ mod tests {
     /// `sqlx::test` creates a throw-away database per test.
     #[sqlx::test(migrations = false)]
     async fn embedded_migrations_apply_to_a_fresh_database(pool: PgPool) {
-        assert_eq!(
-            run_migrations(&pool).await.unwrap(),
-            MIGRATOR.iter().count()
-        );
+        // A reversible migration is embedded twice (up and down); only the up one is applied.
+        let ups = MIGRATOR
+            .iter()
+            .filter(|m| !m.migration_type.is_down_migration())
+            .count();
+        assert_eq!(run_migrations(&pool).await.unwrap(), ups);
         assert_eq!(run_migrations(&pool).await.unwrap(), 0);
     }
 }
