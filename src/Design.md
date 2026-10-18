@@ -143,6 +143,7 @@ Secrets, plaintext keys and external IDs never appear in logs.
 | Variable | Meaning |
 |---|---|
 | `DATABASE_URL` | PostgreSQL connection |
+| `RUN_MIGRATIONS` | `true` runs the embedded sqlx migrations (`db/migrations/`) at start-up; default `false` ([db/Design.md §6](../db/Design.md#6-migrations)) |
 | `BIND_ADDR` | Listen address (the skeleton hard-codes `0.0.0.0:4591`) |
 | `CORE_INSTANCE_ID` | Unique ID of this deployment ([data formats §5](../docs/protocols/data-formats.md#5-api-and-identifier-conventions)) |
 | `MAIN_API_TOKENS` | Accepted Bearer tokens (or a reference to them) |
