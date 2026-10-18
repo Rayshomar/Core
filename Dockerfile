@@ -1,22 +1,22 @@
-# Runtime stage - uses pre-built binary from local machine
-FROM debian:bookworm-slim
-
-# Install runtime dependencies
-RUN apt-get update && apt-get install -y \
-    ca-certificates \
-    libssl3 \
-    && rm -rf /var/lib/apt/lists/*
-
+# syntax=docker/dockerfile:1
+# Build: docker build .   (optional package mirror, never stored in the image:
+#   docker build --secret id=cargo_config,src=$HOME/.cargo/config.toml .)
+# Keep the Rust version in step with rust-toolchain.toml.
+FROM rust:1.99.0-bookworm AS builder
 WORKDIR /app
+# RUSTUP_TOOLCHAIN overrides rust-toolchain.toml, so rustup does not fetch rustfmt, clippy and wasm32 (not needed here).
+ENV SQLX_OFFLINE=true RUSTUP_TOOLCHAIN=1.99.0
+COPY . .
+RUN --mount=type=secret,id=cargo_config,target=/usr/local/cargo/config.toml,required=false \
+    --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/app/target \
+    cargo build --release --locked -p rayshomar-core \
+    && cp target/release/rayshomar-core /rayshomar-core
 
-# Copy the pre-built binary from local machine
-COPY target/release/Rayshomar-CryptoAPI /app/rayshomar-cryptoapi
-
-# Default DB connection for runtime (can be overridden with `docker run -e DATABASE_URL=...`)
-ENV DATABASE_URL=postgresql://parsa:parsa@172.200.200.40:5432/crypto_db?sslmode=disable
-
-# Expose the port the app runs on
+FROM debian:bookworm-slim
+RUN useradd --system --no-create-home --uid 10001 rayshomar
+COPY --from=builder /rayshomar-core /usr/local/bin/rayshomar-core
+USER rayshomar
 EXPOSE 4591
-
-# Run the binary
-CMD ["/app/rayshomar-cryptoapi"]
+# DATABASE_URL (and RUN_MIGRATIONS) are given at run time.
+CMD ["rayshomar-core"]

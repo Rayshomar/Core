@@ -1,13 +1,8 @@
-# target/
+target/
 .git/
-.github/
-*.md
-devDB/
-React-test/
-tests/
-tfhe-docs/
 .env
-.gitignore
-Dockerfile
-.dockerignore
-docker-compose.yml
+db/data/
+wasm-dist/
+graphify-out/
+contracts/out/
+contracts/cache/
