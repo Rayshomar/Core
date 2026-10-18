@@ -39,5 +39,3 @@ async fn main() {
         .await
         .expect("Failed to start server");
 }
-
-fn ci_negative_test()   {   let unused = 1;   }
