@@ -1,5 +1,5 @@
 # Pipeline for MRs and main. Reproduce each job locally: CONTRIBUTING.md, section "CI".
-# Owner-set CI/CD variables (all optional): RUST_IMAGE, FOUNDRY_IMAGE, POSTGRES_IMAGE,
+# Owner-set CI/CD variables (all optional): RUST_IMAGE, FOUNDRY_IMAGE, POSTGRES_IMAGE, PYTHON_IMAGE,
 # CARGO_CONFIG_TOML (file type, the package-mirror config); see CONTRIBUTING.md.
 
 # MR pipelines plus main; no duplicate branch pipeline for an MR's source branch.
@@ -13,6 +13,7 @@ variables:
   RUST_IMAGE: rust:1.99.0
   FOUNDRY_IMAGE: ghcr.io/foundry-rs/foundry:v1.8.5
   POSTGRES_IMAGE: postgres:17
+  PYTHON_IMAGE: python:3.13-slim
   # GitLab caches only paths inside the project dir.
   CARGO_HOME: $CI_PROJECT_DIR/.cargo
   XDG_DATA_HOME: $CI_PROJECT_DIR/.cache/xdg-data # svm (solc) lives in $XDG_DATA_HOME/svm
@@ -105,3 +106,14 @@ foundry:
     - forge build
     # With no tests `forge test` prints "Nothing to compile" and exits 0 (Foundry 1.8.5, #75), so no guard is needed.
     - forge test
+
+# Python standard library only, nothing to install (ADR-0064 section 1).
+req-ids:
+  image: $PYTHON_IMAGE
+  script:
+    - python3 -m unittest discover scripts/tests
+    - python3 scripts/req-ids.py --report req-ids-report.md
+  artifacts:
+    when: always
+    expose_as: requirement-ID coverage report
+    paths: [req-ids-report.md]
