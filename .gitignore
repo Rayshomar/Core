@@ -4,3 +4,4 @@
 /React-test
 graphify-out/
 /wasm-dist/
+__pycache__/
