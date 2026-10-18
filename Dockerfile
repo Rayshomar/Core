@@ -2,9 +2,10 @@
 # Build: docker build .   (optional package mirror, never stored in the image:
 #   docker build --secret id=cargo_config,src=$HOME/.cargo/config.toml .)
 # Keep the Rust version in step with rust-toolchain.toml.
-FROM rust:1.99-bookworm AS builder
+FROM rust:1.99.0-bookworm AS builder
 WORKDIR /app
-ENV SQLX_OFFLINE=true
+# RUSTUP_TOOLCHAIN overrides rust-toolchain.toml, so rustup does not fetch rustfmt, clippy and wasm32 (not needed here).
+ENV SQLX_OFFLINE=true RUSTUP_TOOLCHAIN=1.99.0
 COPY . .
 RUN --mount=type=secret,id=cargo_config,target=/usr/local/cargo/config.toml,required=false \
     --mount=type=cache,target=/usr/local/cargo/registry \
