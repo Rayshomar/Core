@@ -52,7 +52,17 @@ cd contracts && forge build && forge test
 
 Each part has its own README with details: [src/](src/README.md), [contracts/](contracts/README.md), [wasm/](wasm/README.md), [db/](db/README.md).
 
-> `.cargo/config.toml` redirects crates.io to a private registry mirror. Outside that network, remove or override it.
+> The repository builds against crates.io. To use a private registry mirror, put the source replacement in your own `~/.cargo/config.toml` (or `$CARGO_HOME/config.toml`), never in the repository:
+>
+> ```toml
+> [source.crates-io]
+> replace-with = "mirror"
+>
+> [source.mirror]
+> registry = "sparse+https://nexus.example.com/repository/crates-proxy/"
+> ```
+>
+> The CI runner gets the same file through a file-type CI/CD variable written to `$CARGO_HOME/config.toml`.
 
 ## Contributing
 

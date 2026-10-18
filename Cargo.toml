@@ -1,7 +1,33 @@
-[package]
-name = "Rayshomar-Core"
-version = "0.2.0"
+[workspace]
+members = ["protocol", "cli", "wasm/signing", "wasm/dkg", "wasm/encryption", "wasm/decryption"]
+
+[workspace.package]
 edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+
+# unsafe is `deny`, not `forbid`, so a module's wasm-bindgen layer can `allow` it locally.
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[workspace.lints.rust.rust_2018_idioms]
+level = "warn"
+priority = -1
+
+[workspace.lints.clippy.all]
+level = "warn"
+priority = -1
+
+[package]
+name = "rayshomar-core"
+version = "0.2.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
 
 [dependencies]
 axum = "0.8.9"

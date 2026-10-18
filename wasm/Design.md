@@ -182,7 +182,7 @@ Recomputing the homomorphic tally is done by the **verifiers** the authorities a
 
 **Crate layout** ([BA-25](../docs/adr/Base_Architecture.md#ba-25-native-cli-and-repository-layout)):
 ```
-Cargo.toml                 workspace (resolver = "2": native and wasm32 targets)
+Cargo.toml                 workspace (edition 2024 implies resolver 3, a superset of resolver 2: native and wasm32 targets)
 src/                       Core-API (workspace root crate; skeleton today)
 protocol/                  shared types, ballot types, Merkle, hashing, formats
 wasm/signing/              rlib + cdylib
