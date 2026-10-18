@@ -77,7 +77,9 @@ sqlx-check:
         prefix: $CI_JOB_NAME
         files: [Cargo.lock, rust-toolchain.toml]
       paths: [target/]
-    - key: sqlx-cli-0.9
+    - key:
+        prefix: sqlx-cli-0.9 # the binary links against the image's libc, so the key follows the toolchain pin
+        files: [rust-toolchain.toml]
       paths: [.cache/sqlx-cli]
   script:
     - test -x .cache/sqlx-cli/bin/sqlx || cargo install sqlx-cli --version '^0.9' --locked --no-default-features --features rustls,postgres --root .cache/sqlx-cli
