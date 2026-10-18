@@ -23,3 +23,17 @@ cargo run                   # → http://localhost:4591/docs, http://localhost:4
 cargo test                  # needs DATABASE_URL (role with CREATEDB): the migration test creates a throw-away database
 cargo fmt && cargo clippy
 ```
+
+## Run in Docker
+The [Dockerfile](../Dockerfile) builds Core-API in a multi-stage build (`SQLX_OFFLINE=true`, `--locked`) and the image runs as a non-root user with no credentials: `DATABASE_URL` is given at run time.
+
+```bash
+docker build -t rayshomar-core .
+# behind a private crates mirror: the config is a build secret and never ends up in the image
+docker build --secret id=cargo_config,src=$HOME/.cargo/config.toml -t rayshomar-core .
+
+# PostgreSQL + Core-API for local development
+cp .env.example .env          # dev-only values, .env is git-ignored
+docker compose up --build     # applies the migrations (RUN_MIGRATIONS=true); http://localhost:4591/health, /docs
+```
+`db/docker-compose.yml` remains the database-only stack with pgAdmin.
