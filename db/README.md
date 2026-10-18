@@ -2,7 +2,7 @@
 
 How to run the development database and manage its schema. **Design:** [Design.md](Design.md) explains every table and column.
 
-> There is no schema yet: the legacy `init.sql` was removed with the prototype ([Design.md §7](Design.md#7-legacy-schema)). The target schema in [Design.md](Design.md) will arrive as sqlx migrations in `db/migrations/`.
+> There is no schema yet: the legacy `init.sql` was removed with the prototype ([Design.md §7](Design.md#7-legacy-schema)). The target schema in [Design.md](Design.md) will arrive as sqlx migrations in `db/migrations/`, which exists but holds no migration yet.
 
 ## 1. Start the local stack
 
@@ -21,15 +21,24 @@ Data is kept in `db/data/` (git-ignored).
 
 ## 2. Schema
 
-Migrations, once they exist:
+Migrations (`db/migrations/`, run from the repository root; `sqlx-cli` is kept on the same 0.9.x as the `sqlx` crate):
 ```bash
-cargo install sqlx-cli --no-default-features --features rustls,postgres
+cargo install sqlx-cli --version '^0.9' --no-default-features --features rustls,postgres
 export DATABASE_URL=postgresql://parsa:parsa@127.0.0.1:5432/crypto_db
-sqlx migrate add -r <name>      # new reversible migration in db/migrations/
+sqlx migrate add -r <name> --source db/migrations     # new reversible migration
 sqlx migrate run --source db/migrations
 sqlx migrate revert --source db/migrations
-cargo sqlx prepare              # refresh offline query data (.sqlx/) after changing queries
 ```
+
+Core-API can apply the pending migrations itself at start-up: `RUN_MIGRATIONS=true cargo run` (default `false`) logs how many were applied.
+
+Queries checked at compile time (`sqlx::query!`) need either `DATABASE_URL` or the committed offline data in `.sqlx/`:
+```bash
+cargo sqlx prepare --workspace            # refresh .sqlx/ after changing a query or a migration; commit it
+cargo sqlx prepare --workspace --check    # fails if .sqlx/ is stale (CI)
+SQLX_OFFLINE=true cargo build --workspace # build without a database
+```
+`.sqlx/` holds only a `.gitkeep` while no query uses `query!` (`prepare` then prints "no queries found" and `--check` passes).
 
 Every migration adds `COMMENT ON` statements and updates [Design.md](Design.md) in the same merge request.
 
