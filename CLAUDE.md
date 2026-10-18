@@ -90,7 +90,7 @@ rustup target add wasm32-unknown-unknown && cargo install wasm-pack
 wasm-pack build wasm/<module> --target web --dev --out-dir ../../wasm-dist/<module>
 ```
 
-`.cargo/config.toml` redirects crates.io to a private Nexus mirror. Outside that network, cargo needs an override.
+The repo builds against crates.io. A private mirror is configured per user in `~/.cargo/config.toml` (CI: `$CARGO_HOME/config.toml`), never in the repo; see the README.
 
 ## Key Dependencies
 
