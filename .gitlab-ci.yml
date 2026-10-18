@@ -1,12 +1,15 @@
-# Pipeline for MRs and main. Reproduce each job locally: CONTRIBUTING.md, section "CI".
+# Pipeline for MRs, main and branches without an open MR. Reproduce each job locally: CONTRIBUTING.md, section "CI".
 # Owner-set CI/CD variables (all optional): RUST_IMAGE, FOUNDRY_IMAGE, POSTGRES_IMAGE, PYTHON_IMAGE,
 # CARGO_CONFIG_TOML (file type, the package-mirror config); see CONTRIBUTING.md.
 
-# MR pipelines plus main; no duplicate branch pipeline for an MR's source branch.
+# MR pipelines, plus branch pipelines (main, and issue branches whose tasks are
+# committed before their MR exists); no duplicate branch pipeline for an MR's source branch.
 workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
 
 variables:
   # The tag must equal the channel in rust-toolchain.toml, so rustup does not fetch another toolchain.
