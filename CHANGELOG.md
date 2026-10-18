@@ -9,25 +9,13 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
--
-
-### Changed
-
--
-
-### Fixed
-
--
+- Milestone M0 (foundations): Cargo workspace (`protocol`, `cli`, `wasm/*`) with a pinned toolchain.
+- GitLab CI pipeline (fmt, clippy, test, sqlx check, wasm32 check, Foundry, requirement-ID check).
+- Requirement-ID coverage check (`scripts/req-ids.py`).
+- sqlx migration workflow and migration test.
+- Dockerfile and `compose.yaml` for local PostgreSQL + Core-API.
+- README and CONTRIBUTING with build, test and CI instructions.
 
 ### Removed
 
--
-
-## [0.1.0] - YYYY-MM-DD
-
-### Added
-
-- Initial release.
-
-[unreleased]: <repository-url>/compare/v0.1.0...HEAD
-[0.1.0]: <repository-url>/releases/tag/v0.1.0
+- The `Counter` contract placeholder.

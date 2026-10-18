@@ -5,7 +5,7 @@ How to build and run Core-API. **Design:** [Design.md](Design.md). **Endpoint re
 > The code is a **skeleton**: start-up, the PostgreSQL pool, the router with Swagger UI and `GET /health`. The legacy prototype was removed; see [Design.md §12](Design.md#12-legacy-prototype-in-src).
 
 ## Requirements
-- Rust toolchain supporting edition 2024
+- [rustup](https://rustup.rs/); the toolchain is pinned in `rust-toolchain.toml`
 - A running PostgreSQL: see [db/README.md](../db/README.md) (no schema is needed yet)
 
 ## Configuration
@@ -20,8 +20,8 @@ The listen address is currently fixed to `0.0.0.0:4591`. The target configuratio
 ```bash
 cargo build                 # once sqlx::query! is used, it needs DATABASE_URL or SQLX_OFFLINE=true (committed .sqlx/ data) at build time
 cargo run                   # → http://localhost:4591/docs, http://localhost:4591/health
-cargo test                  # needs DATABASE_URL (role with CREATEDB): the migration test creates a throw-away database
-cargo fmt && cargo clippy
+cargo test --workspace      # needs DATABASE_URL (role with CREATEDB): the migration test creates a throw-away database
+cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 ## Run in Docker

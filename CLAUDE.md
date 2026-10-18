@@ -73,17 +73,22 @@ Election states: `Ready → Starting → InProgress → Stopped → Finishing �
 
 ```bash
 # Core-API (skeleton) — DATABASE_URL needed at run time; also at build time once sqlx::query! is used (or offline .sqlx/)
-cargo build
+cargo build --workspace
 cargo run                     # 0.0.0.0:4591, Swagger UI at /docs, GET /health
-cargo test
-cargo fmt && cargo clippy
+cargo test --workspace        # needs DATABASE_URL (role with CREATEDB)
+cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings
+cargo sqlx prepare --workspace --check   # .sqlx/ up to date (after sqlx migrate run --source db/migrations)
 
-# Database (PostgreSQL + pgAdmin)
+# Database (PostgreSQL + pgAdmin), or PostgreSQL + Core-API in Docker
 cd db && docker compose up -d
-# target: sqlx migrations in db/migrations/ (sqlx migrate add -r <name> / sqlx migrate run --source db/migrations)
+docker compose up --build     # repo root, after cp .env.example .env
+# sqlx migrations in db/migrations/ (sqlx migrate add -r <name> --source db/migrations / sqlx migrate run --source db/migrations)
+
+# Requirement-ID check (Python 3, standard library only)
+python3 -m unittest discover scripts/tests && python3 scripts/req-ids.py
 
 # Contracts
-cd contracts && forge build && forge test && forge fmt
+cd contracts && forge fmt --check && forge build && forge test
 
 # WASM (once modules exist)
 rustup target add wasm32-unknown-unknown && cargo install wasm-pack
@@ -100,7 +105,7 @@ The repo builds against crates.io. A private mirror is configured per user in `~
 
 ## Testing
 
-No tests exist yet (the legacy integration test was removed with the prototype). Every test that verifies a requirement cites its ID; security-critical requirements get conformance tests first (BA-01 point 4). Planned (see `wasm/Design.md` §10): native unit tests on module rlibs, `wasm-bindgen-test`, cross-implementation vectors (Merkle/hash/ABI between Rust and Solidity), and end-to-end runs with `rayshomar-cli` + Anvil.
+CI runs the suites on every MR (`.gitlab-ci.yml`, commands in `CONTRIBUTING.md`). Every test that verifies a requirement cites its ID; security-critical requirements get conformance tests first (BA-01 point 4). Planned (see `wasm/Design.md` §10): native unit tests on module rlibs, `wasm-bindgen-test`, cross-implementation vectors (Merkle/hash/ABI between Rust and Solidity), and end-to-end runs with `rayshomar-cli` + Anvil.
 
 ## graphify
 

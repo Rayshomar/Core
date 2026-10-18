@@ -6,7 +6,7 @@
 - Only the final tally is decrypted, and only jointly by a threshold of key holders.
 - Everything is recorded on a public blockchain bulletin board, so anyone can verify the result.
 
-> **Project status: implementation starting.** The architecture is documented and decided (see [docs/](docs/overview.md)). `src/` holds a Core-API skeleton. The contracts and WASM modules are not implemented yet.
+> **Project status: implementation starting.** The architecture is documented and decided (see [docs/](docs/overview.md)). The Cargo workspace, CI, Docker setup and requirement-ID check exist; `src/` holds a Core-API skeleton, and the `protocol`, `cli` and `wasm/*` crates and the contracts are still empty.
 
 ## Documentation
 
@@ -28,41 +28,42 @@ Start with **[docs/overview.md](docs/overview.md)**: what Rayshomar and Rayshoma
 ```
 docs/        overview, security model, base architecture and ADRs, protocol specs
 src/         Core-API (Rust, axum) — skeleton today
+protocol/    shared Rust crate used by the WASM modules, the CLI and Core-API (empty)
+cli/         rayshomar-cli, the native CLI and key-holder agent (empty)
+wasm/        client-side WebAssembly modules: signing, dkg, encryption, decryption (empty crates)
 contracts/   Solidity smart contracts (Foundry)
-wasm/        client-side WebAssembly modules (planned)
 db/          PostgreSQL dev stack, schema and migrations
+scripts/     repository tooling (requirement-ID check)
 ```
 
 ## Quick start (development)
 
-Requirements: Rust (edition 2024 toolchain), Docker, [Foundry](https://book.getfoundry.sh/). For WASM work later: the `wasm32-unknown-unknown` target and `wasm-pack`.
+Requirements:
+- [rustup](https://rustup.rs/): the first `cargo` call installs the toolchain pinned in `rust-toolchain.toml`, with `rustfmt`, `clippy` and the `wasm32-unknown-unknown` target.
+- Docker (PostgreSQL, and optionally Core-API).
+- [Foundry](https://book.getfoundry.sh/) for the contracts.
+- Python 3 (standard library only) for the requirement-ID check.
 
 ```bash
 # 1. Database (PostgreSQL + pgAdmin)
-cd db && docker compose up -d && cd ..
-
-# 2. Core-API (skeleton) — listens on 0.0.0.0:4591, Swagger UI at /docs
+(cd db && docker compose up -d)
 export DATABASE_URL=postgresql://parsa:parsa@127.0.0.1:5432/crypto_db
-cargo build
-cargo run
+
+# 2. Rust workspace
+cargo build --workspace
+cargo test --workspace          # needs DATABASE_URL (role with CREATEDB)
+cargo run                       # Core-API on 0.0.0.0:4591, Swagger UI at /docs
 
 # 3. Contracts
-cd contracts && forge build && forge test
+(cd contracts && forge build && forge test)
+
+# 4. Or PostgreSQL + Core-API in Docker
+cp .env.example .env && docker compose up --build
 ```
 
-Each part has its own README with details: [src/](src/README.md), [contracts/](contracts/README.md), [wasm/](wasm/README.md), [db/](db/README.md).
+The full list of checks CI runs, with the command for each, is in [CONTRIBUTING.md](CONTRIBUTING.md#ci). Each part has its own README with details: [src/](src/README.md), [contracts/](contracts/README.md), [wasm/](wasm/README.md), [db/](db/README.md).
 
-> The repository builds against crates.io. To use a private registry mirror, put the source replacement in your own `~/.cargo/config.toml` (or `$CARGO_HOME/config.toml`), never in the repository:
->
-> ```toml
-> [source.crates-io]
-> replace-with = "mirror"
->
-> [source.mirror]
-> registry = "sparse+https://nexus.example.com/repository/crates-proxy/"
-> ```
->
-> The CI runner gets the same file through a file-type CI/CD variable written to `$CARGO_HOME/config.toml`.
+> The repository builds against crates.io. To use a private registry mirror, put the source replacement in your own `~/.cargo/config.toml`, never in the repository; see [CONTRIBUTING.md](CONTRIBUTING.md#package-mirror).
 
 ## Contributing
 
