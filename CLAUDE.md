@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Rayshomar-Core is the open-source cryptography and blockchain core of **Rayshomar**, an online voting system. Ballots are encrypted on the voter's device with TFHE (Zama's TFHE-rs) along with a ZK proof, posted to a blockchain bulletin board, and counted homomorphically. Only the tally is decrypted, by a threshold of key holders. The proprietary **Interface** (React apps, .NET Main API) uses Core; Core never depends on the Interface.
 
-**Status: implementation starting.** The design is documented in `docs/`. `src/` holds only a Core-API skeleton (axum server, Swagger UI, PostgreSQL pool, a `/health` endpoint). The legacy server-side-FHE prototype was removed; what is worth reusing from it is listed in `src/Design.md` §12. Contracts and WASM modules are not implemented yet (only Foundry's `Counter` boilerplate exists).
+**Status: implementation starting.** The design is documented in `docs/`. `src/` holds only a Core-API skeleton (axum server, Swagger UI, PostgreSQL pool, a `/health` endpoint). The legacy server-side-FHE prototype was removed; what is worth reusing from it is listed in `src/Design.md` §12. Contracts and WASM modules are not implemented yet (`contracts/` holds only the Foundry project skeleton and vendored `forge-std`).
 
 Start any design or implementation task by reading `docs/overview.md`, which also holds the glossary (BBSC, SAC, PSC, DSC, SPK/SSK, DSK, EK, EvK, CRS, …). Why each decision was made is in `docs/adr/Base_Architecture.md` (sections BA-01–BA-27) and in later ADRs.
 
