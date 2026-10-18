@@ -1,0 +1,105 @@
+# Pipeline for MRs and main. Reproduce each job locally: CONTRIBUTING.md, section "CI".
+# Owner-set CI/CD variables (all optional): RUST_IMAGE, FOUNDRY_IMAGE, POSTGRES_IMAGE,
+# CARGO_CONFIG_TOML (file type, the package-mirror config); see CONTRIBUTING.md.
+
+# MR pipelines plus main; no duplicate branch pipeline for an MR's source branch.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+variables:
+  # The tag must equal the channel in rust-toolchain.toml, so rustup does not fetch another toolchain.
+  RUST_IMAGE: rust:1.99.0
+  FOUNDRY_IMAGE: ghcr.io/foundry-rs/foundry:v1.8.5
+  POSTGRES_IMAGE: postgres:17
+  # GitLab caches only paths inside the project dir.
+  CARGO_HOME: $CI_PROJECT_DIR/.cargo
+  XDG_DATA_HOME: $CI_PROJECT_DIR/.cache/xdg-data # svm (solc) lives in $XDG_DATA_HOME/svm
+  SQLX_OFFLINE: "true" # jobs with a database set it to "false"
+  CARGO_TERM_COLOR: always
+
+.rust:
+  image: $RUST_IMAGE
+  cache:
+    - key:
+        prefix: cargo-registry
+        files: [Cargo.lock]
+      paths: [.cargo/registry, .cargo/git]
+    - key:
+        prefix: $CI_JOB_NAME
+        files: [Cargo.lock, rust-toolchain.toml]
+      paths: [target/]
+  before_script:
+    - |
+      if [ -n "$CARGO_CONFIG_TOML" ]; then
+        mkdir -p "$CARGO_HOME"
+        cp "$CARGO_CONFIG_TOML" "$CARGO_HOME/config.toml"
+      fi
+
+# Test-only credentials of a throw-away service container, not a secret.
+.postgres:
+  services:
+    - name: $POSTGRES_IMAGE
+      alias: postgres
+  variables:
+    POSTGRES_USER: ci
+    POSTGRES_PASSWORD: ci
+    POSTGRES_DB: crypto_db
+    DATABASE_URL: postgresql://ci:ci@postgres:5432/crypto_db
+    SQLX_OFFLINE: "false"
+
+fmt:
+  extends: .rust
+  script:
+    - cargo fmt --all --check
+
+clippy:
+  extends: .rust
+  script:
+    - cargo clippy --workspace --all-targets -- -D warnings
+
+# Includes the migration test of #74, which runs against the PostgreSQL service.
+test:
+  extends: [.rust, .postgres]
+  script:
+    - cargo test --workspace
+
+# sqlx-cli is installed once into a cached dir (version of db/README.md section 2).
+sqlx-check:
+  extends: [.rust, .postgres]
+  cache:
+    - key:
+        prefix: cargo-registry
+        files: [Cargo.lock]
+      paths: [.cargo/registry, .cargo/git]
+    - key:
+        prefix: $CI_JOB_NAME
+        files: [Cargo.lock, rust-toolchain.toml]
+      paths: [target/]
+    - key: sqlx-cli-0.9
+      paths: [.cache/sqlx-cli]
+  script:
+    - test -x .cache/sqlx-cli/bin/sqlx || cargo install sqlx-cli --version '^0.9' --locked --no-default-features --features rustls,postgres --root .cache/sqlx-cli
+    - export PATH="$PWD/.cache/sqlx-cli/bin:$PATH"
+    - sqlx migrate run --source db/migrations
+    - cargo sqlx prepare --workspace --check
+
+wasm32:
+  extends: .rust
+  script:
+    - cargo check --target wasm32-unknown-unknown -p protocol -p signing -p dkg -p encryption -p decryption
+
+foundry:
+  image:
+    name: $FOUNDRY_IMAGE
+    entrypoint: [""]
+  cache:
+    - key: foundry-svm
+      paths: [.cache/xdg-data/svm]
+  script:
+    - cd contracts
+    - forge fmt --check
+    - forge build
+    # With no tests `forge test` prints "Nothing to compile" and exits 0 (Foundry 1.8.5, #75), so no guard is needed.
+    - forge test
