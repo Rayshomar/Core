@@ -66,7 +66,7 @@ Include the following when reporting a bug:
 
 ## CI
 
-`.gitlab-ci.yml` runs on every MR and on `main` (not twice for an MR's branch). All jobs must pass before review.
+`.gitlab-ci.yml` runs on every MR, on `main`, and on pushes to a branch that has no open MR yet (not twice for an MR's branch). All jobs must pass before review.
 
 | Job | Reproduce locally |
 |---|---|
