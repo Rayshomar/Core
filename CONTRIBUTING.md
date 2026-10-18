@@ -4,45 +4,55 @@ Thank you for your interest in contributing to this project.
 
 ## Before You Start
 
-- Check existing issues and pull requests before opening a new one.
-- For significant changes, open an issue or discussion first.
-- Do not include secrets, credentials, or private data in commits.
+- Check existing issues and merge requests before opening a new one.
+- For significant changes, open an issue or discussion first. Design changes start with an [ADR](docs/adr/README.md), never an edit of an accepted decision.
+- Never commit secrets, credentials or private data. Core holds no personal data at all: only opaque external IDs (hard rule P1, see [CLAUDE.md](CLAUDE.md)).
 
 ## Development Setup
 
-1. Clone the repository.
-2. Install the required tools and dependencies.
-3. Configure the required environment variables.
-4. Run the project tests before making changes.
+1. Install [rustup](https://rustup.rs/), Docker, [Foundry](https://book.getfoundry.sh/) and Python 3. rustup installs the toolchain pinned in `rust-toolchain.toml` (with `rustfmt`, `clippy` and the `wasm32-unknown-unknown` target) on the first `cargo` call.
+2. Start the database and point the tests at it ([db/README.md](db/README.md)):
+   ```bash
+   (cd db && docker compose up -d)
+   export DATABASE_URL=postgresql://parsa:parsa@127.0.0.1:5432/crypto_db
+   ```
+3. For the `sqlx-check` job install `sqlx-cli` ([db/README.md](db/README.md#2-schema)).
+4. Build and test: `cargo build --workspace && cargo test --workspace`.
 
-See [README.md](README.md) for project-specific setup instructions.
+### Package mirror
+
+The repository builds against crates.io. To use a private registry mirror, put the source replacement in your own `~/.cargo/config.toml` (or `$CARGO_HOME/config.toml`), never in the repository:
+
+```toml
+[source.crates-io]
+replace-with = "mirror"
+
+[source.mirror]
+registry = "sparse+https://nexus.example.com/repository/crates-proxy/"
+```
+
+The CI runner gets the same file through the `CARGO_CONFIG_TOML` variable (see [CI](#ci)).
 
 ## Making Changes
 
-- Keep changes focused and related to the issue.
-- Follow the existing code style and project conventions.
-- Add or update tests for behavioral changes.
-- Update documentation when necessary.
-- Keep commits clear and descriptive.
+- Keep changes focused and related to the issue. Commit messages follow `#<issue> <Type>(<scope>): <summary>` (see `git log`).
+- Follow the existing code style and the conventions and the "When you change X, update Y" table in [CLAUDE.md](CLAUDE.md): cite requirement IDs, update status markers and docs in the same MR.
+- Add or update tests for behavioral changes. Security-critical work is test-first: conformance tests land in their own MR, disabled with `#[ignore = "pending #<issue>"]` / `vm.skip(true)`.
+- Do not commit generated files, local configuration, build artifacts or credentials.
 
-## Pull Requests
+## Merge Requests
 
-Pull requests should include:
-
-- A concise description of the change.
-- The reason for the change.
-- Testing performed and its results.
-- Any configuration or migration notes.
-
-Before submitting, verify that:
+An MR includes a concise description, the reason, the exact test commands you ran and their results, and any configuration or migration notes. Before submitting, run what CI runs (details in [CI](#ci)):
 
 ```bash
-<format-command>
-<lint-command>
-<test-command>
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+sqlx migrate run --source db/migrations && cargo sqlx prepare --workspace --check
+cargo check --target wasm32-unknown-unknown -p protocol -p signing -p dkg -p encryption -p decryption
+(cd contracts && forge fmt --check && forge build && forge test)
+python3 -m unittest discover scripts/tests && python3 scripts/req-ids.py
 ```
-
-Please do not commit generated files, local configuration, build artifacts, or credentials unless the project explicitly requires them.
 
 ## Reporting Issues
 
