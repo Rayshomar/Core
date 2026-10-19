@@ -1,6 +1,6 @@
 # WASM Modules — Design
 
-> **Status:** 📐 Designed (no module implemented yet) · **Scope:** client-side cryptography modules and the `rayshomar-cli` that reuses them · **Last updated:** 2026-10-16
+> **Status:** 📐 Designed (no module implemented yet) · **Scope:** client-side cryptography modules and the `rayshomar-cli` that reuses them · **Last updated:** 2026-10-19
 >
 > Read [docs/overview.md](../docs/overview.md) first. Protocols used here: [ballot types](../docs/protocols/ballot-types.md), [eligibility](../docs/protocols/eligibility.md), [ballot submission](../docs/protocols/ballot-submission.md), [key generation](../docs/protocols/key-generation.md), [threshold decryption](../docs/protocols/threshold-decryption.md), [data formats](../docs/protocols/data-formats.md).
 
@@ -85,7 +85,7 @@ Conventions:
 |---|---|---|
 | `generate_keypair` | `kind` (`p256` / `secp256k1`), `wrapping_key` | `{ spk, sealed_ssk }` |
 | `spk_from_webauthn` | WebAuthn attestation (COSE public key) | `spk` (P-256 `x‖y`) |
-| `registration_message` | `core_instance_id`, `election_id`, `external_id`, `credential` | `reg_msg` (bytes32) |
+| `registration_message` | `core_instance_id`, `election_id`, `attempt_no`, `external_id`, `kind`, `credential` | `reg_msg` (bytes32, [eligibility §2](../docs/protocols/eligibility.md#2-registration-state-ready)) |
 | `prove_possession` | `sealed_ssk`, `unlock_key`, `reg_msg` | `pop` |
 | `pop_from_webauthn` | WebAuthn assertion with `reg_msg` as the challenge | `pop` |
 | `user_op_hash` | UserOp, EntryPoint address, `chain_id` | `user_op_hash` (bytes32) |

@@ -1,8 +1,8 @@
 # Eligibility and Credentials
 
-> **Status:** 📐 Designed · **Scope:** who may submit to a BBSC, and how that is proven on chain · **Last updated:** 2026-10-16
+> **Status:** 📐 Designed · **Scope:** who may submit to a BBSC, and how that is proven on chain · **Last updated:** 2026-10-19
 >
-> Decisions: [BA-02 P1](../adr/Base_Architecture.md#ba-02-design-principles) (no PII), [BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent) (authorities register with tokens), [BA-12](../adr/Base_Architecture.md#ba-12-signature-schemes) (signature schemes), [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility) (tokens, replacement, statistics, token-only, attempt-bound registration), [BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle) (authority exclusion, register early, mapping retention), [ADR-0065](../adr/0065-canonical-encodings.md) (replacement and statistics formats), [ADR-0066](../adr/0066-cryptographic-building-blocks.md) (WebAuthn assertions, token encryption), [ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md) (scheduled start), [ADR-0068](../adr/0068-v1-scope-archive-and-retention.md) (v1 deferrals). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `EL-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
+> Decisions: [BA-02 P1](../adr/Base_Architecture.md#ba-02-design-principles) (no PII), [BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent) (authorities register with tokens), [BA-12](../adr/Base_Architecture.md#ba-12-signature-schemes) (signature schemes), [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility) (tokens, replacement, statistics, token-only, attempt-bound registration), [BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle) (authority exclusion, register early, mapping retention), [ADR-0065](../adr/0065-canonical-encodings.md) (replacement and statistics formats), [ADR-0066](../adr/0066-cryptographic-building-blocks.md) (WebAuthn assertions, token encryption), [ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md) (scheduled start), [ADR-0068](../adr/0068-v1-scope-archive-and-retention.md) (v1 deferrals), [ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md) (typed `reg_msg` and replacement encodings). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `EL-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
 The Interface decides **who** is eligible, by opaque external ID. This document defines how each eligible participant gets a **credential**, how the credentials are committed into a Merkle tree at Starting, and how the contracts check membership.
 
@@ -54,10 +54,12 @@ Voter registration normally goes through the Interface. A participant may also r
 The **registration message** binds the credential to one participant of one attempt of one election ([BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility)):
 
 ```
-reg_msg = keccak256( "rayshomar/register/v1"
-                   ‖ core_instance_id ‖ election_id ‖ attempt_no ‖ external_id
-                   ‖ kind ‖ credential )
+reg_msg = keccak256( abi.encode( "rayshomar/register/v1",
+              bytes32 core_instance_id, bytes16 election_id, uint32 attempt_no,
+              string external_id, uint8 kind, bytes credential ) )
 ```
+
+`kind` is the code of §1 and `credential` the value stored for it. The fields are ABI-encoded, not packed, so two different tuples never give the same bytes ([DF-17] in [data formats §3](data-formats.md#3-hashing-and-domain-separation), [ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md)).
 
 - **[EL-04]** Core-API MUST accept a new registration or a replacement only with a PoP made for the current `attempt_no`.
 - A registration carried over to a new attempt keeps its original PoP. Core-API stores the attempt number the PoP was made for and verifies the PoP against it.
@@ -70,7 +72,7 @@ reg_msg = keccak256( "rayshomar/register/v1"
 | EOA | EIP-191 `personal_sign` of `reg_msg` by the wallet |
 
 - **[EL-05]** Core-API MUST verify the PoP before storing a credential.
-- A participant MAY replace their credential while the attempt is in `Ready`. **[EL-06]** Once a credential is registered, Core-API MUST accept a replacement only with either a signature by the currently registered credential over the new `reg_msg`, or a fresh one-time token. The Interface's bearer token alone can register a first credential but cannot replace one ([BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility)). **[EL-13]** The signature MUST be over `keccak256("rayshomar/replace/v1" ‖ reg_msg_new)`, made the same way as the PoP for the old credential's kind ([ADR-0065](../adr/0065-canonical-encodings.md)). `reg_msg_new` includes the attempt number, so the authorization cannot be replayed in another attempt. The last valid registration wins.
+- A participant MAY replace their credential while the attempt is in `Ready`. **[EL-06]** Once a credential is registered, Core-API MUST accept a replacement only with either a signature by the currently registered credential over the new `reg_msg`, or a fresh one-time token. The Interface's bearer token alone can register a first credential but cannot replace one ([BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility)). **[EL-13]** The signature MUST be over `keccak256(abi.encode("rayshomar/replace/v1", bytes32 reg_msg_new))`, made the same way as the PoP for the old credential's kind ([ADR-0065](../adr/0065-canonical-encodings.md), encoding [ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md)). `reg_msg_new` includes the attempt number, so the authorization cannot be replayed in another attempt. The last valid registration wins.
 - Voters without a credential when Starting begins are **excluded** from the attempt.
 - Authorities without a credential are excluded only after the Interface confirms it, having been shown the resulting *n*, *t* and collusion bound. Core-API refuses a start with missing authorities until then, and refuses any configuration with *t* > *n* ([BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle)). **[EL-17]** When a scheduled start time is reached with an authority missing and no confirmation, Core-API MUST keep the attempt in `Ready` and report the missing authorities ([ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md)).
 - Registration stays before Starting. **[EL-07]** Clients SHOULD register participants at invitation time ([BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle)).

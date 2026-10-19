@@ -490,7 +490,7 @@ TFHE-rs lets the prover choose `ZkComputeLoad`, which shifts work between buildi
 
 ## BA-10: Deployment targets and chain trust
 
-- **Status:** Accepted · Refined by [ADR-0067](0067-bulletin-board-and-life-cycle.md)
+- **Status:** Accepted · Refined by [ADR-0067](0067-bulletin-board-and-life-cycle.md), [ADR-0069](0069-typed-abi-encoding-of-tagged-hashes.md)
 - **Date:** 2026-10-12
 - **Deciders:** Rayshomar-Core maintainers
 - **Former ADRs:** 0008, 0035, 0052
@@ -717,7 +717,7 @@ The DSC deploys contracts and holds the funds that pay for an election. It could
 
 ## BA-15: Election attempts and transitions
 
-- **Status:** Accepted
+- **Status:** Accepted · Amended by [ADR-0069](0069-typed-abi-encoding-of-tagged-hashes.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Former ADRs:** 0013, 0014, 0022, 0038
@@ -845,7 +845,7 @@ Options considered: a readiness report plus an organizer guide; a guide and an e
 
 ## BA-18: Registration and eligibility
 
-- **Status:** Accepted · Refined by [ADR-0065](0065-canonical-encodings.md), [ADR-0066](0066-cryptographic-building-blocks.md)
+- **Status:** Accepted · Refined by [ADR-0065](0065-canonical-encodings.md), [ADR-0066](0066-cryptographic-building-blocks.md) · Amended by [ADR-0069](0069-typed-abi-encoding-of-tagged-hashes.md)
 - **Date:** 2026-10-12
 - **Deciders:** Rayshomar-Core maintainers
 - **Former ADRs:** 0020, 0030, 0036, 0050
@@ -1211,7 +1211,7 @@ Participants and auditors must be able to take part in, or verify, an election w
 
 ## BA-26: Client obligations and portability
 
-- **Status:** Accepted · Refined by [ADR-0068](0068-v1-scope-archive-and-retention.md)
+- **Status:** Accepted · Refined by [ADR-0068](0068-v1-scope-archive-and-retention.md) · Amended by [ADR-0069](0069-typed-abi-encoding-of-tagged-hashes.md)
 - **Date:** 2026-10-12
 - **Deciders:** Rayshomar-Core maintainers
 - **Former ADRs:** 0055 (client obligations, bundlers), 0062, 0063

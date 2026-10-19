@@ -1,8 +1,8 @@
 # Ballot Submission
 
-> **Status:** 📐 Designed · **Scope:** from an encrypted ballot on the voter's device to a verified ballot on the bulletin board · **Last updated:** 2026-10-16
+> **Status:** 📐 Designed · **Scope:** from an encrypted ballot on the voter's device to a verified ballot on the bulletin board · **Last updated:** 2026-10-19
 >
-> Decisions: [BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability) (storage, ballots on chain), [BA-12](../adr/Base_Architecture.md#ba-12-signature-schemes) (signatures), [BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship) (sponsorship), [BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap) (re-voting and its limits, rejections, ballot cap, verification order, write-once statuses), [BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability) (bundlers, [client obligations](client-obligations.md)), [BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations) (stated limits), [ADR-0066](../adr/0066-cryptographic-building-blocks.md) (WebAuthn assertions), [ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md) (no-chain board, `verification_timeout`), [ADR-0068](../adr/0068-v1-scope-archive-and-retention.md) (v1 deferrals). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `BS-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
+> Decisions: [BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability) (storage, ballots on chain), [BA-12](../adr/Base_Architecture.md#ba-12-signature-schemes) (signatures), [BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship) (sponsorship), [BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap) (re-voting and its limits, rejections, ballot cap, verification order, write-once statuses), [BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability) (bundlers, [client obligations](client-obligations.md)), [BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations) (stated limits), [ADR-0066](../adr/0066-cryptographic-building-blocks.md) (WebAuthn assertions), [ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md) (no-chain board, `verification_timeout`), [ADR-0068](../adr/0068-v1-scope-archive-and-retention.md) (v1 deferrals), [ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md) (typed metadata, board ID, no-chain signature). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `BS-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
 There are two paths to the BBSC: **aided** (an ERC-4337 UserOp sponsored by the organizer) and **self-pay** (a normal transaction from the voter's wallet). Both produce the same ballot record and go through the same verification.
 
@@ -21,10 +21,10 @@ The encryption module ([wasm/Design.md](../../wasm/Design.md)) produces:
 **Metadata binding.** The proof is built with `metadata`, and verification fails if any part differs:
 
 ```
-metadata = abi.encode( "rayshomar/ballot/v1", chain_id, bbsc_address, eligibility_leaf )
+metadata = abi.encode( "rayshomar/ballot/v1", uint256 chain_id, address bbsc, bytes32 eligibility_leaf )
 ```
 
-This ties the ballot to one chain, one BBSC (and so one attempt), and one credential. Copying someone else's ciphertext and submitting it under another credential fails verification ([security model T2](../security-model.md#4-threats-and-mitigations)). In no-chain mode, `chain_id = 0` and `bbsc_address` is replaced by the attempt's board ID.
+This ties the ballot to one chain, one BBSC (and so one attempt), and one credential. Copying someone else's ciphertext and submitting it under another credential fails verification ([security model T2](../security-model.md#4-threats-and-mitigations)). In no-chain mode, `chain_id = 0` and `bbsc` is the attempt's board ID, its UUID left-padded to an address ([data formats §5](data-formats.md#5-api-and-identifier-conventions), [ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md)).
 
 Requirements:
 - **[BS-01]** The encryption module MUST check that the EK, the CRS and the ballot-type parameters it uses match the hashes on the BBSC before encrypting.
@@ -164,7 +164,7 @@ When the ballot came through Core-API's bundler endpoint, step 3 already ran bef
 
 ## 7. No-chain mode
 For development and tests only ([BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)).
-- The voter's client sends `ct` with an SSK signature over `keccak256(metadata ‖ payload_hash)` and their Merkle proof to Core-API.
+- The voter's client sends `ct` with an SSK signature over `keccak256(abi.encode(bytes metadata, bytes32 payload_hash))` ([ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md)) and their Merkle proof to Core-API.
 - Core-API performs the SAC + BBSC checks itself, verifies the proof, and appends an entry to the DB board ([data formats §6](data-formats.md#6-no-chain-board-entries)).
 - Authorities' DKG messages and partials, and verifiers' attestations, carry their own signatures, which Core-API checks and stores ([DF-13]). Core-API serves the whole log, so clients verify it themselves ([DF-14]), and marks the election as a test election ([DF-15]).
 - Core-API returns a signed receipt: entry sequence number, entry hash and board head hash.

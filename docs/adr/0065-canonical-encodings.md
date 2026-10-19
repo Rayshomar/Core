@@ -1,6 +1,6 @@
 # ADR-0065: Define the canonical encodings of the configuration, ballot parameters, replacements and registration statistics
 
-- **Status:** Accepted
+- **Status:** Accepted · Amended by [ADR-0069](0069-typed-abi-encoding-of-tagged-hashes.md) (point 3: replacement hash)
 - **Date:** 2026-10-16
 - **Deciders:** Rayshomar-Core maintainers
 - **Refines:** [BA-21](Base_Architecture.md#ba-21-approval-of-the-election-parameters) follow-up (the encoding behind `config_hash`); [BA-05](Base_Architecture.md#ba-05-ballot-types-and-tally-width) point 1 (the encoding behind `params_hash`); [BA-18](Base_Architecture.md#ba-18-registration-and-eligibility) points 3 and 5 (the **Proposed** replacement format is adopted; the statistics format is fixed)
