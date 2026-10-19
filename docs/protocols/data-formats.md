@@ -1,8 +1,8 @@
 # Data Formats
 
-> **Status:** 📐 Designed · **Scope:** serialization, hashing, identifiers and large-data references used across all parts · **Last updated:** 2026-10-16
+> **Status:** 📐 Designed · **Scope:** serialization, hashing, identifiers and large-data references used across all parts · **Last updated:** 2026-10-19
 >
-> Decisions: [BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust) (no-chain board), [BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability) (storage strategies, IPFS, ballots on chain, pinning and archive), [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility) (registration message), [BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest) (release manifest), [ADR-0064](../adr/0064-development-conventions-and-toolchain.md) (identifiers), [ADR-0065](../adr/0065-canonical-encodings.md) (canonical encodings), [ADR-0066](../adr/0066-cryptographic-building-blocks.md) (HPKE, sealed secrets, release manifest), [ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md) (no-chain board), [ADR-0068](../adr/0068-v1-scope-archive-and-retention.md) (archive format, deferrals). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `DF-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
+> Decisions: [BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust) (no-chain board), [BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability) (storage strategies, IPFS, ballots on chain, pinning and archive), [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility) (registration message), [BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest) (release manifest), [ADR-0064](../adr/0064-development-conventions-and-toolchain.md) (identifiers), [ADR-0065](../adr/0065-canonical-encodings.md) (canonical encodings), [ADR-0066](../adr/0066-cryptographic-building-blocks.md) (HPKE, sealed secrets, release manifest), [ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md) (no-chain board), [ADR-0068](../adr/0068-v1-scope-archive-and-retention.md) (archive format, deferrals), [ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md) (encoding of the tagged hashes). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `DF-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
 ---
 
@@ -38,11 +38,29 @@ The hash function is **keccak256** everywhere data is referenced on chain, so co
 | `rayshomar/dkg/v1` | DKG session ID | [key generation](key-generation.md#1-parties-and-parameters) |
 | `rayshomar/board/v1` | No-chain board entries | §6 |
 | `rayshomar/config/v1` | `config_hash`, the hash of the BBSC configuration that authorities sign in DKG round 0 ([BA-21](../adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)); encoding below | [key generation](key-generation.md#4-message-transport) |
-| `rayshomar/receipt/v1` | Submission receipt signed by Core-API's operator key: `user_op_hash ‖ bbsc_address ‖ received_at` ([BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability)) | [ballot submission](ballot-submission.md#2-aided-path-erc-4337) |
+| `rayshomar/receipt/v1` | Submission receipt signed by Core-API's operator key ([BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability)) | [ballot submission](ballot-submission.md#2-aided-path-erc-4337) |
+| `rayshomar/election/v1` | Election reference stored in the BBSC configuration ([ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md)) | [contracts/Design.md §2.1](../../contracts/Design.md#21-state) |
 
 **Exception:** WASM artifacts are identified by their **SHA-256** digest, so the same value works for browser Subresource Integrity (`integrity="sha256-…"`) and for the BBSC record. The maintainers' signed **release manifest** lists the approved digests ([BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest), §8).
 
 Payload hashes are always taken over the exact serialized bytes (`payload_hash = keccak256(bytes)`).
+
+**Encoding of the tagged hashes** ([ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md)). Every tagged message is the Solidity ABI encoding of the tag (a `string`) followed by typed fields, so Solidity and alloy's `sol-types` produce the same bytes:
+
+| Hash | Encoding |
+|---|---|
+| `reg_msg` | `keccak256(abi.encode("rayshomar/register/v1", bytes32 core_instance_id, bytes16 election_id, uint32 attempt_no, string external_id, uint8 kind, bytes credential))` |
+| Replacement | `keccak256(abi.encode("rayshomar/replace/v1", bytes32 reg_msg_new))` |
+| Ballot metadata | `abi.encode("rayshomar/ballot/v1", uint256 chain_id, address bbsc, bytes32 eligibility_leaf)` (the proof's metadata bytes, not hashed) |
+| `session_id` | `keccak256(abi.encode("rayshomar/dkg/v1", uint256 chain_id, address bbsc))` |
+| Board entry | `keccak256(abi.encode("rayshomar/board/v1", uint64 seq, bytes32 prev_hash, uint8 kind, bytes payload, uint64 timestamp))` (§6) |
+| `config_hash` | Below ([DF-07]) |
+| Receipt | `keccak256(abi.encode("rayshomar/receipt/v1", bytes32 user_op_hash, address bbsc, uint64 received_at))` |
+| Election reference | `keccak256(abi.encode("rayshomar/election/v1", bytes32 core_instance_id, bytes16 election_id, uint32 attempt_no))` |
+
+`kind` is the credential kind code of [eligibility §1](eligibility.md#1-credentials); `credential` is the stored value (P-256 `x‖y`, 64 bytes, or an address, 20 bytes); `election_id` is the UUID's 16 bytes. In no-chain mode `chain_id = 0` and `bbsc` is the board ID (§5).
+
+- **[DF-17]** Every domain-tagged hash and the ballot metadata MUST be encoded exactly as in the table above, with `abi.encode` and the listed field types; `abi.encodePacked` MUST NOT be used for them ([ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md)).
 
 **Configuration hash** ([ADR-0065](../adr/0065-canonical-encodings.md)). The configuration group of the BBSC ([contracts/Design.md §2.1](../../contracts/Design.md#21-state)) is defined once, as the Solidity struct `ElectionConfig` in `contracts/src/interfaces/`, and bound in Rust with alloy's `sol!`. Every field of it, the WASM digests included, is set at deployment.
 
@@ -96,7 +114,8 @@ Off-chain objects stay available beyond Core-API's own pinning ([BA-11](../adr/B
 | `election_id`, `attempt_id`, other Core-internal IDs | UUID v7, time-ordered ([ADR-0064](../adr/0064-development-conventions-and-toolchain.md)) |
 | External IDs from the Interface (election, voter, authority, organization) | Opaque strings, at most 128 characters, never PII ([P1](../overview.md#10-design-principles)) |
 | `chain_id` | EIP-155 chain ID; `0` in no-chain mode |
-| `core_instance_id` | Configured per Core deployment, so registration messages from different Core deployments can't collide |
+| `core_instance_id` | `bytes32`, configured per Core deployment, so registration messages from different Core deployments can't collide |
+| No-chain board ID | The attempt's UUID v7 left-padded to an `address` (`address(uint160(uint128(attempt_id)))`): it takes the place of the BBSC address in no-chain mode ([ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md)) |
 
 ## 6. No-chain board entries
 
@@ -104,12 +123,12 @@ In no-chain mode, which is for development and tests only ([BA-10](../adr/Base_A
 
 | Field | Meaning |
 |---|---|
-| `seq` | 0, 1, 2, … per attempt |
-| `prev_hash` | `entry_hash` of entry `seq − 1` (zero for the first) |
-| `kind` | The BBSC event it replaces (config, ballot, verification, DKG message, tally, partial, result, transition) |
-| `payload` | ABI-encoded fields of that event, with BlobRefs for large data |
-| `timestamp` | Core's clock |
-| `entry_hash` | `keccak256(abi.encode("rayshomar/board/v1", seq, prev_hash, kind, payload, timestamp))` |
+| `seq` | `uint64`: 0, 1, 2, … per attempt |
+| `prev_hash` | `bytes32`: `entry_hash` of entry `seq − 1` (zero for the first) |
+| `kind` | `uint8`: the BBSC event it replaces: `1` configuration, `2` ballot, `3` ballot verification, `4` DKG message, `5` cipher tally, `6` tally attestation, `7` partial decryption, `8` result, `9` transition ([ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md)) |
+| `payload` | `bytes`: ABI-encoded fields of that event, with BlobRefs for large data |
+| `timestamp` | `uint64`: Core's clock |
+| `entry_hash` | `keccak256(abi.encode("rayshomar/board/v1", seq, prev_hash, kind, payload, timestamp))` ([DF-17]) |
 | `signature` | Core's operator key over `entry_hash` (secp256k1, EIP-191) |
 | Submitter signature | For DKG messages and partials, the authority's SSK signature over `keccak256(payload)`, whose payload names the authority's leaf; for attestations, the verifier's account-key signature. Empty for Core's own entries |
 

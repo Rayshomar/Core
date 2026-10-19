@@ -1,6 +1,6 @@
 # Rayshomar-Core — Overview
 
-> **Status:** 📐 Designed (implementation starting; `src/` holds a Core-API skeleton) · **Scope:** the whole repository · **Last updated:** 2026-10-16
+> **Status:** 📐 Designed (implementation starting; `src/` holds a Core-API skeleton) · **Scope:** the whole repository · **Last updated:** 2026-10-19
 >
 > Status legend used across all docs, describing what is merged on `main`: ✅ Implemented · 🚧 Partly implemented · 📐 Designed (or `📐 since ADR-NNNN`: built code no longer matches) · ❓ Open question. Ideas that are not yet confirmed are labelled **Proposed**.
 
@@ -472,7 +472,7 @@ The full model, with threats, mitigations and known limits, is in [security-mode
 | **Safe, Safe module** | Safe is a widely used multisig smart-contract wallet. A Safe module is a contract the Safe's owners enable to act for it within limits; the DSC is one ([BA-14](adr/Base_Architecture.md#ba-14-deployer-contract)). |
 | **Sanitization** | Homomorphically multiplying a ballot by its encrypted validity bit, so an invalid ballot contributes zero. |
 | **Sequencer** | The node that orders an L2's transactions and sets its timestamps, within the protocol's bounds. |
-| **Session ID** | `session_id`: identifies an attempt's single DKG session, `keccak256("rayshomar/dkg/v1" ‖ chain_id ‖ bbsc_address)` ([key generation §1](protocols/key-generation.md#1-parties-and-parameters)). |
+| **Session ID** | `session_id`: identifies an attempt's single DKG session, `keccak256(abi.encode("rayshomar/dkg/v1", chain_id, bbsc))` ([key generation §1](protocols/key-generation.md#1-parties-and-parameters), [ADR-0069](adr/0069-typed-abi-encoding-of-tagged-hashes.md)). |
 | **Skipped** | The final status of an older ballot that Core did not verify, because a newer ballot of the same leaf is already verified (`last_counts` only, [BA-20](adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)). |
 | **Submission receipt** | Core-API's signed statement that its bundler endpoint took a given UserOp, kept by the client. A receipt for a ballot missing from the BBSC is evidence against the relay ([BA-26](adr/Base_Architecture.md#ba-26-client-obligations-and-portability)). |
 | **Superseded** | Under `last_counts`, any ballot of a leaf other than its newest verified one. Derived from the statuses, never stored ([BA-20](adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)). |
