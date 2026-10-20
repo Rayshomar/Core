@@ -57,7 +57,7 @@ flowchart TB
 ### 2.1 State
 | Group | Contents | Written |
 |---|---|---|
-| **Configuration** | Election reference (`keccak256(abi.encode("rayshomar/election/v1", bytes32 core_instance_id, bytes16 election_id, uint32 attempt_no))`, [ADR-0069](../docs/adr/0069-typed-abi-encoding-of-tagged-hashes.md)), name, start/end time, ballot type `id` + `params_hash` (params as BlobRef), tally width, re-voting policy, storage strategy, protocol version, TFHE-rs version + parameter set, DKG `backend_id`, `ZkComputeLoad`, `report_invalid`, WASM artifact digests (from a signed release manifest, [BA-24](../docs/adr/Base_Architecture.md#ba-24-signed-release-manifest)), operator address, DSC address, registered SACs, **verifier set + q + `min_counted`** (approved by the authorities in DKG round 0; [BA-22](../docs/adr/Base_Architecture.md#ba-22-tally-attestations), [BA-21](../docs/adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)), `max_ballots_per_leaf` ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)), the deadline durations ([BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule)), the permissioned-chain label ([BA-10](../docs/adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)), `allowed_origins`, deferred after v1 ([ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md), [BA-26](../docs/adr/Base_Architecture.md#ba-26-client-obligations-and-portability)) | At deployment; never changed |
+| **Configuration** | The struct `ElectionConfig` in [`src/interfaces/ElectionConfig.sol`](src/interfaces/ElectionConfig.sol); its fields and their NatSpec are the reference (field types **Proposed**). The verifier set, *q* and `min_counted` in it are approved by the authorities in DKG round 0 ([BA-22](../docs/adr/Base_Architecture.md#ba-22-tally-attestations), [BA-21](../docs/adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)). `allowed_origins` is deferred after v1 ([ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md), [BA-26](../docs/adr/Base_Architecture.md#ba-26-client-obligations-and-portability)) | At deployment; never changed |
 | **Eligibility** | `eligibility_root`, leaf-list BlobRef, registration-statistics BlobRef ([BA-18](../docs/adr/Base_Architecture.md#ba-18-registration-and-eligibility)), voter and authority counts | At deployment |
 | **Key holders** | Ordered party list (authority leaves + Core operator), mapping each authority leaf to its party index; *t* | At deployment |
 | **Keys** | BlobRefs for EK, EvK, CRS; $\mathrm{VK}_k$; DKG transcript hash | Starting |
@@ -69,7 +69,7 @@ flowchart TB
 | **Result** | Result bytes + hash | Finishing → Finished |
 | **Phase** | See §2.2 | Every transition |
 
-The configuration group is one Solidity struct, `ElectionConfig` in `src/interfaces/`, which Rust binds with alloy's `sol!`. `configHash()` is `keccak256(abi.encode("rayshomar/config/v1", config, parties, t))`; the ballot parameters are `abi.encode(id, params)` with a parameter struct per ballot type ([ADR-0065](../docs/adr/0065-canonical-encodings.md), [data formats §3](../docs/protocols/data-formats.md#3-hashing-and-domain-separation)).
+The configuration group is one Solidity struct, `ElectionConfig` in `src/interfaces/`, which Rust binds with alloy's `sol!`. The encodings are pinned by the vectors in `test-vectors/encodings.json`, generated with `cast` by `script/encoding-vectors.sh` and checked by `test/EncodingVectors.t.sol` and the `protocol` crate. `configHash()` is `keccak256(abi.encode("rayshomar/config/v1", config, parties, t))`; the ballot parameters are `abi.encode(id, params)` with a parameter struct per ballot type ([ADR-0065](../docs/adr/0065-canonical-encodings.md), [data formats §3](../docs/protocols/data-formats.md#3-hashing-and-domain-separation)).
 
 ### 2.2 Phases
 The BBSC mirrors the attempt's state ([overview §8](../docs/overview.md#8-election-life-cycle)) in its own phase machine. Phases only move forward.
@@ -207,8 +207,8 @@ contracts/
   src/Paymaster.sol          PSC
   src/Deployer.sol           DSC
   src/interfaces/  src/libraries/
-  test/                      forge tests (incl. cross-implementation vectors from Rust)
-  script/                    deployment scripts
+  test/                      forge tests (incl. the cross-implementation vectors of ../test-vectors/)
+  script/                    deployment scripts; encoding-vectors.sh generates ../test-vectors/encodings.json
 ```
 - Toolchain and dependencies ([ADR-0064](../docs/adr/0064-development-conventions-and-toolchain.md)): the newest stable Solidity 0.8.x, pinned to one exact version; OpenZeppelin Contracts 5.x (`MerkleProof`, `P256`, `WebAuthn`, `Create2`); Safe for the DSC ([BA-14](../docs/adr/Base_Architecture.md#ba-14-deployer-contract)). The ERC-4337 base contracts follow the EntryPoint version (§10).
 - Every external function, event and error carries **NatSpec** (`@notice`, `@dev`, `@param`, `@return`); `forge doc` generates the reference.
