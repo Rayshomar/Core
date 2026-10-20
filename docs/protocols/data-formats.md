@@ -1,6 +1,6 @@
 # Data Formats
 
-> **Status:** 📐 Designed · **Scope:** serialization, hashing, identifiers and large-data references used across all parts · **Last updated:** 2026-10-19
+> **Status:** 🚧 Partly implemented · **Scope:** serialization, hashing, identifiers and large-data references used across all parts · **Last updated:** 2026-10-20
 >
 > Decisions: [BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust) (no-chain board), [BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability) (storage strategies, IPFS, ballots on chain, pinning and archive), [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility) (registration message), [BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest) (release manifest), [ADR-0064](../adr/0064-development-conventions-and-toolchain.md) (identifiers), [ADR-0065](../adr/0065-canonical-encodings.md) (canonical encodings), [ADR-0066](../adr/0066-cryptographic-building-blocks.md) (HPKE, sealed secrets, release manifest), [ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md) (no-chain board), [ADR-0068](../adr/0068-v1-scope-archive-and-retention.md) (archive format, deferrals), [ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md) (encoding of the tagged hashes). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `DF-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
@@ -26,6 +26,8 @@ Requirements:
 - Concrete size limits per object type are set during implementation, once parameters are fixed and sizes measured.
 
 ## 3. Hashing and domain separation
+
+> **Status:** 🚧 Partly implemented: every row of the encoding table below except the replacement, and `ElectionConfig` with `config_hash`, are in [`protocol::encoding`](../../protocol/src/encoding.rs) (rustdoc: `cargo doc -p protocol`), tested against Foundry vectors. Remaining: the replacement hash and the registration statistics (#59), the eligibility leaves (#22), the BBSC side (#26).
 
 The hash function is **keccak256** everywhere data is referenced on chain, so contracts can verify it cheaply. Every hashed message starts with a domain tag:
 
@@ -70,6 +72,8 @@ Ballot parameters ([ballot types §1](ballot-types.md#1-the-ballot-type-framewor
 
 ## 4. Large data and blob references
 
+> **Status:** 🚧 Partly implemented: `BlobRef` and its [DF-05] check (`BlobRef::matches`) are in [`protocol::encoding`](../../protocol/src/encoding.rs). Remaining: fetching, the availability checks ([DF-06]) and the archive ([DF-16]).
+
 Large objects are stored according to the attempt's strategy ([BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability)). The BBSC refers to each of them with a **BlobRef**:
 
 | Field | Type | Meaning |
@@ -105,6 +109,9 @@ Off-chain objects stay available beyond Core-API's own pinning ([BA-11](../adr/B
 **[DF-16]** The attempt archive MUST be a CAR file (IPFS's content-addressed archive format) holding every off-chain object the BBSC references, each matching its BlobRef hash ([ADR-0068](../adr/0068-v1-scope-archive-and-retention.md)).
 
 ## 5. API and identifier conventions
+
+> **Status:** 🚧 Partly implemented: the identifier types and their JSON forms are in [`protocol::ids`](../../protocol/src/ids.rs). Remaining: the HTTP/JSON side, which is Core-API's.
+
 - **JSON over HTTP** (Core-API). Hashes, addresses, public keys and signatures are `0x`-prefixed lowercase hex; addresses MAY use EIP-55 checksums. Large binary objects are transferred as `application/octet-stream` or referenced by URI, never embedded in JSON.
 - **Time:** Unix seconds, UTC. On chain, `block.timestamp` is authoritative.
 - **Identifiers:**
@@ -118,6 +125,8 @@ Off-chain objects stay available beyond Core-API's own pinning ([BA-11](../adr/B
 | No-chain board ID | The attempt's UUID v7 left-padded to an `address` (`address(uint160(uint128(attempt_id)))`): it takes the place of the BBSC address in no-chain mode ([ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md)) |
 
 ## 6. No-chain board entries
+
+> **Status:** 🚧 Partly implemented: the entry hash and the kind codes are in [`protocol::encoding`](../../protocol/src/encoding.rs). Remaining: the log, its signatures and receipts in Core-API and the Core DB ([DF-13]–[DF-15]).
 
 In no-chain mode, which is for development and tests only ([BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)), the bulletin board is an append-only, hash-chained log in the Core DB ([BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)):
 
