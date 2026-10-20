@@ -1,6 +1,6 @@
 # Core-API — Design
 
-> **Status:** 📐 Designed. `src/` holds only a skeleton (§12). · **Scope:** the Core-API service: its role, internal structure and relationships · **Last updated:** 2026-10-16
+> **Status:** 📐 Designed. `src/` holds only a skeleton (§12). · **Scope:** the Core-API service: its role, internal structure and relationships · **Last updated:** 2026-10-20
 >
 > Read [docs/overview.md](../docs/overview.md) first. Endpoint-level reference is the Swagger UI served at `/docs` (generated from utoipa annotations). This document does not repeat it.
 
@@ -103,7 +103,7 @@ Every transition runs as **one DB transaction**: it validates the guard, changes
 | **Verifier** | Takes pending ballots (newest first per leaf under `last_counts`), fetches payloads, checks hashes, safe-deserializes, verifies proofs; batches final statuses into `postVerification`, marking a leaf's older pending ballots `skipped` once a newer one is verified ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)) |
 | **Scheduler** | Deadlines: start and end time, funding timeout, and the schedule of [BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule) (DKG rounds, verification, attestation, decryption and result windows); retention expiry |
 | **Pinner** | Pins every IPFS object referenced by Core's elections (DKG messages, keys, leaf list, registration statistics, tally, partials); ballots are on chain ([BA-11](../docs/adr/Base_Architecture.md#ba-11-data-storage-and-availability)). At an attempt's end, exports and pins its archive ([BA-11](../docs/adr/Base_Architecture.md#ba-11-data-storage-and-availability)) |
-| **Tally** | In Finishing: sanitizes and adds the counted ballots in parallel (tree reduction), checks the result against the counted list |
+| **Tally** | In Finishing: sanitizes and adds the counted ballots in the canonical computation of [ballot types §1.5](../docs/protocols/ballot-types.md#15-canonical-computation) (**Proposed**, [ADR-0070](../docs/adr/0070-canonical-tally-computation.md)): a fixed balanced tree over the counted list in ballot-index order, each operation in a one-thread pool, ballots and nodes of a level in parallel; runs the reference self-test first; checks the result against the counted list |
 | **Outbox sender** | Signs and sends queued transactions per chain and operator account; tracks nonces, gas bumping and receipts |
 | **Cleanup** | Crypto-shredding, API-key and registration-token expiry, identity-mapping erasure, cache purging |
 
@@ -137,6 +137,7 @@ Secrets, plaintext keys and external IDs never appear in logs.
 - TFHE-rs's `set_server_key` is **thread-local**: each compute thread must set the EvK it needs. (The removed legacy handlers set it inside async handlers, which is fragile.)
 - The EvK is large: load it once per attempt and share it across workers.
 - Verification and tally are parallel by ballot, so Core can scale out to more workers.
+- **Proposed** ([ADR-0070](../docs/adr/0070-canonical-tally-computation.md)): the tally's bytes must not depend on the machine. TFHE-rs picks its carry-propagation algorithm from `rayon::current_num_threads()`, so every tally operation runs in a one-thread rayon pool, with one such pool per core; no rayon reduction runs over ciphertexts. Builds that compute the tally pin the FFT plan and use scalar kernels, about 3–5× slower than AVX2 ([tally-determinism report §8](../docs/reviews/2026-10-20-tally-determinism.md#8-timings-feas-04)).
 
 ## 10. Configuration (Proposed)
 

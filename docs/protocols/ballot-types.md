@@ -1,8 +1,8 @@
 # Ballot Types
 
-> **Status:** 📐 Designed · **Scope:** encoding, validity and tally of ballots; shared by WASM modules, Core-API and the CLI · **Last updated:** 2026-10-16
+> **Status:** 📐 Designed · **Scope:** encoding, validity and tally of ballots; shared by WASM modules, Core-API and the CLI · **Last updated:** 2026-10-20
 >
-> Decisions: [BA-04](../adr/Base_Architecture.md#ba-04-homomorphic-sanitization) (sanitization, invalid count), [BA-05](../adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width) (registry, v1 scope, tally width checks), [BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets) (size limits), [BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations) (public weights), [ADR-0065](../adr/0065-canonical-encodings.md) (parameter encoding). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `BT-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
+> Decisions: [BA-04](../adr/Base_Architecture.md#ba-04-homomorphic-sanitization) (sanitization, invalid count), [BA-05](../adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width) (registry, v1 scope, tally width checks), [BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets) (size limits), [BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations) (public weights), [ADR-0065](../adr/0065-canonical-encodings.md) (parameter encoding), [ADR-0070](../adr/0070-canonical-tally-computation.md) (canonical computation, **Proposed**). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `BT-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
 A **ballot type** defines how a voter's choices become an encrypted ballot, what makes a ballot valid, and how ballots add up to a result. Rayshomar intends to support every standard ballot type eventually. This document defines the framework every type follows and the initial catalog.
 
@@ -38,7 +38,7 @@ Requirements:
 - **[BT-03]** `encode` MUST produce exactly the number and types of entries the type declares for the given parameters. Core-API rejects any other shape during proof verification ([ballot submission](ballot-submission.md)).
 - **[BT-04]** The encryption module MUST run `validate` before encrypting. Sanitization silently zeroes invalid ballots ([BA-04](../adr/Base_Architecture.md#ba-04-homomorphic-sanitization)), so honest mistakes have to be caught on the client. Nobody tells the voter that a ballot was zeroed.
 - **[BT-05]** A third-party client that validates or encodes differently can therefore lose votes unnoticed, so clients MUST use this crate's `validate` and `encode` ([client obligations §2](client-obligations.md#2-ballot-validation)). With `report_invalid`, a rise in zeroed ballots at least shows in the result (§1.4).
-- **[BT-06]** `Valid` and the tally MUST be deterministic functions of the public inputs: parameters, the voter's weight from the eligibility leaf, the ciphertexts and the EvK. That way anyone can recompute the cipher tally. ❓ Verifiers compare tallies by hash, so the computation must also be bit-identical across machines; whether TFHE-rs guarantees that across CPU types and backends is open ([review FEAS-03](../reviews/2026-10-11-security-ux-review.md#feas-03-tally-recomputation-must-be-bit-exact)).
+- **[BT-06]** `Valid` and the tally MUST be deterministic functions of the public inputs: parameters, the voter's weight from the eligibility leaf, the ciphertexts and the EvK. That way anyone can recompute the cipher tally. ❓ Verifiers compare tallies by hash, so the computation must also be bit-identical across machines. TFHE-rs does not guarantee that: the FFT plan, the SIMD kernels, the thread count, the order of additions and carry handling all change the bytes. With all of them pinned, two machines agreed ([tally-determinism report](../reviews/2026-10-20-tally-determinism.md), answering [review FEAS-03](../reviews/2026-10-11-security-ux-review.md#feas-03-tally-recomputation-must-be-bit-exact)). **Proposed:** the canonical computation of §1.5 ([ADR-0070](../adr/0070-canonical-tally-computation.md)).
 - **[BT-07]** Types MUST choose entry types so the ZK proof's range guarantee does as much work as possible. For example, 0/1 entries are encrypted as `FheBool`, so the proof alone ensures each is 0 or 1 and `Valid` only checks sums.
 - **Integer entries are block-aligned.** TFHE-rs encrypts an integer as blocks of `message_modulus` values each, for example 2 bits per block with `MESSAGE_2_CARRY_2` parameters. Expanding a proven list forces each boolean block to 0 or 1 and each integer block to be carry-free, so a block holds a value in `[0, message_modulus)`. An integer entry of *b* blocks can therefore hold any value up to `message_modulus^b − 1`, not just up to the type's declared maximum ([review CONS-04](../reviews/2026-10-11-security-ux-review.md#cons-04-integer-entry-ranges-are-block-aligned)). Hence:
   - entry widths are whole blocks: `FheUint<ℓ>` below means the smallest block-aligned width with at least *ℓ* bits;
@@ -88,6 +88,22 @@ Every type accepts a `weighting` parameter. The voter's weight `w` comes from th
 ### 1.4 Invalid-ballot count
 
 Every type accepts a `report_invalid` parameter (configured per election, [BA-04](../adr/Base_Architecture.md#ba-04-homomorphic-sanitization)). When it is `true`, Core-API appends one extra tally entry `Σ (1 − v)` over the counted ballots. The result then states how many ballots sanitization zeroed. This is an aggregate only, so no individual ballot is revealed as invalid.
+
+### 1.5 Canonical computation
+
+**Proposed** ([ADR-0070](../adr/0070-canonical-tally-computation.md)): every party computes expansion, `Valid`, sanitization, the invalid-count entry, widening, weighting and the sum in one canonical computation, `tally/v1`, so that tally hashes match ([BT-06]):
+
+| Element | `tally/v1` |
+|---|---|
+| Library and PBS | TFHE-rs pinned exactly, classic PBS; `set_deterministic_pbs_execution(true)` |
+| FFT plan | Pinned to Dif4 (`tfhe/experimental-force_fft_algo_dif4`) |
+| Kernels | Scalar: run-time SIMD detection off; reference target `x86_64-unknown-linux-gnu` |
+| Threads | Each TFHE-rs operation in a one-thread rayon pool, so carries always propagate sequentially; parallelism only across independent operations |
+| Inside a ballot | A fixed operation sequence per type; sums are left folds in entry order |
+| Sum | Per entry, leaves in ascending ballot index of the counted list; a fixed balanced binary tree pairing neighbours, an odd last element moving up unchanged; `add_parallelized` at every node |
+
+- **[BT-15]** Core-API, verifiers and `rayshomar-cli verify` MUST compute the cipher tally in the canonical computation of [ADR-0070](../adr/0070-canonical-tally-computation.md). **Proposed.**
+- **[BT-16]** Before posting or attesting a tally, Core-API and verifiers MUST recompute a built-in reference vector of that computation and MUST NOT post or attest if its digests differ. **Proposed.**
 
 ## 2. Catalog
 

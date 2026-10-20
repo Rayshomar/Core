@@ -215,7 +215,7 @@ The [paper-alignment review](../reviews/2026-10-12-paper-alignment-review.md) co
 
 ## BA-04: Homomorphic sanitization
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0070](0070-canonical-tally-computation.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Former ADRs:** 0004, 0024 (invalid count)
@@ -1054,7 +1054,7 @@ Round 0 then approved only the party list, the verifier set, *q* and `min_counte
 
 ## BA-22: Tally attestations
 
-- **Status:** Accepted · Refined by [ADR-0066](0066-cryptographic-building-blocks.md), [ADR-0067](0067-bulletin-board-and-life-cycle.md), [ADR-0068](0068-v1-scope-archive-and-retention.md)
+- **Status:** Accepted · Refined by [ADR-0066](0066-cryptographic-building-blocks.md), [ADR-0067](0067-bulletin-board-and-life-cycle.md), [ADR-0068](0068-v1-scope-archive-and-retention.md), [ADR-0070](0070-canonical-tally-computation.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Former ADRs:** 0018, 0033, 0034 (*q* ≥ 2)
