@@ -149,7 +149,7 @@ In **no-chain mode**, which is for development and tests only, the EVM box is re
 | Core-API | [`src/`](../src/) | Orchestrates elections, talks to chains, verifies and tallies | [src/Design.md](../src/Design.md) | 📐 (skeleton only) |
 | Core DB | [`db/`](../db/) | Election state, staging, internal job state | [db/Design.md](../db/Design.md) | 📐 |
 | CLI | `cli/` ([BA-25](adr/Base_Architecture.md#ba-25-native-cli-and-repository-layout)) | Native tool for direct participation, the authorities' key-holder agent ([BA-08](adr/Base_Architecture.md#ba-08-native-key-holder-agent)), testing, verification and attestation | [wasm/Design.md](../wasm/Design.md#9-local-use-rayshomar-cli) | 📐 |
-| Protocol specs | [`docs/protocols/`](protocols/) | Cross-cutting protocol definitions shared by all parts | see [doc map](#13-documentation-map-and-conventions) | 📐 |
+| Protocol specs | [`docs/protocols/`](protocols/) | Cross-cutting protocol definitions shared by all parts | see [doc map](#13-documentation-map-and-conventions) | 🚧 (data formats §3–6 in `protocol/`) |
 
 ### 5.1 WASM modules
 Rust crates compiled to WebAssembly, or used natively by the CLI, and run on the participant's device. They perform the only operations that need secrets, so secrets never leave the device.
