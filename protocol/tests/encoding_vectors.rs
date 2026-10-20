@@ -70,7 +70,6 @@ fn reg_msg_of(c: &Value) -> B256 {
 /// [DF-17] `reg_msg` for credential kinds 1–3, empty, 128-character and UTF-8 external IDs, and
 /// the pair that collides under the old packed form.
 #[test]
-#[ignore = "pending #20"]
 fn reg_msg_matches_foundry_vectors() {
     for c in cases("reg_msg") {
         assert_eq!(reg_msg_of(&c), b256(&c["hash"]), "{}", c["name"]);
@@ -79,7 +78,6 @@ fn reg_msg_matches_foundry_vectors() {
 
 /// [DF-17] The two tuples that the old packed form maps to the same bytes get different hashes.
 #[test]
-#[ignore = "pending #20"]
 fn reg_msg_packed_collision_pair_differs() {
     let pair: Vec<Value> = cases("reg_msg")
         .into_iter()
@@ -92,7 +90,6 @@ fn reg_msg_packed_collision_pair_differs() {
 
 /// [DF-17] Ballot metadata bytes, on chain and in no-chain mode.
 #[test]
-#[ignore = "pending #20"]
 fn ballot_metadata_matches_foundry_vectors() {
     for c in cases("ballot_metadata") {
         let got = ballot_metadata(
@@ -106,7 +103,6 @@ fn ballot_metadata_matches_foundry_vectors() {
 
 /// [DF-17] `session_id`, on chain and in no-chain mode.
 #[test]
-#[ignore = "pending #20"]
 fn session_id_matches_foundry_vectors() {
     for c in cases("session_id") {
         let got = session_id(U256::from(uint(&c["chain_id"])), address(&c["bbsc"]));
@@ -116,7 +112,6 @@ fn session_id_matches_foundry_vectors() {
 
 /// [DF-17] No-chain board entry hashes, kinds 1 and 9, empty and non-empty payload.
 #[test]
-#[ignore = "pending #20"]
 fn board_entry_hash_matches_foundry_vectors() {
     for c in cases("board_entry") {
         let got = board_entry_hash(
@@ -132,7 +127,6 @@ fn board_entry_hash_matches_foundry_vectors() {
 
 /// [DF-17] Submission receipt hash.
 #[test]
-#[ignore = "pending #20"]
 fn receipt_hash_matches_foundry_vectors() {
     for c in cases("receipt") {
         let got = receipt_hash(
@@ -146,7 +140,6 @@ fn receipt_hash_matches_foundry_vectors() {
 
 /// [DF-17] Election reference.
 #[test]
-#[ignore = "pending #20"]
 fn election_ref_matches_foundry_vectors() {
     for c in cases("election_ref") {
         let got = election_ref(
@@ -160,7 +153,6 @@ fn election_ref_matches_foundry_vectors() {
 
 /// [DF-17] No-chain board ID from the attempt's UUID v7.
 #[test]
-#[ignore = "pending #20"]
 fn board_id_matches_foundry_vectors() {
     for c in cases("board_id") {
         assert_eq!(
@@ -174,7 +166,6 @@ fn board_id_matches_foundry_vectors() {
 
 /// [DF-05] BlobRef accepts the referenced bytes only: a flipped bit or a wrong length is rejected.
 #[test]
-#[ignore = "pending #20"]
 fn blob_ref_check_matches_foundry_vectors() {
     for c in cases("blob_ref") {
         let r = blob_ref(&c);
@@ -189,7 +180,6 @@ fn blob_ref_check_matches_foundry_vectors() {
 
 /// [DF-07] `config_hash` over the ElectionConfig, three parties and t = 2.
 #[test]
-#[ignore = "pending #20"]
 fn config_hash_matches_foundry_vectors() {
     for c in cases("config_hash") {
         let k = &c["config"];
