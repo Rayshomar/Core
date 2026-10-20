@@ -78,7 +78,7 @@ Include the following when reporting a bug:
 | `foundry` | `cd contracts && forge fmt --check && forge build && forge test` |
 | `req-ids` | `python3 -m unittest discover scripts/tests && python3 scripts/req-ids.py` |
 
-`tally-determinism` (research, #21) is not in the default pipeline: start it by hand, or run a pipeline with the variable `TALLY_DETERMINISM=1`. It runs [the harness's matrix](research/tally-determinism/README.md#runbook) on the runner's CPU (a few hours) and keeps the result JSONs as artifacts.
+`tally-determinism` (research, #21) is not in the default pipeline: start it by hand, or run a pipeline with the variable `TALLY_DETERMINISM=1`. It runs [the harness's quick matrix](research/tally-determinism/README.md#runbook) with the FFT plan pinned, plus the scalar-SIMD build, on the runner's CPU (one to two hours) and keeps the result JSONs as artifacts.
 
 Jobs without a database run with `SQLX_OFFLINE=true`. Caches: Cargo registry (keyed on `Cargo.lock`), `target/` per job, `sqlx-cli`, Foundry's solc downloads (`svm`).
 

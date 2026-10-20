@@ -1309,7 +1309,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "tfhe",
- "tfhe-fft",
 ]
 
 [[package]]

@@ -1,0 +1,98 @@
+{
+  "schema": 1,
+  "knobs": {
+    "seed": 1,
+    "n": 1,
+    "l": 1,
+    "w": 8,
+    "pbs": "classic",
+    "deterministic_pbs": true,
+    "order": "sequential",
+    "carry": "propagate",
+    "threads": 0
+  },
+  "environment": {
+    "hostname": "archlinux",
+    "os": "linux 6.18.57-2-lts",
+    "cpu_model": "Intel(R) Core(TM) i7-10510U CPU @ 1.80GHz",
+    "cpu_flags": "fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush dts acpi mmx fxsr sse sse2 ss ht tm pbe syscall nx pdpe1gb rdtscp lm constant_tsc art arch_perfmon pebs bts rep_good nopl xtopology nonstop_tsc cpuid aperfmperf pni pclmulqdq dtes64 monitor ds_cpl vmx est tm2 ssse3 sdbg fma cx16 xtpr pdcm pcid sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand lahf_lm abm 3dnowprefetch cpuid_fault epb ssbd ibrs ibpb stibp ibrs_enhanced tpr_shadow flexpriority ept vpid ept_ad fsgsbase tsc_adjust bmi1 avx2 smep bmi2 erms invpcid mpx rdseed adx smap clflushopt intel_pt xsaveopt xsavec xgetbv1 xsaves dtherm ida arat pln pts hwp hwp_notify hwp_act_window hwp_epp vnmi md_clear flush_l1d arch_capabilities",
+    "pulp_simd": "x86-v3",
+    "fft_simd_path": "avx2+fma",
+    "fft_algo": "tfhe Dif4/1024 (n = 1024)",
+    "crates": {
+      "pulp": "0.22.2",
+      "rayon": "1.12.0",
+      "tfhe": "1.8.1",
+      "tfhe-csprng": "0.10.0",
+      "tfhe-fft": "0.10.1",
+      "tfhe-ntt": "0.7.1",
+      "tfhe-zk-pok": "0.9.0"
+    },
+    "crate_features": [
+      "avx512"
+    ],
+    "rustc": "rustc 1.99.0 (b940084d7 2026-09-28); binary: rustc; commit-hash: b940084d7eb6a299eb4bfeb8e34901bc051e7ac4; commit-date: 2026-09-28; host: x86_64-unknown-linux-gnu; release: 1.99.0; LLVM version: 23.1.1",
+    "target": "x86_64-unknown-linux-gnu",
+    "profile": "release opt-level=3",
+    "rustflags": "",
+    "target_features": "fxsr,sse,sse2",
+    "threads": 8,
+    "available_parallelism": 8
+  },
+  "inputs": {
+    "client_key": "acf26bcbc06aea5553dc129c9a9216e05d958a015cc12ecf6d54d2123260f4e4",
+    "key_set": "206e6205bd7b258750566fc9e9379d9027d43b9ac232ff3eee068b3c3b06311b",
+    "compact_public_key": "bb38569d1fc3a5206a78d083ae2961d75d719a60d9cd7f932275bffe69256dd3",
+    "crs": "2ff52ec0662d3a98fab4c5d5a0f1103293eece67e08dabc3279874432ebe5083",
+    "ballots": [
+      "7c8234669b3869a9fc0512e24f9447c9d9390597f2fda87895ce11ecc783bd84"
+    ]
+  },
+  "stages": {
+    "server_key": "d29b8615f6177d494c8f516392bf89cfbf81e82187ee329e86f6c2ffcdb3d668",
+    "expanded": [
+      [
+        "c5c6d28c8ebd5ddf046763d90d8110438975f7dd972023f5c591edc15a52d235"
+      ]
+    ],
+    "valid": [
+      "75cb5fc501c3f36c98a4346bfc82cf3c782143921b91d9706abd630388ba691b"
+    ],
+    "sanitized": [
+      [
+        "d94b569d4dc37fbb6b8f1a0d59f5d380241008db7264728e0872372023ed26df"
+      ]
+    ],
+    "widened": [
+      [
+        "c7c9c1b1c930ffb349f16cf961576c6ebdc7a0bddd232b7aaee55dc834fa9bd4"
+      ]
+    ],
+    "tally": [
+      "c7c9c1b1c930ffb349f16cf961576c6ebdc7a0bddd232b7aaee55dc834fa9bd4"
+    ]
+  },
+  "check": {
+    "ballots": [
+      [
+        1
+      ]
+    ],
+    "valid_ballots": 1,
+    "expected": [
+      1
+    ],
+    "decrypted": [
+      1
+    ],
+    "ok": true
+  },
+  "timings_ms": {
+    "expand": 78,
+    "inputs": 11118,
+    "sanitize": 50,
+    "sum": 0,
+    "valid": 50,
+    "widen": 0
+  }
+}

@@ -24,10 +24,9 @@ rayon = "1.11"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
-# Exact pins: the harness measures these crates' behaviour. tfhe-fft and pulp are direct
-# dependencies only to report which FFT algorithm and SIMD level they select.
+# Exact pins: the harness measures these crates' behaviour. pulp is a direct dependency only to
+# report the SIMD level it selects.
 tfhe = { version = "=1.8.1", default-features = false, features = ["boolean", "shortint", "integer", "zk-pok"] }
-tfhe-fft = "=0.10.1"
 pulp = "=0.22.2"
 
 [profile.release]

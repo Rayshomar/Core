@@ -20,9 +20,10 @@ pub struct Environment {
     /// FFT kernel family tfhe-fft uses: AVX-512 when pulp detects x86-v4 (its `avx512` feature
     /// is on through tfhe's dependency), else AVX2/FMA on x86-v3, else scalar.
     pub fft_simd_path: String,
-    /// FFT algorithm: `forced Dif4` with the `force-fft-dif4` feature; otherwise what a fresh
-    /// `Method::Measure(10 ms)` plan picks in this process for the PBS polynomial size, a proxy
-    /// for tfhe's own measurement (which it does not expose).
+    /// tfhe's own FFT plan for the PBS polynomial size, from its process-wide plan cache:
+    /// `tfhe <base algorithm>/<base size> (n = <FFT size>)`, prefixed `forced` with the
+    /// `force-fft-dif4` feature. Without it tfhe measures the plan (`Method::Measure(10 ms)`)
+    /// once per process. Reports from before #81's trace hold a proxy (`measured …`) instead.
     pub fft_algo: String,
     /// Versions of the crates that do the arithmetic, from `Cargo.lock`.
     pub crates: BTreeMap<String, String>,
@@ -92,20 +93,40 @@ fn pulp_simd() -> &'static str {
 }
 
 fn fft_algo(pbs: Pbs) -> String {
-    if cfg!(feature = "force-fft-dif4") {
-        return "forced Dif4".into();
-    }
     let polynomial_size = match pbs {
         Pbs::Classic => tfhe::shortint::parameters::PARAM_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128.polynomial_size,
         Pbs::Multibit => {
             tfhe::shortint::parameters::PARAM_GPU_MULTI_BIT_GROUP_4_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128.polynomial_size
         }
     };
-    let plan = tfhe_fft::ordered::Plan::new(
-        polynomial_size.0 / 2,
-        tfhe_fft::ordered::Method::Measure(std::time::Duration::from_millis(10)),
-    );
-    format!("measured {:?} (n = {})", plan.algo(), polynomial_size.0 / 2)
+    // The first call measures and caches the plan every later PBS of this process uses. tfhe
+    // keeps the plan private; its Debug form is `… plan: Plan { base_algo: Dif4, base_size: 1024,
+    // fft_size: 1024 }, twisties: …`.
+    let fft = tfhe::core_crypto::fft_impl::fft64::math::fft::Fft::new(polynomial_size);
+    let debug = format!("{:?}", fft.as_view());
+    let field = |name: &str| {
+        let start = debug
+            .find(&format!("{name}: "))
+            .expect("FFT plan Debug field")
+            + name.len()
+            + 2;
+        debug[start..]
+            .split([',', ' ', '}'])
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    format!(
+        "{}tfhe {}/{} (n = {})",
+        if cfg!(feature = "force-fft-dif4") {
+            "forced "
+        } else {
+            ""
+        },
+        field("base_algo"),
+        field("base_size"),
+        field("fft_size")
+    )
 }
 
 impl Environment {

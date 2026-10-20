@@ -85,10 +85,10 @@ fn attrs(r: &Run) -> [String; 9] {
         r.machine.clone(),
         r.build.clone(),
         format!("seed {} N {} L {} W {}", k.seed, k.n, k.l, k.w),
-        e(&k.pbs),
+        e(k.pbs),
         if k.deterministic_pbs { "on" } else { "off" }.into(),
-        e(&k.order),
-        e(&k.carry),
+        e(k.order),
+        e(k.carry),
         if k.threads == 0 {
             "all".into()
         } else {
@@ -187,14 +187,12 @@ pub fn summary(runs: &[Run]) -> String {
             .or_default()
             .push(r);
     }
+    let machine_build = |r: &Run| format!("{}/{}", r.machine, r.build);
     for ((seed, n, l, pbs), rs) in &by_in {
-        let group = |key: &dyn Fn(&Run) -> String| -> String {
+        let group = |key: &dyn Fn(&Run) -> String, label: &dyn Fn(&Run) -> String| -> String {
             let mut g: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
             for r in rs {
-                *g.entry(key(r))
-                    .or_default()
-                    .entry(format!("{}/{}", r.machine, r.build))
-                    .or_default() += 1;
+                *g.entry(key(r)).or_default().entry(label(r)).or_default() += 1;
             }
             if g.len() == 1 {
                 return "identical".into();
@@ -214,8 +212,17 @@ pub fn summary(runs: &[Run]) -> String {
             w,
             "| {seed}, {n}, {l}, {pbs} | {} | {} | {} |",
             rs.len(),
-            group(&|r| serde_json::to_string(&r.report.inputs).unwrap()),
-            group(&|r| r.report.stages.server_key.clone())
+            group(
+                &|r| serde_json::to_string(&r.report.inputs).unwrap(),
+                &machine_build
+            ),
+            // Labelled with the FFT plan: tfhe stores the server key's bootstrapping keys in
+            // the Fourier domain of the plan it picked.
+            group(&|r| r.report.stages.server_key.clone(), &|r| format!(
+                "{} {}",
+                machine_build(r),
+                r.report.environment.fft_algo
+            ))
         )
         .unwrap();
     }

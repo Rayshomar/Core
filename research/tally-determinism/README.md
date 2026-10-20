@@ -55,10 +55,11 @@ The full matrix (N = 32, L = 4, W = 16) varies `--order` × `--threads` 1 / 2 / 
 | `default` | `./run-matrix.sh` | SIMD path pulp detects on the CPU |
 | `cap-v3`, `cap-scalar` | `PULP_PATCH=1 TD_SIMD=v3 BUILD=cap-v3 MATRIX=quick ./run-matrix.sh` (`scalar` likewise) | Built against a copy of pulp 0.22.2 whose run-time feature detection also asks `TD_SIMD`: `v3` hides AVX-512, `scalar` every x86 feature, so tfhe-fft, tfhe-ntt and tfhe's pulp code take the AVX2 or scalar kernels; the report's `pulp_simd` comes from the same detection |
 | `native` | `BUILD=native RUSTFLAGS="-C target-cpu=native" MATRIX=quick ./run-matrix.sh` | Compile-time target features of all code |
-| `dif4` | `BUILD=dif4 FEATURES=force-fft-dif4 MATRIX=quick ./run-matrix.sh` | FFT algorithm pinned instead of measured |
+| `dif4` | `BUILD=dif4 FEATURES=force-fft-dif4 ./run-matrix.sh` (full matrix) | FFT plan pinned to Dif4 instead of measured, see [FFT plan](#fft-plan) |
+| `cap-scalar-dif4` | `PULP_PATCH=1 TD_SIMD=scalar BUILD=cap-scalar-dif4 FEATURES=force-fft-dif4 MATRIX=quick ./run-matrix.sh` | Scalar kernels with the pinned plan |
 | `noavx512` | `BUILD=noavx512 NO_DEFAULT_FEATURES=1 MATRIX=quick ./run-matrix.sh` | tfhe without its `avx512` feature (tfhe-fft keeps it, see below) |
 
-`N`, `L`, `W` and `SEED` override the sizes, `RESUME=1` skips reports that exist. On CI, the manual `tally-determinism` job runs the full matrix and the `cap-scalar` build (and `cap-v3` on an AVX-512 runner) with `MACHINE=ci-runner-<id>`; the results are its artifact (and a base64 `tar.gz` in its log).
+`N`, `L`, `W` and `SEED` override the sizes, `RESUME=1` skips reports that exist. On CI, the manual `tally-determinism` job runs the quick matrix once per cell for the `dif4` and `cap-scalar-dif4` builds (and `cap-v3-dif4` on an AVX-512 runner) with `MACHINE=ci-runner-<id>`; the results are its artifact (and a base64 `tar.gz` in its log). Compare machines on pinned-plan builds only: with a measured plan the bytes change with the plan, see below.
 
 To compare machines, put each machine's `results/<label>/` into one checkout: `./run-matrix.sh` ends by comparing every report with the same name across `results/*/<build>/`, `summary` tabulates everything, or compare files directly:
 
@@ -77,4 +78,10 @@ Results: `results/<machine>/<build>/`, summarized in [`results/SUMMARY.md`](resu
 - CPU model and flags (`/proc/cpuinfo`), OS and kernel, hostname, rayon threads and available parallelism.
 - Versions of tfhe, tfhe-fft, tfhe-ntt, tfhe-csprng, tfhe-zk-pok, pulp and rayon from `Cargo.lock`; `rustc -vV`, target, profile, `RUSTFLAGS`, compile-time target features, crate features.
 - **SIMD:** `pulp_simd` is the level pulp detects at run time (`x86-v4` = AVX-512, `x86-v3` = AVX2 + FMA). tfhe depends on tfhe-fft with its default features, which include `avx512`, so tfhe-fft uses AVX-512 whenever the CPU has it, even without this crate's `avx512` feature; `RUSTFLAGS` cannot lower a run-time detection either. Forcing AVX2 or scalar FFTs on a machine with more takes the patched pulp of the `cap-*` builds (or a VM CPU model without those features).
-- **FFT algorithm:** TFHE-rs 1.8.1 picks its FFT algorithm by timing candidates when a process starts (`Method::Measure(10 ms)`), and does not expose the choice. `fft_algo` reports what a separate plan with the same method picks in the same process, a proxy only. The `force-fft-dif4` feature pins the algorithm.
+- **FFT plan:** see below. `fft_algo` is tfhe's own plan (`tfhe <base algorithm>/<base size>`), read from its plan cache through the plan's `Debug` form, since tfhe keeps it private. Reports written before this (`measured …`, the `default` runs r1 and r2) hold a proxy instead: what a separate ordered plan picked in the same process.
+
+## FFT plan
+
+TFHE-rs 1.8.1 picks the plan of its 64-bit FFT once per process by timing candidates (`Method::Measure(10 ms)`), so the choice can change from one process to the next on the same machine. The decompressed server key holds the bootstrapping keys in the Fourier domain of that plan, and every PBS uses it. The `force-fft-dif4` feature (`tfhe/experimental-force_fft_algo_dif4`) pins the plan to Dif4 with base size *n*.
+
+Trace on the i7-10510U ([`results/i7-10510u/fft-trace/`](results/i7-10510u/fft-trace/), N = 1, L = 1, 30 processes): every `server_key` and `expanded` digest is determined by the plan the process measured (classic: `Dif4/1024` ×17 → `d29b8615…`, `Dif8/512` ×3 → `9558d091…`; multi-bit: `Dif4/1024` ×10). `results/SUMMARY.md` labels each `server_key` group with its plans.
