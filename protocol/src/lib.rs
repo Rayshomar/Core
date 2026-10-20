@@ -2,7 +2,8 @@
 //!
 //! Implemented: the domain-tagged hashes, `ElectionConfig` and `config_hash`, `BlobRef` and the
 //! board entry kinds ([`encoding`], `docs/protocols/data-formats.md` §3–4 and §6, [DF-17], [DF-07],
-//! [DF-05]), and the identifiers ([`ids`], data formats §5).
+//! [DF-05]), the no-chain ballot signature hash ([DF-20]), and the identifiers and their strict text
+//! forms ([`ids`], data formats §5, [DF-18], [DF-19]).
 
 use std::fmt;
 
@@ -16,8 +17,10 @@ pub enum Error {
     UnknownCode(u8),
     /// Not a UUID, or a UUID of another version or variant than RFC 9562 version 7.
     NotUuidV7,
-    /// An external ID longer than 128 characters.
-    ExternalIdTooLong,
+    /// An external ID that is empty, longer than 128 bytes, or not printable ASCII ([DF-18]).
+    InvalidExternalId,
+    /// Hex or UUID text in another form than the one accepted ([DF-19]).
+    NonCanonicalText,
 }
 
 impl fmt::Display for Error {
@@ -25,7 +28,10 @@ impl fmt::Display for Error {
         match self {
             Self::UnknownCode(c) => write!(f, "unknown code {c}"),
             Self::NotUuidV7 => f.write_str("not a UUID v7"),
-            Self::ExternalIdTooLong => f.write_str("external ID longer than 128 characters"),
+            Self::InvalidExternalId => {
+                f.write_str("external ID not 1-128 printable ASCII characters")
+            }
+            Self::NonCanonicalText => f.write_str("not the canonical text form"),
         }
     }
 }

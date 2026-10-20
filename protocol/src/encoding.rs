@@ -63,6 +63,16 @@ pub fn ballot_metadata(chain_id: U256, bbsc: Address, eligibility_leaf: B256) ->
     )>::abi_encode_params(&("rayshomar/ballot/v1", chain_id, bbsc, eligibility_leaf))
 }
 
+/// Hash a voter's SSK signs over a ballot in no-chain mode: `keccak256(abi.encode(bytes metadata,
+/// bytes32 payload_hash))`, with `metadata` the [`ballot_metadata`] bytes ([DF-20], data formats §3,
+/// ballot submission §7). The only hash without a tag of its own: the metadata starts with
+/// `rayshomar/ballot/v1` (ADR-0069 point 6, ADR-0070).
+pub fn no_chain_ballot_signature_hash(metadata: &[u8], payload_hash: B256) -> B256 {
+    keccak256(
+        <(sol_data::Bytes, sol_data::FixedBytes<32>)>::abi_encode_params(&(metadata, payload_hash)),
+    )
+}
+
 /// `session_id = keccak256(abi.encode("rayshomar/dkg/v1", uint256 chain_id, address bbsc))`
 /// ([DF-17], data formats §3). In no-chain mode `chain_id = 0` and `bbsc` is the [`board_id`].
 pub fn session_id(chain_id: U256, bbsc: Address) -> B256 {

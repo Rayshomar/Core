@@ -2,7 +2,7 @@
 
 > **Status:** 🚧 Partly implemented · **Scope:** serialization, hashing, identifiers and large-data references used across all parts · **Last updated:** 2026-10-20
 >
-> Decisions: [BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust) (no-chain board), [BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability) (storage strategies, IPFS, ballots on chain, pinning and archive), [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility) (registration message), [BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest) (release manifest), [ADR-0064](../adr/0064-development-conventions-and-toolchain.md) (identifiers), [ADR-0065](../adr/0065-canonical-encodings.md) (canonical encodings), [ADR-0066](../adr/0066-cryptographic-building-blocks.md) (HPKE, sealed secrets, release manifest), [ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md) (no-chain board), [ADR-0068](../adr/0068-v1-scope-archive-and-retention.md) (archive format, deferrals), [ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md) (encoding of the tagged hashes). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `DF-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
+> Decisions: [BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust) (no-chain board), [BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability) (storage strategies, IPFS, ballots on chain, pinning and archive), [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility) (registration message), [BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest) (release manifest), [ADR-0064](../adr/0064-development-conventions-and-toolchain.md) (identifiers), [ADR-0065](../adr/0065-canonical-encodings.md) (canonical encodings), [ADR-0066](../adr/0066-cryptographic-building-blocks.md) (HPKE, sealed secrets, release manifest), [ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md) (no-chain board), [ADR-0068](../adr/0068-v1-scope-archive-and-retention.md) (archive format, deferrals), [ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md) (encoding of the tagged hashes), [ADR-0070](../adr/0070-external-id-format-and-untagged-no-chain-signature-hash.md) (external IDs, the untagged no-chain ballot signature hash). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `DF-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
 ---
 
@@ -27,9 +27,9 @@ Requirements:
 
 ## 3. Hashing and domain separation
 
-> **Status:** 🚧 Partly implemented: every row of the encoding table below except the replacement, and `ElectionConfig` with `config_hash`, are in [`protocol::encoding`](../../protocol/src/encoding.rs) (rustdoc: `cargo doc -p protocol`), tested against Foundry vectors. Remaining: the replacement hash and the registration statistics (#59), the eligibility leaves (#22), the BBSC side (#26).
+> **Status:** 🚧 Partly implemented: every row of the encoding table below except the replacement, the no-chain ballot signature hash ([DF-20]), and `ElectionConfig` with `config_hash`, are in [`protocol::encoding`](../../protocol/src/encoding.rs) (rustdoc: `cargo doc -p protocol`), tested against Foundry vectors. Remaining: the replacement hash and the registration statistics (#59), the eligibility leaves (#22), the BBSC side (#26).
 
-The hash function is **keccak256** everywhere data is referenced on chain, so contracts can verify it cheaply. Every hashed message starts with a domain tag:
+The hash function is **keccak256** everywhere data is referenced on chain, so contracts can verify it cheaply. Every hashed message starts with a domain tag, except the one listed as an exception:
 
 | Tag | Used for | Defined in |
 |---|---|---|
@@ -42,6 +42,7 @@ The hash function is **keccak256** everywhere data is referenced on chain, so co
 | `rayshomar/config/v1` | `config_hash`, the hash of the BBSC configuration that authorities sign in DKG round 0 ([BA-21](../adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)); encoding below | [key generation](key-generation.md#4-message-transport) |
 | `rayshomar/receipt/v1` | Submission receipt signed by Core-API's operator key ([BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability)) | [ballot submission](ballot-submission.md#2-aided-path-erc-4337) |
 | `rayshomar/election/v1` | Election reference stored in the BBSC configuration ([ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md)) | [contracts/Design.md §2.1](../../contracts/Design.md#21-state) |
+| *(none: exception)* | No-chain ballot signature: the hash a voter's SSK signs over a ballot in no-chain mode. It has no tag of its own because the ballot metadata it covers starts with `rayshomar/ballot/v1` ([ADR-0070](../adr/0070-external-id-format-and-untagged-no-chain-signature-hash.md)) | [ballot submission §7](ballot-submission.md#7-no-chain-mode) |
 
 **Exception:** WASM artifacts are identified by their **SHA-256** digest, so the same value works for browser Subresource Integrity (`integrity="sha256-…"`) and for the BBSC record. The maintainers' signed **release manifest** lists the approved digests ([BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest), §8).
 
@@ -59,10 +60,12 @@ Payload hashes are always taken over the exact serialized bytes (`payload_hash =
 | `config_hash` | Below ([DF-07]) |
 | Receipt | `keccak256(abi.encode("rayshomar/receipt/v1", bytes32 user_op_hash, address bbsc, uint64 received_at))` |
 | Election reference | `keccak256(abi.encode("rayshomar/election/v1", bytes32 core_instance_id, bytes16 election_id, uint32 attempt_no))` |
+| No-chain ballot signature | `keccak256(abi.encode(bytes metadata, bytes32 payload_hash))`, with `metadata` the ballot metadata bytes; untagged ([DF-20]) |
 
 `kind` is the credential kind code of [eligibility §1](eligibility.md#1-credentials); `credential` is the stored value (P-256 `x‖y`, 64 bytes, or an address, 20 bytes); `election_id` is the UUID's 16 bytes. In no-chain mode `chain_id = 0` and `bbsc` is the board ID (§5).
 
 - **[DF-17]** Every domain-tagged hash and the ballot metadata MUST be encoded exactly as in the table above, with `abi.encode` and the listed field types; `abi.encodePacked` MUST NOT be used for them ([ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md)).
+- **[DF-20]** The no-chain ballot signature MUST be over `keccak256(abi.encode(bytes metadata, bytes32 payload_hash))` as in the table above. It is the only hash without a tag of its own ([ADR-0070](../adr/0070-external-id-format-and-untagged-no-chain-signature-hash.md)).
 
 **Configuration hash** ([ADR-0065](../adr/0065-canonical-encodings.md)). The configuration group of the BBSC ([contracts/Design.md §2.1](../../contracts/Design.md#21-state)) is defined once, as the Solidity struct `ElectionConfig` in `contracts/src/interfaces/`, and bound in Rust with alloy's `sol!`. Every field of it, the WASM digests included, is set at deployment.
 
@@ -110,19 +113,22 @@ Off-chain objects stay available beyond Core-API's own pinning ([BA-11](../adr/B
 
 ## 5. API and identifier conventions
 
-> **Status:** 🚧 Partly implemented: the identifier types and their JSON forms are in [`protocol::ids`](../../protocol/src/ids.rs). Remaining: the HTTP/JSON side, which is Core-API's.
+> **Status:** 🚧 Partly implemented: the identifier types, the external ID check ([DF-18]) and the strict text forms ([DF-19]) are in [`protocol::ids`](../../protocol/src/ids.rs). Remaining: the HTTP/JSON side, which is Core-API's.
 
-- **JSON over HTTP** (Core-API). Hashes, addresses, public keys and signatures are `0x`-prefixed lowercase hex; addresses MAY use EIP-55 checksums. Large binary objects are transferred as `application/octet-stream` or referenced by URI, never embedded in JSON.
+- **JSON over HTTP** (Core-API). Large binary objects are transferred as `application/octet-stream` or referenced by URI, never embedded in JSON.
+  - **[DF-19]** Hashes, public keys, signatures and other byte strings MUST be written as `0x` and lowercase hex. Addresses MUST be all lowercase, or mixed case with a valid EIP-55 checksum. UUIDs MUST be hyphenated lowercase. Core-API MUST reject every other form (uppercase hex, hex without `0x`, a wrong checksum, simple, `urn:uuid:` or braced UUIDs) before it compares or stores the value ([review M1-1-03](../reviews/2026-10-20-m1-1-encodings.md#m1-1-03-non-canonical-hex-and-uuid-text-is-accepted)).
 - **Time:** Unix seconds, UTC. On chain, `block.timestamp` is authoritative.
 - **Identifiers:**
 
 | Identifier | Format |
 |---|---|
 | `election_id`, `attempt_id`, other Core-internal IDs | UUID v7, time-ordered ([ADR-0064](../adr/0064-development-conventions-and-toolchain.md)) |
-| External IDs from the Interface (election, voter, authority, organization) | Opaque strings, at most 128 characters, never PII ([P1](../overview.md#10-design-principles)) |
+| External IDs from the Interface (election, voter, authority, organization) | Opaque strings of 1–128 printable ASCII characters, never PII ([P1](../overview.md#10-design-principles), [DF-18]) |
 | `chain_id` | EIP-155 chain ID; `0` in no-chain mode |
 | `core_instance_id` | `bytes32`, configured per Core deployment, so registration messages from different Core deployments can't collide |
 | No-chain board ID | The attempt's UUID v7 left-padded to an `address` (`address(uint160(uint128(attempt_id)))`): it takes the place of the BBSC address in no-chain mode ([ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md)) |
+
+- **[DF-18]** An external ID MUST be 1 to 128 bytes, each in 0x21–0x7E (printable ASCII: no space, control or non-ASCII character), so characters, bytes and UTF-16 units count the same and `reg_msg` hashes one byte form. Core-API MUST reject any other external ID ([ADR-0070](../adr/0070-external-id-format-and-untagged-no-chain-signature-hash.md)).
 
 ## 6. No-chain board entries
 

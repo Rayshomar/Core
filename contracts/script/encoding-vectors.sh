@@ -11,6 +11,17 @@ enc() { cast abi-encode "$@"; }
 kec() { cast keccak "$1"; }
 # Deterministic 32-byte filler values, named by what they stand for.
 fill() { kec "rayshomar/vectors/$1"; }
+# JSON form of a decimal integer: a string above 2^64 - 1, since serde_json reads numbers only up to u64.
+num() {
+  if [ ${#1} -gt 20 ] || { [ ${#1} -eq 20 ] && [[ $1 > 18446744073709551615 ]]; }; then
+    printf '"%s"' "$1"
+  else
+    printf %s "$1"
+  fi
+}
+# Marks a case (JSON on stdin) as a single-field variation of case BASE of its section: only FIELD
+# differs, and both suites check that the two encode differently ([DF-17]).
+vary() { jq -c --arg b "$1" --arg f "$2" '. + {differs_from: $b, field: $f}'; }
 
 # --- Shared inputs ------------------------------------------------------------------------------
 core_instance_id=$(fill core-instance)
@@ -32,9 +43,9 @@ leaf=$(fill eligibility-leaf)
 reg_sig="f(string,bytes32,bytes16,uint32,string,uint8,bytes)"
 reg_tag=rayshomar/register/v1
 
-# reg NAME ATTEMPT_NO EXTERNAL_ID KIND CREDENTIAL [packed]
+# [cid=…] [eid=…] reg NAME ATTEMPT_NO EXTERNAL_ID KIND CREDENTIAL [packed]
 reg() {
-  local e h p=null
+  local e h p=null core_instance_id=${cid:-$core_instance_id} election_id=${eid:-$election_id}
   e=$(enc "$reg_sig" "$reg_tag" "$core_instance_id" "$election_id" "$2" "$3" "$4" "$5")
   h=$(kec "$e")
   if [ "${6:-}" = packed ]; then
@@ -54,6 +65,7 @@ utf8='رای‌دهنده-۴۲'                                        # Persian
 coll_a=0x02${p256_x:2:62}${p256_y#0x} # 64 bytes, first byte 0x02
 coll_b=0x${coll_a:4}                  # the same bytes without the first one: 63 bytes
 
+# These are encoding vectors: ExternalId accepts neither the empty nor the UTF-8 external ID ([DF-18]).
 reg_cases=(
   "$(reg kind1_p256 1 voter-0001 1 "$p256")"
   "$(reg kind2_secp256k1 2 authority-01 2 "$secp256k1")"
@@ -63,21 +75,50 @@ reg_cases=(
   "$(reg external_id_utf8 1 "$utf8" 2 "$secp256k1")"
   "$(reg packed_collision_a 1 voter-7 1 "$coll_a" packed)"
   "$(reg packed_collision_b 1 $'voter-7\x01' 2 "$coll_b" packed)"
+  # Single-field variations of kind1_p256 ([DF-17], [EL-04]); attempt_no is also the 2^32 - 1 boundary.
+  "$(cid=$(fill core-instance-2) reg core_instance_id_only 1 voter-0001 1 "$p256" | vary kind1_p256 core_instance_id)"
+  "$(eid=0x0192f4a87b3c7d2e8f1a3b4c5d6e7f81 reg election_id_only 1 voter-0001 1 "$p256" | vary kind1_p256 election_id)"
+  "$(reg attempt_no_max 4294967295 voter-0001 1 "$p256" | vary kind1_p256 attempt_no)"
+  "$(reg external_id_only 1 voter-0002 1 "$p256" | vary kind1_p256 external_id)"
+  "$(reg kind_only 1 voter-0001 2 "$p256" | vary kind1_p256 kind)"
+  "$(reg credential_only 1 voter-0001 1 "0x${p256_y#0x}${p256_x#0x}" | vary kind1_p256 credential)"
 )
 
 # --- Ballot metadata (bytes, not hashed) and session_id ------------------------------------------
-meta() {
-  local e
-  e=$(enc "f(string,uint256,address,bytes32)" rayshomar/ballot/v1 "$2" "$3" "$leaf")
-  jq -nc --arg name "$1" --argjson c "$2" --arg b "$3" --arg l "$leaf" --arg e "$e" \
+meta() { # NAME CHAIN_ID BBSC [ELIGIBILITY_LEAF]
+  local e l=${4:-$leaf}
+  e=$(enc "f(string,uint256,address,bytes32)" rayshomar/ballot/v1 "$2" "$3" "$l")
+  jq -nc --arg name "$1" --argjson c "$(num "$2")" --arg b "$3" --arg l "$l" --arg e "$e" \
     '{name: $name, chain_id: $c, bbsc: $b, eligibility_leaf: $l, encoded: $e}'
 }
 sess() {
   local e
   e=$(enc "f(string,uint256,address)" rayshomar/dkg/v1 "$2" "$3")
-  jq -nc --arg name "$1" --argjson c "$2" --arg b "$3" --arg e "$e" --arg h "$(kec "$e")" \
+  jq -nc --arg name "$1" --argjson c "$(num "$2")" --arg b "$3" --arg e "$e" --arg h "$(kec "$e")" \
     '{name: $name, chain_id: $c, bbsc: $b, encoded: $e, hash: $h}'
 }
+chain_2_64=18446744073709551616 # truncated to 64 bits it would be 0, the no-chain chain ID
+meta_cases=(
+  "$(meta on_chain "$chain_id" "$bbsc")"
+  "$(meta no_chain 0 "$board_id")"
+  # Single-field variations of on_chain ([DF-17], [SM-03]); chain_id is also the 2^64 boundary.
+  "$(meta chain_id_2_64 "$chain_2_64" "$bbsc" | vary on_chain chain_id)"
+  "$(meta bbsc_only "$chain_id" "$board_id" | vary on_chain bbsc)"
+  "$(meta eligibility_leaf_only "$chain_id" "$bbsc" "$(fill eligibility-leaf-2)" | vary on_chain eligibility_leaf)"
+)
+sess_cases=(
+  "$(sess on_chain "$chain_id" "$bbsc")"
+  "$(sess no_chain 0 "$board_id")"
+  "$(sess chain_id_2_64 "$chain_2_64" "$bbsc" | vary on_chain chain_id)"
+  "$(sess bbsc_only "$chain_id" "$board_id" | vary on_chain bbsc)"
+)
+
+# --- No-chain ballot signature hash ([DF-20], ADR-0070): untagged, over the no-chain metadata ------
+nochain_meta=$(jq -r .encoded <<<"${meta_cases[1]}")
+payload_hash=$(fill ballot-payload)
+nochain_sig_e=$(enc "f(bytes,bytes32)" "$nochain_meta" "$payload_hash")
+nochain_sig=$(jq -nc --arg m "$nochain_meta" --arg p "$payload_hash" --arg e "$nochain_sig_e" \
+  --arg h "$(kec "$nochain_sig_e")" '{name: "no_chain", metadata: $m, payload_hash: $p, encoded: $e, hash: $h}')
 
 # --- Board entries: a chain of two ----------------------------------------------------------------
 board() {
@@ -90,6 +131,10 @@ board() {
 zero32=0x0000000000000000000000000000000000000000000000000000000000000000
 board0=$(board seq0_configuration 0 "$zero32" 1 "$(enc "f(bytes32,string)" "$(fill config-entry)" test-election)" 1790000000)
 board1=$(board seq1_transition_empty_payload 1 "$(jq -r .hash <<<"$board0")" 9 0x 1790000060)
+# Boundaries, not part of the chain above: seq and timestamp = 2^64 - 1.
+u64_max=18446744073709551615
+board_max_seq=$(board seq_max "$u64_max" "$(jq -r .hash <<<"$board1")" 2 "$(fill ballot-entry)" 1790000120)
+board_max_time=$(board timestamp_max 2 "$(jq -r .hash <<<"$board1")" 2 "$(fill ballot-entry)" "$u64_max")
 
 # --- Receipt and election reference ---------------------------------------------------------------
 user_op_hash=$(fill user-op)
@@ -108,13 +153,13 @@ election_ref_1=$(jq -r .hash <<<"$(eref attempt_1 1)")
 
 # --- BlobRef ([DF-05]) ----------------------------------------------------------------------------
 blob_sig="f((uint8,bytes32,uint64,string))"
-blob() { # NAME STRATEGY URI REF_DATA DATA
+blob() { # [size_off=N] blob NAME STRATEGY URI REF_DATA DATA; size_off is added to the referenced size
   local h size e
   h=$(kec "$4")
-  size=$(((${#4} - 2) / 2))
+  size=$(((${#4} - 2) / 2 + ${size_off:-0}))
   e=$(enc "$blob_sig" "($2,$h,$size,\"$3\")")
   jq -nc --arg name "$1" --argjson st "$2" --arg h "$h" --argjson sz "$size" --arg uri "$3" --arg e "$e" \
-    --arg d "$5" --argjson m "$([ "$4" = "$5" ] && echo true || echo false)" \
+    --arg d "$5" --argjson m "$([ "$4" = "$5" ] && [ "${size_off:-0}" = 0 ] && echo true || echo false)" \
     '{name: $name, strategy: $st, hash: $h, size: $sz, uri: $uri, encoded: $e, data: $d, matches: $m}'
 }
 data=$(enc "f(string)" "rayshomar blob reference vector")
@@ -177,17 +222,21 @@ config=$(jq -nc --arg er "$election_ref_1" --arg ph "$params_hash" --argjson ps 
 mkdir -p "$(dirname "$out")"
 {
   printf '%s\n' "${reg_cases[@]}" | jq -s '{reg_msg: .}'
-  jq -s '{ballot_metadata: .}' <<<"$(meta on_chain "$chain_id" "$bbsc") $(meta no_chain 0 "$board_id")"
-  jq -s '{session_id: .}' <<<"$(sess on_chain "$chain_id" "$bbsc") $(sess no_chain 0 "$board_id")"
+  printf '%s\n' "${meta_cases[@]}" | jq -s '{ballot_metadata: .}'
+  printf '%s\n' "${sess_cases[@]}" | jq -s '{session_id: .}'
   jq -s '{board_entry: .}' <<<"$board0 $board1"
   jq -s '{receipt: .}' <<<"$receipt"
-  jq -s '{election_ref: .}' <<<"$(eref attempt_1 1) $(eref attempt_2 2)"
+  jq -s '{election_ref: .}' <<<"$(eref attempt_1 1) $(eref attempt_2 2) \
+    $(eref attempt_no_max 4294967295 | vary attempt_1 attempt_no)"
   jq -s '{config_hash: .}' <<<"$config"
   jq -nc --arg u "$attempt_uuid" --arg a "$attempt_id" --arg b "$board_id" \
     '{board_id: [{name: "uuid_v7", uuid: $u, attempt_id: $a, board_id: $b}]}'
   jq -s '{blob_ref: .}' <<<"$(blob calldata_match 1 "" "$data" "$data") \
     $(blob calldata_flipped_bit 1 "" "$data" "$flipped") \
     $(blob offchain_match 3 "$ipfs" "$data" "$data") \
-    $(blob offchain_wrong_length 3 "$ipfs" "$data" "$truncated")"
+    $(blob offchain_wrong_length 3 "$ipfs" "$data" "$truncated") \
+    $(size_off=1 blob calldata_wrong_size 1 "" "$data" "$data")"
+  jq -s '{board_entry_bounds: .}' <<<"$board_max_seq $board_max_time"
+  jq -s '{no_chain_ballot_signature: .}' <<<"$nochain_sig"
 } | jq -s --indent 2 'add | {"//": "Generated by contracts/script/encoding-vectors.sh with cast; do not edit."} + .' >"$out"
 echo "wrote $out"

@@ -1,6 +1,6 @@
 # ADR-0069: Encode every domain-tagged hash as typed `abi.encode`
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0070](0070-external-id-format-and-untagged-no-chain-signature-hash.md) (point 6: the no-chain ballot signature hash is an explicit exception to the tag rule)
 - **Date:** 2026-10-19
 - **Deciders:** Rayshomar-Core maintainers
 - **Amends:** [BA-18](Base_Architecture.md#ba-18-registration-and-eligibility) point 1 (`reg_msg` is no longer a packed concatenation); [BA-15](Base_Architecture.md#ba-15-election-attempts-and-transitions) point 5 (`session_id`); [BA-26](Base_Architecture.md#ba-26-client-obligations-and-portability) point 3 (the receipt hash); [ADR-0065](0065-canonical-encodings.md) point 3 (the replacement hash)
