@@ -69,7 +69,15 @@ cargo run --release -- compare results/hostA/default/X.json results/hostB/defaul
 
 `summary` groups runs by machine, build, size, PBS kind, `--deterministic-pbs`, order, carry, threads and repetition, and for each of these variables compares the runs that differ only in it.
 
-Results: `results/<machine>/<build>/`, summarized in [`results/SUMMARY.md`](results/SUMMARY.md).
+Results: `results/<machine>/<build>/`, summarized in [`results/SUMMARY.md`](results/SUMMARY.md). How each was produced (#81):
+
+| Directory | Runs |
+|---|---|
+| `i7-10510u/default` | Full matrix ×2, plus r3–r5 of classic · sequential · all threads; measured FFT plan |
+| `i7-10510u/fft-trace` | N = 1, L = 1, W = 8: 20 classic and 10 multi-bit processes of the default build ([FFT plan](#fft-plan)) |
+| `i7-10510u/dif4` | Full matrix ×2 |
+| `i7-10510u/cap-scalar-dif4` | Quick matrix ×2. The session's sandbox could not set `TD_SIMD`, so its pulp copy defaulted the cap to `scalar`; every report has `pulp_simd: none` |
+| `ci-runner-8/dif4`, `ci-runner-8/cap-scalar-dif4` | Quick matrix ×1, CI job [733](https://gitlab.raygostaran.ir/rayshomar/core/-/jobs/733). The runner is a `QEMU Virtual CPU version 2.5+` without AVX, so pulp detects no SIMD level and both builds run the scalar kernels |
 
 `compare` labels the runs A, B, …, prints for every stage `agree` or the groups of runs that agree (`A,B | C`) with the first differing element, and ends with the first diverging stage. It exits 1 if any stage other than the informational `server_key` differs.
 
