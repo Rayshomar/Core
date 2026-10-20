@@ -3,7 +3,8 @@
 # See README.md. Environment: MACHINE (results label, default the hostname), BUILD (build
 # label, default "default"), MATRIX (full | quick, default full), REPEAT (runs per cell,
 # default 2), FEATURES (cargo features, e.g. "force-fft-dif4"), NO_DEFAULT_FEATURES=1,
-# RUSTFLAGS, PULP_PATCH=1 with TD_SIMD (v3 | scalar, caps pulp's SIMD detection), N, L, W, SEED.
+# RUSTFLAGS, RESUME=1 (skip existing reports), PULP_PATCH=1 with TD_SIMD (v3 | scalar, caps
+# pulp's SIMD detection), N, L, W, SEED.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -77,6 +78,7 @@ for m in "${matrix[@]}"; do
   # shellcheck disable=SC2086 # $m is a list of flags
   name=$(echo $m | tr -d '-' | tr ' ' '_')
   for r in $(seq "${REPEAT:-2}"); do
+    [[ -n "${RESUME:-}" && -f "$out/${name}_r$r.json" ]] && continue
     # shellcheck disable=SC2086
     "$bin" run "${common[@]}" $m --out "$out/${name}_r$r.json"
   done

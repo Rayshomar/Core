@@ -12,6 +12,7 @@
 
 pub mod compare;
 pub mod env;
+pub mod summary;
 
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};

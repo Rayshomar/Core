@@ -3,7 +3,7 @@
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use tally_determinism::{Knobs, Report, SCHEMA, compare, run};
+use tally_determinism::{Knobs, Report, SCHEMA, compare, run, summary};
 
 #[derive(Parser)]
 #[command(about = "Seeded cipher-tally harness: fingerprints every stage (review FEAS-03)")]
@@ -26,6 +26,11 @@ enum Cmd {
     Compare {
         #[arg(required = true, num_args = 2..)]
         reports: Vec<PathBuf>,
+    },
+    /// Markdown summary of a results tree `<dir>/<machine>/<build>/<cell>_r<k>.json`.
+    Summary {
+        #[arg(default_value = "results")]
+        dir: PathBuf,
     },
 }
 
@@ -90,6 +95,10 @@ fn try_main() -> tally_determinism::Result<ExitCode> {
             } else {
                 ExitCode::FAILURE
             })
+        }
+        Cmd::Summary { dir } => {
+            print!("{}", summary::summary(&summary::load(&dir)?));
+            Ok(ExitCode::SUCCESS)
         }
     }
 }

@@ -44,16 +44,31 @@ Prerequisites: the repository's Rust toolchain (`rust-toolchain.toml` at the roo
 ```bash
 cd research/tally-determinism
 cargo test --release                 # correctness: tally = plaintext count of valid ballots (~1 min)
-./run-matrix.sh                      # default matrix, ~15 runs, results in results/<hostname>/default/
+MACHINE=<label> ./run-matrix.sh      # full matrix, 18 cells × 2 runs, results in results/<label>/default/
+cargo run --release -- summary results > results/SUMMARY.md
 ```
 
-The matrix varies `--order` × `--threads` for classic PBS, one lazy-carry run, and `--deterministic-pbs` × `--threads` for multi-bit PBS. Other builds: `BUILD=dif4 FEATURES=force-fft-dif4 ./run-matrix.sh`, `BUILD=noavx512 NO_DEFAULT_FEATURES=1 ./run-matrix.sh`, `BUILD=native RUSTFLAGS="-C target-cpu=native" ./run-matrix.sh`. `N`, `L`, `W` and `SEED` override the sizes.
+The full matrix (N = 32, L = 4, W = 16) varies `--order` × `--threads` 1 / 2 / all for classic PBS, lazy carry per order, `--deterministic-pbs off` for classic PBS (a no-op there), and `--deterministic-pbs` × `--threads` for multi-bit PBS; every cell runs `REPEAT` (2) times, each in its own process, as `<cell>_r<k>.json`. `MATRIX=quick` runs 4 of the cells, for other builds:
 
-To compare machines, copy each machine's `results/<hostname>/` into one checkout and rerun `./run-matrix.sh` there (it ends by comparing every report with the same name across `results/*/<build>/`), or compare files directly:
+| Build | Command | What changes |
+|---|---|---|
+| `default` | `./run-matrix.sh` | SIMD path pulp detects on the CPU |
+| `cap-v3`, `cap-scalar` | `PULP_PATCH=1 TD_SIMD=v3 BUILD=cap-v3 MATRIX=quick ./run-matrix.sh` (`scalar` likewise) | Built against a copy of pulp 0.22.2 whose run-time feature detection also asks `TD_SIMD`: `v3` hides AVX-512, `scalar` every x86 feature, so tfhe-fft, tfhe-ntt and tfhe's pulp code take the AVX2 or scalar kernels; the report's `pulp_simd` comes from the same detection |
+| `native` | `BUILD=native RUSTFLAGS="-C target-cpu=native" MATRIX=quick ./run-matrix.sh` | Compile-time target features of all code |
+| `dif4` | `BUILD=dif4 FEATURES=force-fft-dif4 MATRIX=quick ./run-matrix.sh` | FFT algorithm pinned instead of measured |
+| `noavx512` | `BUILD=noavx512 NO_DEFAULT_FEATURES=1 MATRIX=quick ./run-matrix.sh` | tfhe without its `avx512` feature (tfhe-fft keeps it, see below) |
+
+`N`, `L`, `W` and `SEED` override the sizes, `RESUME=1` skips reports that exist. On CI, the manual `tally-determinism` job runs the full matrix and the `cap-scalar` build (and `cap-v3` on an AVX-512 runner) with `MACHINE=ci-runner-<id>`; the results are its artifact (and a base64 `tar.gz` in its log).
+
+To compare machines, put each machine's `results/<label>/` into one checkout: `./run-matrix.sh` ends by comparing every report with the same name across `results/*/<build>/`, `summary` tabulates everything, or compare files directly:
 
 ```bash
 cargo run --release -- compare results/hostA/default/X.json results/hostB/default/X.json
 ```
+
+`summary` groups runs by machine, build, size, PBS kind, `--deterministic-pbs`, order, carry, threads and repetition, and for each of these variables compares the runs that differ only in it.
+
+Results: `results/<machine>/<build>/`, summarized in [`results/SUMMARY.md`](results/SUMMARY.md).
 
 `compare` labels the runs A, B, …, prints for every stage `agree` or the groups of runs that agree (`A,B | C`) with the first differing element, and ends with the first diverging stage. It exits 1 if any stage other than the informational `server_key` differs.
 
@@ -61,5 +76,5 @@ cargo run --release -- compare results/hostA/default/X.json results/hostB/defaul
 
 - CPU model and flags (`/proc/cpuinfo`), OS and kernel, hostname, rayon threads and available parallelism.
 - Versions of tfhe, tfhe-fft, tfhe-ntt, tfhe-csprng, tfhe-zk-pok, pulp and rayon from `Cargo.lock`; `rustc -vV`, target, profile, `RUSTFLAGS`, compile-time target features, crate features.
-- **SIMD:** `pulp_simd` is the level pulp detects at run time (`x86-v4` = AVX-512, `x86-v3` = AVX2 + FMA). tfhe depends on tfhe-fft with its default features, which include `avx512`, so tfhe-fft uses AVX-512 whenever the CPU has it, even without this crate's `avx512` feature; `RUSTFLAGS` cannot lower a run-time detection either. Forcing AVX2 or scalar FFTs on an AVX-512 machine needs another CPU (or a VM CPU model without AVX-512).
+- **SIMD:** `pulp_simd` is the level pulp detects at run time (`x86-v4` = AVX-512, `x86-v3` = AVX2 + FMA). tfhe depends on tfhe-fft with its default features, which include `avx512`, so tfhe-fft uses AVX-512 whenever the CPU has it, even without this crate's `avx512` feature; `RUSTFLAGS` cannot lower a run-time detection either. Forcing AVX2 or scalar FFTs on a machine with more takes the patched pulp of the `cap-*` builds (or a VM CPU model without those features).
 - **FFT algorithm:** TFHE-rs 1.8.1 picks its FFT algorithm by timing candidates when a process starts (`Method::Measure(10 ms)`), and does not expose the choice. `fft_algo` reports what a separate plan with the same method picks in the same process, a proxy only. The `force-fft-dif4` feature pins the algorithm.

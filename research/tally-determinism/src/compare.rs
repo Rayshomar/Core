@@ -86,53 +86,91 @@ pub fn compare(names: &[String], reports: &[Report]) -> (String, bool) {
     }
     writeln!(out).unwrap();
 
-    let per_run: Vec<_> = reports.iter().map(stages).collect();
-    let mut first: Option<(String, String)> = None;
-    for (s, (stage, _)) in per_run[0].iter().enumerate() {
-        // Group runs with identical element lists.
-        let mut groups: Vec<(&Elements, Vec<String>)> = Vec::new();
-        for (i, run) in per_run.iter().enumerate() {
-            let el = &run[s].1;
-            match groups.iter_mut().find(|(g, _)| *g == el) {
-                Some((_, members)) => members.push(label(i)),
-                None => groups.push((el, vec![label(i)])),
-            }
-        }
-        if groups.len() == 1 {
-            writeln!(out, "{stage:<26} agree").unwrap();
+    let diffs = diff(&reports.iter().collect::<Vec<_>>());
+    for d in &diffs {
+        if d.groups.len() == 1 {
+            writeln!(out, "{:<26} agree", d.stage).unwrap();
             continue;
         }
-        let groups_text: Vec<_> = groups.iter().map(|(_, m)| m.join(",")).collect();
-        let base = &per_run[0][s].1;
-        let at = (0..per_run.iter().map(|r| r[s].1.len()).max().unwrap())
-            .find(|&e| per_run.iter().any(|r| r[s].1.get(e) != base.get(e)))
-            .map(|e| {
-                per_run
-                    .iter()
-                    .find_map(|r| r[s].1.get(e))
-                    .map_or(format!("element {e}"), |(n, _)| n.clone())
-            })
-            .unwrap_or_default();
+        let groups_text: Vec<_> = d
+            .groups
+            .iter()
+            .map(|m| m.iter().map(|&i| label(i)).collect::<Vec<_>>().join(","))
+            .collect();
         // The decompressed server key holds Fourier-domain floats; the computation may still agree.
-        let info = if *stage == "server_key" {
+        let info = if d.stage == "server_key" {
             " (informational)"
         } else {
             ""
         };
         writeln!(
             out,
-            "{stage:<26} DIFFER  {}  first at {at}{info}",
-            groups_text.join(" | ")
+            "{:<26} DIFFER  {}  first at {}{info}",
+            d.stage,
+            groups_text.join(" | "),
+            d.first_at
         )
         .unwrap();
-        if info.is_empty() {
-            first.get_or_insert(((*stage).to_owned(), at));
-        }
     }
     writeln!(out).unwrap();
-    match &first {
+    let first = first_divergence(&diffs);
+    match first {
         None => writeln!(out, "all stages agree").unwrap(),
-        Some((stage, at)) => writeln!(out, "first diverging stage: {stage} ({at})").unwrap(),
+        Some(d) => writeln!(out, "first diverging stage: {} ({})", d.stage, d.first_at).unwrap(),
     }
     (out, first.is_none())
+}
+
+/// How one stage compares across runs.
+pub struct StageDiff {
+    /// Stage name, as in [`stages`].
+    pub stage: &'static str,
+    /// Run indexes grouped by identical digests; a single group means the stage agrees.
+    pub groups: Vec<Vec<usize>>,
+    /// First differing element, empty if the stage agrees.
+    pub first_at: String,
+}
+
+/// Per stage, which of `reports` have identical digests.
+pub fn diff(reports: &[&Report]) -> Vec<StageDiff> {
+    let per_run: Vec<_> = reports.iter().map(|r| stages(r)).collect();
+    let mut out = Vec::new();
+    for (s, (stage, _)) in per_run[0].iter().enumerate() {
+        // Group runs with identical element lists.
+        let mut groups: Vec<(&Elements, Vec<usize>)> = Vec::new();
+        for (i, run) in per_run.iter().enumerate() {
+            let el = &run[s].1;
+            match groups.iter_mut().find(|(g, _)| *g == el) {
+                Some((_, members)) => members.push(i),
+                None => groups.push((el, vec![i])),
+            }
+        }
+        let base = &per_run[0][s].1;
+        let first_at = if groups.len() == 1 {
+            String::new()
+        } else {
+            (0..per_run.iter().map(|r| r[s].1.len()).max().unwrap())
+                .find(|&e| per_run.iter().any(|r| r[s].1.get(e) != base.get(e)))
+                .map(|e| {
+                    per_run
+                        .iter()
+                        .find_map(|r| r[s].1.get(e))
+                        .map_or(format!("element {e}"), |(n, _)| n.clone())
+                })
+                .unwrap_or_default()
+        };
+        out.push(StageDiff {
+            stage,
+            groups: groups.into_iter().map(|(_, m)| m).collect(),
+            first_at,
+        });
+    }
+    out
+}
+
+/// The first differing stage, ignoring the informational `server_key`.
+pub fn first_divergence(diffs: &[StageDiff]) -> Option<&StageDiff> {
+    diffs
+        .iter()
+        .find(|d| d.groups.len() > 1 && d.stage != "server_key")
 }
