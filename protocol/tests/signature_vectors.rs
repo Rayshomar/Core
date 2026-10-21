@@ -74,9 +74,10 @@ fn reg_msg_of(c: &Value) -> B256 {
 }
 
 /// [DF-21] Raw P-256 `r‖s` over the hash itself: valid signatures; high s, r or s zero or equal to
-/// n, a wrong key or hash, a key off the curve, and 63, 65 or 0 bytes are rejected.
+/// n, a wrong key or hash, a key off the curve, and 63, 65 or 0 bytes are rejected. At the bounds,
+/// s = n/2 is accepted and n/2 + 1 is not, and a key with x ≥ p is rejected although its reduced
+/// point is on the curve.
 #[test]
-#[ignore = "pending #22"]
 fn p256_matches_openzeppelin_vectors() {
     check_p256("p256");
 }
@@ -84,18 +85,19 @@ fn p256_matches_openzeppelin_vectors() {
 /// [EL-15] [DF-21] WebAuthn assertions: rejected without UP, without UV, with type
 /// `webauthn.create`, or with the challenge of another hash; also with BS but not BE, a padded
 /// challenge, a wrong challenge or type index, 36-byte authenticator data, high s, a wrong key,
-/// changed client data, and encodings `WebAuthn.tryDecodeAuth` refuses. Valid with BE / BS and
-/// with the client data fields in another order.
+/// changed client data, encodings `WebAuthn.tryDecodeAuth` refuses, and a type or challenge index
+/// of 2²⁵⁶ − 1 (the type index one OpenZeppelin alone accepts, ADR-0072). Valid with BE / BS and
+/// with the client data fields in another order. [DF-22] Trailing bytes or a moved client data
+/// leave a valid assertion valid.
 #[test]
-#[ignore = "pending #22"]
 fn webauthn_matches_openzeppelin_vectors() {
     check_p256("webauthn");
 }
 
-/// [DF-21] secp256k1 `r‖s‖v`: the signer for v 27 and 28; `None` for high s, r or s zero, r = n,
-/// v 0, 1 or 29, and 64 or 66 bytes; a zero address never matches.
+/// [DF-21] secp256k1 `r‖s‖v`: the signer for v 27 and 28; `None` for high s, r or s zero, r or
+/// s = n, v 0, 1 or 29, and 64 or 66 bytes; at the bound, s = n/2 recovers and n/2 + 1 does not.
+/// A zero address never matches.
 #[test]
-#[ignore = "pending #22"]
 fn secp256k1_matches_openzeppelin_vectors() {
     check_recover("secp256k1", "hash");
 }
@@ -103,7 +105,6 @@ fn secp256k1_matches_openzeppelin_vectors() {
 /// [DF-21] EIP-191 `personal_sign` of a 32-byte hash: the prefixed hash, and recovery from it; a
 /// signature of the unprefixed hash is rejected.
 #[test]
-#[ignore = "pending #22"]
 fn eip191_matches_openzeppelin_vectors() {
     for c in cases("eip191") {
         let h = eth_signed_message_hash(b256(&c["hash"]));
@@ -117,7 +118,6 @@ fn eip191_matches_openzeppelin_vectors() {
 /// credential length, kind 2 with and kind 3 without the EIP-191 prefix. [EL-04] A PoP made for
 /// the previous attempt is rejected for every kind.
 #[test]
-#[ignore = "pending #22"]
 fn pop_matches_openzeppelin_vectors() {
     for c in cases("pop") {
         let kind = u8::try_from(c["kind"].as_u64().expect("uint8")).expect("u8");

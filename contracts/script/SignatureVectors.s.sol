@@ -2,6 +2,7 @@
 pragma solidity 0.8.37;
 
 import {Script, console} from "forge-std/Script.sol";
+import {Vm} from "forge-std/Vm.sol";
 
 /// @notice Generates the cases of test-vectors/signatures.json: signatures by P-256 (raw and WebAuthn), secp256k1
 /// and EIP-191 keys, and proofs of possession over `reg_msg` ([DF-21], [EL-04], [EL-05], [EL-15]). Signs only with
@@ -12,6 +13,9 @@ import {Script, console} from "forge-std/Script.sol";
 contract SignatureVectors is Script {
     /// @dev Order of the P-256 group, and its half: OpenZeppelin's `P256` accepts only 0 < s <= HALF_N.
     uint256 internal constant P256_N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551;
+    /// @dev Field prime and curve coefficient b of P-256 (y^2 = x^3 - 3x + b).
+    uint256 internal constant P256_P = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF;
+    uint256 internal constant P256_B = 0x5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B;
     /// @dev Order of the secp256k1 group.
     uint256 internal constant K1_N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141;
 
@@ -98,6 +102,40 @@ contract SignatureVectors is Script {
         s = order - s;
         assembly ("memory-safe") {
             mstore(add(out, 0x40), s)
+        }
+    }
+
+    /// @dev `b[from:to]`.
+    function slice(bytes memory b, uint256 from, uint256 to) internal pure returns (bytes memory out) {
+        out = new bytes(to - from);
+        for (uint256 i; i < out.length; i++) {
+            out[i] = b[from + i];
+        }
+    }
+
+    /// @dev `base^e mod m` with the modexp precompile.
+    function modExp(uint256 base, uint256 e, uint256 m) internal view returns (uint256) {
+        (bool ok, bytes memory out) = address(5).staticcall(abi.encode(32, 32, 32, base, e, m));
+        require(ok, "modexp");
+        return abi.decode(out, (uint256));
+    }
+
+    /// @dev The private key d for which (r, s) with nonce k signs `h`: s = k^-1 (h + r d), so d = (s k - h) / r mod n.
+    /// It lets a vector pin an exact s, such as the low-s boundary, with a signature that is otherwise valid.
+    function keyForS(uint256 k, uint256 r, uint256 s, bytes32 h, uint256 n) internal view returns (uint256 d) {
+        uint256 sk = mulmod(s, k, n);
+        d = mulmod(addmod(sk, n - (uint256(h) % n), n), modExp(r, n - 2, n), n);
+        require(d != 0, "keyForS");
+    }
+
+    /// @dev The P-256 point with the smallest x >= 1, so that x + p still fits in 256 bits: a key whose x is not
+    /// reduced but whose reduced point is on the curve. Its discrete log is unknown.
+    function smallXPoint() internal view returns (uint256 x, uint256 y) {
+        for (x = 1;; x++) {
+            uint256 rhs =
+                addmod(addmod(mulmod(mulmod(x, x, P256_P), x, P256_P), P256_P - 3 * x, P256_P), P256_B, P256_P);
+            y = modExp(rhs, (P256_P + 1) / 4, P256_P); // p = 3 mod 4
+            if (mulmod(y, y, P256_P) == rhs) return (x, y);
         }
     }
 
@@ -229,6 +267,29 @@ contract SignatureVectors is Script {
         // Not 64 bytes, so read as a WebAuthn assertion, which it is not.
         p256Case("p256", "sig_65_bytes", h, pk, bytes.concat(sig, hex"1b"), false);
         p256Case("p256", "sig_empty", h, pk, "", false);
+        p256Boundaries();
+    }
+
+    /// @dev The exact bounds of [DF-21]: s = n/2 is accepted and n/2 + 1 is not, and a coordinate >= p is rejected
+    /// even when its reduced point is on the curve.
+    function p256Boundaries() internal {
+        bytes32 h = hashOf("1");
+        uint256 k = key("p256-boundary-nonce", P256_N);
+        (uint256 rx,) = vm.publicKeyP256(k);
+        uint256 r = rx % P256_N;
+        uint256 half = P256_N / 2;
+        // Each signature is valid for its key except for the size of s.
+        p256Case("p256", "s_half_n", h, pub(keyForS(k, r, half, h, P256_N)), abi.encodePacked(r, half), true);
+        p256Case(
+            "p256", "s_half_n_plus_1", h, pub(keyForS(k, r, half + 1, h, P256_N)), abi.encodePacked(r, half + 1), false
+        );
+
+        // With u1 = 0 (hash 0) and u2 = 1, R = Q: (r, s) = (x, x) signs the zero hash for any key Q whose x is
+        // below n/2, so a key without a known private key gets a valid signature.
+        (uint256 x, uint256 y) = smallXPoint();
+        bytes memory sig = abi.encodePacked(x, x);
+        p256Case("p256", "small_x_key_zero_hash", bytes32(0), abi.encodePacked(x, y), sig, true);
+        p256Case("p256", "key_x_plus_p", bytes32(0), abi.encodePacked(x + P256_P, y), sig, false);
     }
 
     function webauthnCase(
@@ -282,7 +343,7 @@ contract SignatureVectors is Script {
         webauthnSigned("type_webauthn_create", assertion(0x05, "webauthn.create", b64url(h)), false);
         webauthnSigned("challenge_of_other_hash", assertion(hashOf("2")), false);
 
-        // Further OpenZeppelin checks, mirrored (Proposed in [DF-21]).
+        // Further OpenZeppelin checks, mirrored ([DF-21]).
         webauthnSigned("backup_state_without_eligible", assertion(0x15, "webauthn.get", b64url(h)), false); // no BE
         webauthnSigned("challenge_padded", assertion(0x05, "webauthn.get", string.concat(b64url(h), "=")), false);
         Assertion memory a = assertion(h);
@@ -294,6 +355,30 @@ contract SignatureVectors is Script {
         a = assertion(h);
         a.authenticatorData = prefix(a.authenticatorData, 36);
         webauthnSigned("authenticator_data_36_bytes", a, false);
+
+        // [DF-21] An index must be below the client data length (ADR-0072). OpenZeppelin rejects this challenge
+        // index itself (its slice saturates), but not the type index below.
+        a = assertion(h);
+        a.challengeIndex = type(uint256).max;
+        webauthnSigned("challenge_index_max", a, false);
+        webauthnSigned("type_index_max", typeIndexWraps(h), false);
+    }
+
+    /// @dev Review finding M1-3-01: `WebAuthn._validateExpectedTypeHash` checks `len > typeIndex + 20` without
+    /// overflow, so typeIndex = 2^256 - 1 reads one byte before the client data: the low byte of its length. With a
+    /// length of 0x122 that byte is `"`, and client data starting `type":"webauthn.get"` passes OpenZeppelin alone.
+    function typeIndexWraps(bytes32 h) internal pure returns (Assertion memory a) {
+        string memory head = 'type":"webauthn.get",';
+        string memory body = string.concat(head, '"challenge":"', b64url(h), '","origin":"', ORIGIN, '","pad":"');
+        bytes memory pad = new bytes(0x122 - bytes(body).length - 2);
+        for (uint256 i; i < pad.length; i++) {
+            pad[i] = "x";
+        }
+        a.authenticatorData = authData(0x05);
+        a.clientDataJSON = string.concat(body, string(pad), '"}');
+        a.challengeIndex = bytes(head).length;
+        a.typeIndex = type(uint256).max;
+        require(bytes(a.clientDataJSON).length == 0x122, "length");
     }
 
     function webauthnEncoding() internal {
@@ -312,6 +397,19 @@ contract SignatureVectors is Script {
         // abi.encode of the struct itself starts with an offset word, which tryDecodeAuth does not expect.
         webauthnCase("encoded_with_offset_word", h, pk, a, bytes.concat(bytes32(uint256(0x20)), sig), false);
         webauthnCase("encoding_truncated", h, pk, a, prefix(sig, sig.length - 32), false);
+
+        // [DF-22] The bytes of an assertion are not unique: anyone can append bytes or move a field and repoint its
+        // offset, and the signature stays valid (review finding M1-3-03).
+        webauthnCase("trailing_bytes", h, pk, a, bytes.concat(sig, hex"00000000000000"), true);
+        uint256 offset = uint256(bytes32(slice(sig, 0xa0, 0xc0)));
+        bytes memory moved = bytes.concat(
+            slice(sig, 0, 0xa0),
+            bytes32(offset + 32),
+            slice(sig, 0xc0, offset),
+            bytes32(0),
+            slice(sig, offset, sig.length)
+        );
+        webauthnCase("client_data_moved", h, pk, a, moved, true);
     }
 
     /// @dev A 65-byte signature over `hash` checked against `addr`; `recovered` is what recovery yields, the zero
@@ -367,6 +465,23 @@ contract SignatureVectors is Script {
         recoverCase("secp256k1", "sig_66_bytes", h, signer, bytes.concat(sig, hex"00"), address(0));
         // Recovery fails with the zero address, which must not match a zero credential.
         recoverCase("secp256k1", "zero_address", h, address(0), abi.encodePacked(bytes32(0), s, uint8(27)), address(0));
+        recoverCase("secp256k1", "s_equals_n", h, signer, abi.encodePacked(r, K1_N, uint8(27)), address(0));
+        secp256k1Boundaries();
+    }
+
+    /// @dev [DF-21] The low-s bound exactly: s = n/2 is accepted and n/2 + 1 is not, each with a key that makes the
+    /// signature otherwise valid.
+    function secp256k1Boundaries() internal {
+        bytes32 h = hashOf("1");
+        Vm.Wallet memory nonce = vm.createWallet(key("secp256k1-boundary-nonce", K1_N));
+        uint256 r = nonce.publicKeyX;
+        require(r < K1_N, "r"); // so recovery finds R from r alone
+        uint8 v = uint8(27 + (nonce.publicKeyY & 1));
+        uint256 half = K1_N / 2;
+        address atHalf = vm.addr(keyForS(nonce.privateKey, r, half, h, K1_N));
+        address aboveHalf = vm.addr(keyForS(nonce.privateKey, r, half + 1, h, K1_N));
+        recoverCase("secp256k1", "s_half_n", h, atHalf, abi.encodePacked(r, half, v), atHalf);
+        recoverCase("secp256k1", "s_half_n_plus_1", h, aboveHalf, abi.encodePacked(r, half + 1, v), address(0));
     }
 
     function eip191() internal {

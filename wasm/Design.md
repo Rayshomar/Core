@@ -1,6 +1,6 @@
 # WASM Modules — Design
 
-> **Status:** 📐 Designed (no module implemented yet) · **Scope:** client-side cryptography modules and the `rayshomar-cli` that reuses them · **Last updated:** 2026-10-20
+> **Status:** 📐 Designed (no module implemented yet) · **Scope:** client-side cryptography modules and the `rayshomar-cli` that reuses them · **Last updated:** 2026-10-21
 >
 > Read [docs/overview.md](../docs/overview.md) first. Protocols used here: [ballot types](../docs/protocols/ballot-types.md), [eligibility](../docs/protocols/eligibility.md), [ballot submission](../docs/protocols/ballot-submission.md), [key generation](../docs/protocols/key-generation.md), [threshold decryption](../docs/protocols/threshold-decryption.md), [data formats](../docs/protocols/data-formats.md).
 
@@ -60,8 +60,8 @@ Types come from the shared **`protocol` crate** (in `protocol/`, [BA-25](../docs
 | Type | Content |
 |---|---|
 | `ElectionContext` | `chain_id`, `bbsc_address`, `attempt`, `ballot_type`, `params_hash`, `ek_hash`, `crs_hash`, `evk_hash`, `revote_policy`, `storage_strategy`, `tally_width`, read from the BBSC by the host |
-| `Credential` | `kind` (P-256 / secp256k1 / EOA) and `value` ([eligibility §1](../docs/protocols/eligibility.md#1-credentials)) |
-| `EligibilityProof` | `role`, `credential`, `weight`, `leaf`, `merkle_proof` |
+| `Credential` | `kind` (P-256 / secp256k1 / EOA) and `value` ([eligibility §1](../docs/protocols/eligibility.md#1-credentials)); reference: the rustdoc of `protocol::credential::Credential` ([`protocol/src/credential.rs`](../protocol/src/credential.rs), `cargo doc -p protocol`) |
+| `EligibilityProof` | `role`, `credential`, `weight`, `leaf`, `merkle_proof`; reference: the rustdoc of `protocol::merkle::EligibilityProof` ([`protocol/src/merkle.rs`](../protocol/src/merkle.rs)) |
 | `SealedSecret` | A secret (SSK or $\mathrm{DSK}_k$) in the sealed-secret envelope: version and kind in the header, Argon2id, XChaCha20-Poly1305 ([data formats §7](../docs/protocols/data-formats.md#7-encryption-to-a-party-and-sealed-secrets)) |
 | `BlobRef` | Large-data reference ([data formats §4](../docs/protocols/data-formats.md#4-large-data-and-blob-references)); reference: the rustdoc of `protocol::encoding::BlobRef` ([`protocol/src/encoding.rs`](../protocol/src/encoding.rs), `cargo doc -p protocol`) |
 
@@ -118,7 +118,7 @@ Core-API, the CLI and the SAC accept a WebAuthn assertion only with the UP and U
 | `import_backup` | backup file, `passphrase`, `wrapping_key` | `sealed_dsk` |
 
 **Agent loop:**
-1. Read parameters from the BBSC through the authority's own RPC endpoint ([BA-10](../docs/adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)). Check that the authority's SPK is in the party list; show all parties' SPK fingerprints for the out-of-band comparison, and, for approval, the election parameters $\mathcal{P}$ decoded from the configuration (ballot type and parameters, window, re-voting policy, ballot cap, deadlines, labels) with the verifier set, *q* and `min_counted` ([BA-21](../docs/adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)).
+1. Read parameters from the BBSC through the authority's own RPC endpoint ([BA-10](../docs/adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)). Check that the authority's SPK is in the party list; show all parties' SPK fingerprints ([data formats §3](../docs/protocols/data-formats.md#3-hashing-and-domain-separation)) for the out-of-band comparison and ask the authority to compare all 32 digits ([ADR-0072](../docs/adr/0072-spk-fingerprint-and-webauthn-signature-rules.md)), and, for approval, the election parameters $\mathcal{P}$ decoded from the configuration (ballot type and parameters, window, re-voting policy, ballot cap, deadlines, labels) with the verifier set, *q* and `min_counted` ([BA-21](../docs/adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)).
 2. `dkg_init`, whose round-0 message signs `config_hash` and the approved verifier parameters, then post the message.
 3. Each round: fetch the round's messages, check their on-chain hashes, `dkg_round`, post the outputs.
 4. `dkg_finalize`, store `sealed_dsk`, `check_public_outputs` once Core publishes the key references.

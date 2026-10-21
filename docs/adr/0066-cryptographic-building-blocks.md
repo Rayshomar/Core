@@ -1,6 +1,6 @@
 # ADR-0066: Specify the cryptographic building blocks
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0072](0072-spk-fingerprint-and-webauthn-signature-rules.md) (point 1: the SAC checks the WebAuthn indices itself)
 - **Date:** 2026-10-16
 - **Deciders:** Rayshomar-Core maintainers
 - **Refines:** [BA-06](Base_Architecture.md#ba-06-threshold-key-backend) point 2 (how `insecure-dev` works); [BA-07](Base_Architecture.md#ba-07-core-api-key-share) point 4 (the **Proposed** separate schema is adopted); [BA-08](Base_Architecture.md#ba-08-native-key-holder-agent) point 8 and follow-up (keystore and backup format); [BA-12](Base_Architecture.md#ba-12-signature-schemes) (which WebAuthn assertions are accepted); [BA-18](Base_Architecture.md#ba-18-registration-and-eligibility) point 4 (the **Proposed** token encryption is adopted); [BA-22](Base_Architecture.md#ba-22-tally-attestations) point 1 (the **Proposed** *q* = 1 with `insecure-dev` is adopted); [BA-24](Base_Architecture.md#ba-24-signed-release-manifest) (the manifest format; who signs stays ❓)

@@ -42,3 +42,4 @@ Later ADRs:
 | [0069](0069-typed-abi-encoding-of-tagged-hashes.md) | Encode every domain-tagged hash as typed `abi.encode` | Accepted |
 | [0070](0070-external-id-format-and-untagged-no-chain-signature-hash.md) | Restrict external IDs to printable ASCII and keep the no-chain ballot signature hash untagged | Accepted |
 | [0071](0071-canonical-tally-computation.md) | Compute the cipher tally in one canonical way on listed platforms | Accepted |
+| [0072](0072-spk-fingerprint-and-webauthn-signature-rules.md) | Adopt the SPK fingerprint format and bound WebAuthn indices and signature bytes | Accepted |
