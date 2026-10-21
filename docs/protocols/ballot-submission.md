@@ -69,7 +69,7 @@ sequenceDiagram
 | `sender` | The SAC assigned to this voter's batch |
 | `nonce` | `EntryPoint.getNonce(SAC, key)` with `key = uint192(keccak256(leaf))`. This 2D nonce lets many voters share one SAC without colliding. |
 | `callData` | `SAC.execute(BBSC, submitBallot(leaf, ballot_data))` |
-| `signature` | `abi.encode(role, kind, credential, weight, merkle_proof, sig)`; `sig` is raw ECDSA-P256, a WebAuthn assertion, or a secp256k1 signature over `userOpHash`, encoded as in [data formats §3.1](data-formats.md#31-signature-encodings) ([DF-21], **Proposed**) |
+| `signature` | `abi.encode(role, kind, credential, weight, merkle_proof, sig)`; `sig` is raw ECDSA-P256, a WebAuthn assertion, or a secp256k1 signature over `userOpHash`, encoded as in [data formats §3.1](data-formats.md#31-signature-encodings) ([DF-21]) |
 | `paymasterAndData` | The PSC address plus its parameters |
 
 `ballot_data` is always the full serialized `ct`: in calldata (also when the election's strategy is `offchain`) or in contract storage. Ballots never go to IPFS, so every party sees the same ballots ([BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability)).

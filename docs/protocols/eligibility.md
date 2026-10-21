@@ -71,7 +71,7 @@ reg_msg = keccak256( abi.encode( "rayshomar/register/v1",
 | secp256k1 SPK | Signature over `reg_msg` that `ecrecover`s to the credential address |
 | EOA | EIP-191 `personal_sign` of `reg_msg` by the wallet |
 
-The signature encodings and the exact accept rules are in [data formats §3.1](data-formats.md#31-signature-encodings) ([DF-21], **Proposed**).
+The signature encodings and the exact accept rules are in [data formats §3.1](data-formats.md#31-signature-encodings) ([DF-21]).
 
 - **[EL-05]** Core-API MUST verify the PoP before storing a credential.
 - A participant MAY replace their credential while the attempt is in `Ready`. **[EL-06]** Once a credential is registered, Core-API MUST accept a replacement only with either a signature by the currently registered credential over the new `reg_msg`, or a fresh one-time token. The Interface's bearer token alone can register a first credential but cannot replace one ([BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility)). **[EL-13]** The signature MUST be over `keccak256(abi.encode("rayshomar/replace/v1", bytes32 reg_msg_new))`, made the same way as the PoP for the old credential's kind ([ADR-0065](../adr/0065-canonical-encodings.md), encoding [ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md)). `reg_msg_new` includes the attempt number, so the authorization cannot be replayed in another attempt. The last valid registration wins.

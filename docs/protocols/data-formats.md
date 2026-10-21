@@ -75,7 +75,7 @@ Ballot parameters ([ballot types §1](ballot-types.md#1-the-ballot-type-framewor
 
 ### 3.1 Signature encodings
 
-> **Status:** 📐 Designed, **Proposed** (owner to confirm): encodings and verdicts follow the vendored OpenZeppelin Contracts v5.7.0, so the SAC calls its libraries directly ([ADR-0066](../adr/0066-cryptographic-building-blocks.md) point 1, [BA-12](../adr/Base_Architecture.md#ba-12-signature-schemes)). Pinned by the Foundry vectors in `test-vectors/signatures.json`, checked with those libraries; the Rust implementation is #22.
+> **Status:** 📐 Designed, confirmed by the owner: encodings and verdicts follow the vendored OpenZeppelin Contracts v5.7.0, so the SAC calls its libraries directly ([ADR-0066](../adr/0066-cryptographic-building-blocks.md) point 1, [BA-12](../adr/Base_Architecture.md#ba-12-signature-schemes)). Pinned by the Foundry vectors in `test-vectors/signatures.json`, checked with those libraries; the Rust implementation is #22.
 
 A credential signs a 32-byte hash: `reg_msg` for a PoP, the replacement hash of [EL-13], `userOpHash` for a UserOp, or the no-chain ballot signature hash ([DF-20]). The credential kinds are those of [eligibility §1](eligibility.md#1-credentials).
 
@@ -88,7 +88,7 @@ A credential signs a 32-byte hash: `reg_msg` for a PoP, the replacement hash of 
 
 A kind-1 `sig` of 64 bytes is raw and any other is a WebAuthn assertion; an encoded assertion is always longer (eight 32-byte words before its data). A credential of another length than eligibility §1 gives is rejected.
 
-- **[DF-21]** **Proposed.** Signatures by credentials MUST be encoded, and MUST be accepted exactly when, as in the table above, in Core-API, `rayshomar-cli` and the SAC.
+- **[DF-21]** Signatures by credentials MUST be encoded, and MUST be accepted exactly when, as in the table above, in Core-API, `rayshomar-cli` and the SAC.
 
 ## 4. Large data and blob references
 
