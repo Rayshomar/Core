@@ -1,6 +1,6 @@
 # Eligibility and Credentials
 
-> **Status:** 📐 Designed · **Scope:** who may submit to a BBSC, and how that is proven on chain · **Last updated:** 2026-10-21
+> **Status:** 🚧 Partly implemented · **Scope:** who may submit to a BBSC, and how that is proven on chain · **Last updated:** 2026-10-21
 >
 > Decisions: [BA-02 P1](../adr/Base_Architecture.md#ba-02-design-principles) (no PII), [BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent) (authorities register with tokens), [BA-12](../adr/Base_Architecture.md#ba-12-signature-schemes) (signature schemes), [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility) (tokens, replacement, statistics, token-only, attempt-bound registration), [BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle) (authority exclusion, register early, mapping retention), [ADR-0065](../adr/0065-canonical-encodings.md) (replacement and statistics formats), [ADR-0066](../adr/0066-cryptographic-building-blocks.md) (WebAuthn assertions, token encryption), [ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md) (scheduled start), [ADR-0068](../adr/0068-v1-scope-archive-and-retention.md) (v1 deferrals), [ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md) (typed `reg_msg` and replacement encodings). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `EL-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
@@ -9,6 +9,8 @@ The Interface decides **who** is eligible, by opaque external ID. This document 
 ---
 
 ## 1. Credentials
+
+> **Status:** 🚧 Partly implemented: the credential kinds and their values ([`protocol::credential::Credential`](../../protocol/src/credential.rs)) and the WebAuthn rule [EL-15] ([`protocol::signature`](../../protocol/src/signature.rs)), tested against the vectors of `test-vectors/signatures.json` (rustdoc: `cargo doc -p protocol`). Remaining: uniqueness [EL-01] and authority registration in Core-API (#36), the SAC (#29, #30).
 
 | Kind | Code | Value stored | Used by | Proves control by |
 |---|---|---|---|---|
@@ -24,6 +26,8 @@ The Interface decides **who** is eligible, by opaque external ID. This document 
 - **[EL-15]** A WebAuthn assertion, whether a PoP, a replacement signature or a UserOp signature, MUST be accepted only if its authenticator data has the UP and UV flags set, its client data has `type` `webauthn.get`, and its challenge equals the hash being signed (`reg_msg`, the replacement hash of [EL-13], or `userOpHash`). Core-API, `rayshomar-cli` and the SAC apply the same rule ([ADR-0066](../adr/0066-cryptographic-building-blocks.md)).
 
 ## 2. Registration (state `Ready`)
+
+> **Status:** 🚧 Partly implemented: `reg_msg` and PoP verification ([EL-04], [EL-05]) are in [`protocol`](../../protocol/src/signature.rs), tested against `test-vectors/signatures.json`. Remaining: registration, tokens and their storage in Core-API (#36), replacement ([EL-06], [EL-13], #59).
 
 ```mermaid
 sequenceDiagram
@@ -84,6 +88,8 @@ The signature encodings and the exact accept rules are in [data formats §3.1](d
 - **No recovery after Starting.** A credential cannot be replaced once the participant set is frozen. Voters should prefer synced passkeys so a lost device does not mean a lost key ([BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle)).
 
 ## 3. The eligibility tree (state `Starting`)
+
+> **Status:** 🚧 Partly implemented: the leaf ([DF-17]), the tree, proofs and `verify_proof` ([EL-10]) are in [`protocol::merkle`](../../protocol/src/merkle.rs), byte-identical to OpenZeppelin's `StandardMerkleTree` on the vectors of `test-vectors/merkle.json`. Remaining: building and publishing the tree and the statistics in Core-API (#36), the on-chain checks of §4 (#27, #29).
 
 At Starting step 2 Core-API freezes the participant set and builds one Merkle tree per attempt.
 

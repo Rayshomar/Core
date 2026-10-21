@@ -3,12 +3,14 @@
 //! Implemented: the domain-tagged hashes, `ElectionConfig` and `config_hash`, `BlobRef` and the
 //! board entry kinds ([`encoding`], `docs/protocols/data-formats.md` §3–4 and §6, [DF-17], [DF-07],
 //! [DF-05]), the no-chain ballot signature hash ([DF-20]), and the identifiers and their strict text
-//! forms ([`ids`], data formats §5, [DF-18], [DF-19]). Stubs: the eligibility leaf and Merkle tree
-//! ([`merkle`], eligibility §3, [DF-17], [EL-10]), signature and PoP verification ([`signature`],
-//! data formats §3.1, eligibility §1–2, [DF-21], [EL-04], [EL-05], [EL-15]).
+//! forms ([`ids`], data formats §5, [DF-18], [DF-19]), credentials and the SPK fingerprint
+//! ([`credential`], eligibility §1, [KG-07]), the eligibility leaf, the Merkle tree and eligibility
+//! proofs ([`merkle`], eligibility §3, [DF-17], [EL-10]), and signature and PoP verification
+//! ([`signature`], data formats §3.1, eligibility §1–2, [DF-21], [EL-04], [EL-05], [EL-15]).
 
 use std::fmt;
 
+pub mod credential;
 pub mod encoding;
 pub mod ids;
 pub mod merkle;
@@ -27,6 +29,9 @@ pub enum Error {
     NonCanonicalText,
     /// A Merkle tree without leaves ([EL-10]).
     EmptyTree,
+    /// A credential value of the wrong length for its kind, a P-256 key not on the curve, or the
+    /// zero address (eligibility §1).
+    InvalidCredential,
 }
 
 impl fmt::Display for Error {
@@ -39,6 +44,7 @@ impl fmt::Display for Error {
             }
             Self::NonCanonicalText => f.write_str("not the canonical text form"),
             Self::EmptyTree => f.write_str("Merkle tree without leaves"),
+            Self::InvalidCredential => f.write_str("invalid credential for its kind"),
         }
     }
 }

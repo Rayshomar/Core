@@ -27,7 +27,7 @@ Requirements:
 
 ## 3. Hashing and domain separation
 
-> **Status:** 🚧 Partly implemented: every row of the encoding table below except the replacement, the no-chain ballot signature hash ([DF-20]), and `ElectionConfig` with `config_hash`, are in [`protocol::encoding`](../../protocol/src/encoding.rs) (rustdoc: `cargo doc -p protocol`), tested against Foundry vectors. Remaining: the replacement hash and the registration statistics (#59), the eligibility leaves (#22), the BBSC side (#26).
+> **Status:** 🚧 Partly implemented: every row of the encoding table below except the replacement, the no-chain ballot signature hash ([DF-20]), and `ElectionConfig` with `config_hash`, are in [`protocol::encoding`](../../protocol/src/encoding.rs) (rustdoc: `cargo doc -p protocol`), tested against Foundry vectors. The eligibility leaves are in [`protocol::merkle`](../../protocol/src/merkle.rs), tested against OpenZeppelin vectors. Remaining: the replacement hash and the registration statistics (#59), the BBSC side (#26).
 
 The hash function is **keccak256** everywhere data is referenced on chain, so contracts can verify it cheaply. Every hashed message starts with a domain tag, except the one listed as an exception:
 
@@ -42,6 +42,7 @@ The hash function is **keccak256** everywhere data is referenced on chain, so co
 | `rayshomar/config/v1` | `config_hash`, the hash of the BBSC configuration that authorities sign in DKG round 0 ([BA-21](../adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)); encoding below | [key generation](key-generation.md#4-message-transport) |
 | `rayshomar/receipt/v1` | Submission receipt signed by Core-API's operator key ([BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability)) | [ballot submission](ballot-submission.md#2-aided-path-erc-4337) |
 | `rayshomar/election/v1` | Election reference stored in the BBSC configuration ([ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md)) | [contracts/Design.md §2.1](../../contracts/Design.md#21-state) |
+| `rayshomar/spk-fingerprint/v1` | **Proposed:** SPK fingerprint an authority's agent shows before DKG round 0 ([KG-07]): the first 16 bytes of `keccak256(abi.encode("rayshomar/spk-fingerprint/v1", uint8 kind, bytes credential))`, in eight groups of four hex digits; not signed or put on chain. Reference: rustdoc of `protocol::credential::Credential::fingerprint` ([`protocol/src/credential.rs`](../../protocol/src/credential.rs)) | [key generation](key-generation.md#4-message-transport) |
 | *(none: exception)* | No-chain ballot signature: the hash a voter's SSK signs over a ballot in no-chain mode. It has no tag of its own because the ballot metadata it covers starts with `rayshomar/ballot/v1` ([ADR-0070](../adr/0070-external-id-format-and-untagged-no-chain-signature-hash.md)) | [ballot submission §7](ballot-submission.md#7-no-chain-mode) |
 
 **Exception:** WASM artifacts are identified by their **SHA-256** digest, so the same value works for browser Subresource Integrity (`integrity="sha256-…"`) and for the BBSC record. The maintainers' signed **release manifest** lists the approved digests ([BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest), §8).
@@ -75,7 +76,7 @@ Ballot parameters ([ballot types §1](ballot-types.md#1-the-ballot-type-framewor
 
 ### 3.1 Signature encodings
 
-> **Status:** 📐 Designed, confirmed by the owner: encodings and verdicts follow the vendored OpenZeppelin Contracts v5.7.0, so the SAC calls its libraries directly ([ADR-0066](../adr/0066-cryptographic-building-blocks.md) point 1, [BA-12](../adr/Base_Architecture.md#ba-12-signature-schemes)). Pinned by the Foundry vectors in `test-vectors/signatures.json`, checked with those libraries; the Rust implementation is #22.
+> **Status:** 🚧 Partly implemented, confirmed by the owner: encodings and verdicts follow the vendored OpenZeppelin Contracts v5.7.0, so the SAC calls its libraries directly ([ADR-0066](../adr/0066-cryptographic-building-blocks.md) point 1, [BA-12](../adr/Base_Architecture.md#ba-12-signature-schemes)). Pinned by the Foundry vectors in `test-vectors/signatures.json`, checked with those libraries. The Rust side is [`protocol::signature`](../../protocol/src/signature.rs) (rustdoc: `cargo doc -p protocol`), reproducing every verdict. Remaining: the SAC (#29, #30).
 
 A credential signs a 32-byte hash: `reg_msg` for a PoP, the replacement hash of [EL-13], `userOpHash` for a UserOp, or the no-chain ballot signature hash ([DF-20]). The credential kinds are those of [eligibility §1](eligibility.md#1-credentials).
 

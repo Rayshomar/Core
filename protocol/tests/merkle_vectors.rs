@@ -58,7 +58,6 @@ fn tree_of(t: &Value) -> (Vec<B256>, MerkleTree) {
 /// [DF-17] Each role × kind (voter 1–3, authority 1–2) with weight 0, 1 and 2⁶⁴ − 1:
 /// `keccak256(keccak256(abi.encode(uint8 role, uint8 kind, bytes credential, uint64 weight)))`.
 #[test]
-#[ignore = "pending #22"]
 fn leaf_matches_openzeppelin_vectors() {
     for c in cases("leaves") {
         assert_eq!(leaf_of(&c), b256(&c["leaf"]), "{}", c["name"]);
@@ -68,7 +67,6 @@ fn leaf_matches_openzeppelin_vectors() {
 /// [EL-10] Trees of 1, 2, 3, 4, 5, 7, 8 and 100 leaves: the leaves, the root and every proof are
 /// byte-identical to OpenZeppelin's `StandardMerkleTree`, and each proof verifies.
 #[test]
-#[ignore = "pending #22"]
 fn tree_roots_and_proofs_match_openzeppelin_vectors() {
     for t in cases("trees") {
         let name = &t["name"];
@@ -86,7 +84,6 @@ fn tree_roots_and_proofs_match_openzeppelin_vectors() {
 
 /// [EL-10] The same leaves in another input order give the same root.
 #[test]
-#[ignore = "pending #22"]
 fn root_is_independent_of_leaf_order() {
     let trees = cases("trees");
     let reordered: Vec<&Value> = trees
@@ -106,7 +103,6 @@ fn root_is_independent_of_leaf_order() {
 /// [EL-10] A leaf not in the tree, the proof of another leaf or of another tree, truncated,
 /// extended and empty proofs are rejected.
 #[test]
-#[ignore = "pending #22"]
 fn negative_proofs_are_rejected() {
     for c in cases("negative_proofs") {
         assert!(
@@ -120,7 +116,6 @@ fn negative_proofs_are_rejected() {
 /// [EL-10] A tree without leaves is refused, as OpenZeppelin refuses it (the error it raises is
 /// recorded in `empty_tree.error`).
 #[test]
-#[ignore = "pending #22"]
 fn empty_tree_is_refused() {
     assert!(vectors()["empty_tree"]["error"].is_string());
     assert_eq!(MerkleTree::new(&[]), Err(Error::EmptyTree));

@@ -12,7 +12,11 @@ workspace = true
 [dependencies]
 alloy-primitives = { version = "1.7.3", features = ["serde"] }
 alloy-sol-types = "1.7.3"
+base64 = "0.22.1"
+k256 = { version = "0.13.4", default-features = false, features = ["ecdsa"] }
+p256 = { version = "0.13.2", default-features = false, features = ["ecdsa"] }
 serde = { version = "1.0.229", features = ["derive"] }
+sha2 = "0.10.9"
 uuid = { version = "1.21.0", default-features = false, features = ["std", "serde"] }
 
 [dev-dependencies]
