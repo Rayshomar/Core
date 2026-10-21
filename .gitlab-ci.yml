@@ -110,6 +110,41 @@ foundry:
     # With no tests `forge test` prints "Nothing to compile" and exits 0 (Foundry 1.8.5, #75), so no guard is needed.
     - forge test
 
+# Research (#81): the tally-determinism quick matrix on the runner's CPU, with the FFT plan pinned
+# (force-fft-dif4) because a measured plan changes the bytes from one process to the next. Never
+# in the default pipeline: started by hand, or by a pipeline run with TALLY_DETERMINISM=1. The
+# results are the artifact, and a base64 tar.gz of them in the log.
+tally-determinism:
+  extends: .rust
+  rules:
+    - if: $TALLY_DETERMINISM == "1"
+    - when: manual
+      allow_failure: true
+  timeout: 4h
+  cache:
+    - key:
+        prefix: cargo-registry
+        files: [Cargo.lock]
+      paths: [.cargo/registry, .cargo/git]
+    - key:
+        prefix: $CI_JOB_NAME
+        files: [research/tally-determinism/Cargo.lock, rust-toolchain.toml]
+      paths: [research/tally-determinism/target/]
+  variables:
+    MACHINE: ci-runner-$CI_RUNNER_ID
+  script:
+    - grep -m1 'model name' /proc/cpuinfo && nproc
+    - cd research/tally-determinism
+    - BUILD=dif4 FEATURES=force-fft-dif4 MATRIX=quick REPEAT=1 ./run-matrix.sh
+    - PULP_PATCH=1 TD_SIMD=scalar BUILD=cap-scalar-dif4 FEATURES=force-fft-dif4 MATRIX=quick REPEAT=1 ./run-matrix.sh
+    - if grep -qw avx512f /proc/cpuinfo; then PULP_PATCH=1 TD_SIMD=v3 BUILD=cap-v3-dif4 FEATURES=force-fft-dif4 MATRIX=quick REPEAT=1 ./run-matrix.sh; fi
+  after_script:
+    - cd research/tally-determinism && tar czf results.tar.gz results
+    - echo "=== BEGIN results.tar.gz base64 ===" && base64 -w 0 results.tar.gz && echo && echo "=== END ==="
+  artifacts:
+    when: always
+    paths: [research/tally-determinism/results/, research/tally-determinism/results.tar.gz]
+
 # Python standard library only, nothing to install (ADR-0064 section 1).
 req-ids:
   image: $PYTHON_IMAGE

@@ -1,0 +1,34 @@
+[package]
+name = "tally-determinism"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+publish = false
+description = "Seeded harness that fingerprints every stage of the cipher tally (review FEAS-03, issue #21)"
+
+# Own workspace: kept out of the root workspace so `cargo build --workspace` never compiles tfhe.
+[workspace]
+
+[features]
+default = ["avx512"]
+# TFHE-rs's default feature (AVX-512 in tfhe-ntt and tfhe's own pulp code). tfhe-fft keeps its
+# own default `avx512` through tfhe either way, see README "SIMD".
+avx512 = ["tfhe/avx512"]
+# Pins the FFT algorithm instead of timing candidates at start-up (`Method::Measure`).
+force-fft-dif4 = ["tfhe/experimental-force_fft_algo_dif4"]
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+rayon = "1.11"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+# Exact pins: the harness measures these crates' behaviour. pulp is a direct dependency only to
+# report the SIMD level it selects.
+tfhe = { version = "=1.8.1", default-features = false, features = ["boolean", "shortint", "integer", "zk-pok"] }
+pulp = "=0.22.2"
+
+[profile.release]
+# Keep the default codegen; a run records RUSTFLAGS and target features instead.
+debug = false
