@@ -69,15 +69,15 @@ cargo run --release -- compare results/hostA/default/X.json results/hostB/defaul
 
 `summary` groups runs by machine, build, size, PBS kind, `--deterministic-pbs`, order, carry, threads and repetition, and for each of these variables compares the runs that differ only in it.
 
-Results: `results/<machine>/<build>/`, summarized in [`results/SUMMARY.md`](results/SUMMARY.md). How each was produced (#81):
+Results: `results/<machine>/<build>/`, summarized in [`results/SUMMARY.md`](results/SUMMARY.md). Only `SUMMARY.md` is tracked; `results/*/` is git-ignored. The 125 reports behind the summary are in the history: `git restore --source=f61f4d4 -- results/i7-10510u results/ci-runner-8` brings them back. How each was produced (#81):
 
-| Directory | Runs |
+| Machine/build | Runs |
 |---|---|
 | `i7-10510u/default` | Full matrix ×2, plus r3–r5 of classic · sequential · all threads; measured FFT plan |
 | `i7-10510u/fft-trace` | N = 1, L = 1, W = 8: 20 classic and 10 multi-bit processes of the default build ([FFT plan](#fft-plan)) |
 | `i7-10510u/dif4` | Full matrix ×2 |
 | `i7-10510u/cap-scalar-dif4` | Quick matrix ×2. The session's sandbox could not set `TD_SIMD`, so its pulp copy defaulted the cap to `scalar`; every report has `pulp_simd: none` |
-| `ci-runner-8/dif4`, `ci-runner-8/cap-scalar-dif4` | Quick matrix ×1, CI job [733](https://gitlab.raygostaran.ir/rayshomar/core/-/jobs/733). The runner is a `QEMU Virtual CPU version 2.5+` without AVX, so pulp detects no SIMD level and both builds run the scalar kernels |
+| `ci-runner-8/dif4`, `ci-runner-8/cap-scalar-dif4` | Quick matrix ×1, CI job [733](https://gitlab.raygostaran.ir/rayshomar/core/-/jobs/733). The runner is a VM with the CPU model x86-64-v2-AES (`QEMU Virtual CPU version 2.5+`, no AVX), so pulp detects no SIMD level and both builds run the scalar kernels |
 
 `compare` labels the runs A, B, …, prints for every stage `agree` or the groups of runs that agree (`A,B | C`) with the first differing element, and ends with the first diverging stage. It exits 1 if any stage other than the informational `server_key` differs.
 
@@ -92,4 +92,4 @@ Results: `results/<machine>/<build>/`, summarized in [`results/SUMMARY.md`](resu
 
 TFHE-rs 1.8.1 picks the plan of its 64-bit FFT once per process by timing candidates (`Method::Measure(10 ms)`), so the choice can change from one process to the next on the same machine. The decompressed server key holds the bootstrapping keys in the Fourier domain of that plan, and every PBS uses it. The `force-fft-dif4` feature (`tfhe/experimental-force_fft_algo_dif4`) pins the plan to Dif4 with base size *n*.
 
-Trace on the i7-10510U ([`results/i7-10510u/fft-trace/`](results/i7-10510u/fft-trace/), N = 1, L = 1, 30 processes): every `server_key` and `expanded` digest is determined by the plan the process measured (classic: `Dif4/1024` ×17 → `d29b8615…`, `Dif8/512` ×3 → `9558d091…`; multi-bit: `Dif4/1024` ×10). `results/SUMMARY.md` labels each `server_key` group with its plans.
+Trace on the i7-10510U (`i7-10510u/fft-trace`, N = 1, L = 1, 30 processes): every `server_key` and `expanded` digest is determined by the plan the process measured (classic: `Dif4/1024` ×17 → `d29b8615…`, `Dif8/512` ×3 → `9558d091…`; multi-bit: `Dif4/1024` ×10). `results/SUMMARY.md` labels each `server_key` group with its plans.
