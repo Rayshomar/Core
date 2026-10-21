@@ -63,15 +63,39 @@ contract SignatureVectorsTest is Test {
     }
 
     /// @dev [DF-21] A kind-1 signature over `hash`: 64 bytes are raw `r‖s` for `P256.verify`; anything else is a
-    /// WebAuthn assertion, decoded by `WebAuthn.tryDecodeAuth` and checked by `WebAuthn.verify` with UV required.
-    /// External, so the signature is calldata as in the SAC.
+    /// WebAuthn assertion, decoded by `WebAuthn.tryDecodeAuth`, with both indices below the client data length
+    /// (ADR-0072, the SAC's own check), and checked by `WebAuthn.verify` with UV required. External, so the signature
+    /// is calldata as in the SAC.
     function verifyKind1(bytes32 hash, bytes calldata publicKey, bytes calldata sig) external view returns (bool) {
         if (publicKey.length != 64) return false;
         bytes32 qx = bytes32(publicKey[:32]);
         bytes32 qy = bytes32(publicKey[32:]);
         if (sig.length == 64) return P256.verify(hash, bytes32(sig[:32]), bytes32(sig[32:]), qx, qy);
         (bool ok, WebAuthn.WebAuthnAuth calldata auth) = WebAuthn.tryDecodeAuth(sig);
-        return ok && WebAuthn.verify(abi.encodePacked(hash), auth, qx, qy);
+        if (!ok) return false; // the fields of an undecodable `auth` must not be read
+        uint256 len = bytes(auth.clientDataJSON).length;
+        return
+            auth.typeIndex < len && auth.challengeIndex < len && WebAuthn.verify(abi.encodePacked(hash), auth, qx, qy);
+    }
+
+    /// @dev `WebAuthn.tryDecodeAuth` and `WebAuthn.verify` alone, without the index check of `verifyKind1`.
+    function verifyOpenZeppelin(bytes32 hash, bytes calldata publicKey, bytes calldata sig)
+        external
+        view
+        returns (bool)
+    {
+        (bool ok, WebAuthn.WebAuthnAuth calldata auth) = WebAuthn.tryDecodeAuth(sig);
+        return ok && WebAuthn.verify(abi.encodePacked(hash), auth, bytes32(publicKey[:32]), bytes32(publicKey[32:]));
+    }
+
+    /// @dev Whether `P256.verify` and `P256.verifySolidity` agree on the digest an assertion signs, if it decodes.
+    function solidityAgrees(bytes calldata publicKey, bytes calldata sig) external view returns (bool) {
+        (bool ok, WebAuthn.WebAuthnAuth calldata auth) = WebAuthn.tryDecodeAuth(sig);
+        if (!ok) return true;
+        bytes32 digest = sha256(abi.encodePacked(auth.authenticatorData, sha256(bytes(auth.clientDataJSON))));
+        bytes32 qx = bytes32(publicKey[:32]);
+        bytes32 qy = bytes32(publicKey[32:]);
+        return P256.verify(digest, auth.r, auth.s, qx, qy) == P256.verifySolidity(digest, auth.r, auth.s, qx, qy);
     }
 
     /// @dev `ECDSA.tryRecover` accepts only when it recovers `addr` without error, so a zero `addr` never matches.
@@ -103,10 +127,12 @@ contract SignatureVectorsTest is Test {
     }
 
     /// @notice [DF-21] Raw P-256 `r‖s`: valid signatures; high s, r or s zero or equal to N, wrong key or hash, a
-    /// key off the curve and other lengths are rejected. The precompile path and the Solidity verifier agree.
+    /// key off the curve and other lengths are rejected. At the bounds, s = N/2 is accepted and N/2 + 1 is not, and a
+    /// key with x >= p is rejected although its reduced point is on the curve. The precompile path and the Solidity
+    /// verifier agree.
     function test_p256() public view {
         P256Case[] memory cases = p256Cases(".p256");
-        assertGe(cases.length, 13);
+        assertGe(cases.length, 17);
         for (uint256 i; i < cases.length; i++) {
             P256Case memory c = cases[i];
             assertEq(this.verifyKind1(c.hash, c.public_key, c.sig), c.valid, c.name);
@@ -117,25 +143,45 @@ contract SignatureVectorsTest is Test {
             }
         }
         assertTrue(has(cases, "valid", true) && has(cases, "high_s", false));
+        assertTrue(has(cases, "s_half_n", true) && has(cases, "s_half_n_plus_1", false));
+        assertTrue(has(cases, "small_x_key_zero_hash", true) && has(cases, "key_x_plus_p", false));
     }
 
     /// @notice [EL-15] WebAuthn assertions: accepted only with UP and UV set, type `webauthn.get` and the hash as
-    /// challenge, each rule with a rejecting case; plus OpenZeppelin's further checks ([DF-21]).
+    /// challenge, each rule with a rejecting case; plus OpenZeppelin's further checks and the index bound ([DF-21]).
+    /// [DF-22] Trailing bytes or a moved client data leave a valid assertion valid. The Solidity P-256 verifier, the
+    /// SAC's path without the precompile, agrees with `P256.verify` on every assertion's digest.
     function test_webauthn() public view {
         P256Case[] memory cases = p256Cases(".webauthn");
         for (uint256 i; i < cases.length; i++) {
             P256Case memory c = cases[i];
             assertEq(this.verifyKind1(c.hash, c.public_key, c.sig), c.valid, c.name);
+            assertTrue(this.solidityAgrees(c.public_key, c.sig), c.name);
         }
         assertTrue(has(cases, "valid", true));
         assertTrue(has(cases, "no_user_present", false));
         assertTrue(has(cases, "no_user_verified", false));
         assertTrue(has(cases, "type_webauthn_create", false));
         assertTrue(has(cases, "challenge_of_other_hash", false));
+        assertTrue(has(cases, "type_index_max", false) && has(cases, "challenge_index_max", false));
+        assertTrue(has(cases, "trailing_bytes", true) && has(cases, "client_data_moved", true));
+    }
+
+    /// @notice [DF-21] Review finding M1-3-01: OpenZeppelin v5.7.0 alone accepts the `type_index_max` assertion, so
+    /// the SAC must check the indices itself (ADR-0072). Every other case gets the same verdict with or without that
+    /// check. If this fails after an OpenZeppelin upgrade, the bug is fixed upstream.
+    function test_webauthn_index_check_is_needed() public view {
+        P256Case[] memory cases = p256Cases(".webauthn");
+        for (uint256 i; i < cases.length; i++) {
+            P256Case memory c = cases[i];
+            bool wraps = keccak256(bytes(c.name)) == keccak256("type_index_max");
+            assertEq(this.verifyOpenZeppelin(c.hash, c.public_key, c.sig), wraps || c.valid, c.name);
+        }
     }
 
     /// @notice [DF-21] secp256k1 `r‖s‖v`: `ECDSA.tryRecover` recovers the signer for v 27 and 28 and fails on high s,
-    /// r or s zero, r = N, v outside {27, 28} and other lengths; a zero address never matches.
+    /// r or s zero, r or s = N, v outside {27, 28} and other lengths; at the bound, s = N/2 recovers and N/2 + 1 does
+    /// not. A zero address never matches.
     function test_secp256k1() public view {
         RecoverCase[] memory cases = abi.decode(
             vm.parseJsonTypeArray(
