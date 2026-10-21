@@ -3,12 +3,14 @@
 //! Implemented: the domain-tagged hashes, `ElectionConfig` and `config_hash`, `BlobRef` and the
 //! board entry kinds ([`encoding`], `docs/protocols/data-formats.md` §3–4 and §6, [DF-17], [DF-07],
 //! [DF-05]), the no-chain ballot signature hash ([DF-20]), and the identifiers and their strict text
-//! forms ([`ids`], data formats §5, [DF-18], [DF-19]).
+//! forms ([`ids`], data formats §5, [DF-18], [DF-19]). Stubs: the eligibility leaf and Merkle tree
+//! ([`merkle`], eligibility §3, [DF-17], [EL-10]).
 
 use std::fmt;
 
 pub mod encoding;
 pub mod ids;
+pub mod merkle;
 
 /// Errors of this crate's parsing and validation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +23,8 @@ pub enum Error {
     InvalidExternalId,
     /// Hex or UUID text in another form than the one accepted ([DF-19]).
     NonCanonicalText,
+    /// A Merkle tree without leaves ([EL-10]).
+    EmptyTree,
 }
 
 impl fmt::Display for Error {
@@ -32,6 +36,7 @@ impl fmt::Display for Error {
                 f.write_str("external ID not 1-128 printable ASCII characters")
             }
             Self::NonCanonicalText => f.write_str("not the canonical text form"),
+            Self::EmptyTree => f.write_str("Merkle tree without leaves"),
         }
     }
 }
