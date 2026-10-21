@@ -4,13 +4,15 @@
 //! board entry kinds ([`encoding`], `docs/protocols/data-formats.md` §3–4 and §6, [DF-17], [DF-07],
 //! [DF-05]), the no-chain ballot signature hash ([DF-20]), and the identifiers and their strict text
 //! forms ([`ids`], data formats §5, [DF-18], [DF-19]). Stubs: the eligibility leaf and Merkle tree
-//! ([`merkle`], eligibility §3, [DF-17], [EL-10]).
+//! ([`merkle`], eligibility §3, [DF-17], [EL-10]), signature and PoP verification ([`signature`],
+//! data formats §3.1, eligibility §1–2, [DF-21], [EL-04], [EL-05], [EL-15]).
 
 use std::fmt;
 
 pub mod encoding;
 pub mod ids;
 pub mod merkle;
+pub mod signature;
 
 /// Errors of this crate's parsing and validation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
