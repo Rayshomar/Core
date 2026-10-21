@@ -1,6 +1,6 @@
 # Smart Contracts — Design
 
-> **Status:** 📐 Designed (no contracts exist yet) · **Scope:** BBSC, SAC, PSC, DSC and their use of ERC-4337 · **Last updated:** 2026-10-19
+> **Status:** 📐 Designed (no contracts exist yet) · **Scope:** BBSC, SAC, PSC, DSC and their use of ERC-4337 · **Last updated:** 2026-10-21
 >
 > Read [docs/overview.md](../docs/overview.md) first. Protocols used here: [eligibility](../docs/protocols/eligibility.md), [ballot submission](../docs/protocols/ballot-submission.md), [key generation](../docs/protocols/key-generation.md), [threshold decryption](../docs/protocols/threshold-decryption.md), [data formats](../docs/protocols/data-formats.md). Function-level reference will live in NatSpec (`forge doc`).
 
@@ -128,7 +128,7 @@ Every function emits an event carrying everything an indexer needs, including th
 **`validateUserOp`** MUST check, in order ([ballot submission §2.2](../docs/protocols/ballot-submission.md#22-what-each-contract-must-check)):
 1. decode `signature` = `(role, kind, credential, weight, merkle_proof, sig)` and compute the leaf;
 2. Merkle proof of the leaf against `roots[target BBSC]`;
-3. `sig` over `userOpHash`: P-256 raw or WebAuthn (precompile when available, Solidity fallback), or secp256k1. A WebAuthn assertion needs the UP and UV flags, `type` `webauthn.get` and `userOpHash` as its challenge ([EL-15], [ADR-0066](../docs/adr/0066-cryptographic-building-blocks.md)). After v1: for a WebAuthn assertion, when `origins[target BBSC]` is not empty, the hash of the `clientDataJSON` origin must be in it;
+3. `sig` over `userOpHash`: P-256 raw or WebAuthn (precompile when available, Solidity fallback), or secp256k1. A WebAuthn assertion needs the UP and UV flags, `type` `webauthn.get` and `userOpHash` as its challenge ([EL-15], [ADR-0066](../docs/adr/0066-cryptographic-building-blocks.md)). Once `WebAuthn.tryDecodeAuth` succeeds, and before `WebAuthn.verify`, the SAC rejects a `typeIndex` or `challengeIndex` not below the `clientDataJSON` length, which OpenZeppelin v5.7.0's type check misses ([DF-21], [ADR-0072](../docs/adr/0072-spk-fingerprint-and-webauthn-signature-rules.md)). After v1: for a WebAuthn assertion, when `origins[target BBSC]` is not empty, the hash of the `clientDataJSON` origin must be in it;
 4. `callData` is `execute(BBSC, f(leaf, …))`, where `f` is `submitBallot` for voters, or an authority function for authorities, **with the same leaf** (authority functions take it as their first argument, [BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship));
 5. the nonce key equals `uint192(keccak256(leaf))` (2D nonces let many voters share the account).
 

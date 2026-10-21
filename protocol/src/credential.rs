@@ -58,7 +58,7 @@ impl Credential {
     /// The SPK fingerprint an authority's agent shows before DKG round 0, for comparison out of
     /// band ([KG-07]).
     ///
-    /// **Proposed** format: the first 16 bytes of `keccak256(abi.encode("rayshomar/spk-fingerprint/v1",
+    /// Format (ADR-0072): the first 16 bytes of `keccak256(abi.encode("rayshomar/spk-fingerprint/v1",
     /// uint8 kind, bytes credential))`, as 32 lowercase hex digits in eight groups of four
     /// separated by spaces, e.g. `1a2b 3c4d 5e6f 7a8b 9c0d 1e2f 3a4b 5c6d`. 128 bits, so finding
     /// another key with the same fingerprint stays out of reach (data formats §3).

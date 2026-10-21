@@ -21,7 +21,10 @@ use crate::encoding::CredentialKind;
 /// A 64-byte `sig` is raw `r‖s` over `hash` itself, accepted as `P256.verify` does (0 < r < n,
 /// 0 < s ≤ n/2, the key on the curve). Any other `sig` is a WebAuthn assertion, decoded as
 /// `WebAuthn.tryDecodeAuth` does and accepted as `WebAuthn.verify` with UV required does, with
-/// `hash` as the challenge ([EL-15]).
+/// `hash` as the challenge ([EL-15]) and both indices below the client data length.
+///
+/// The bytes of an assertion are not unique: trailing bytes or a moved field leave it valid, so
+/// nothing may be keyed on `sig` ([DF-22]).
 pub fn verify_p256(hash: B256, public_key: &[u8], sig: &[u8]) -> bool {
     let Some(key) = p256_key(public_key) else {
         return false;
@@ -108,7 +111,9 @@ impl<'a> WebAuthnAuth<'a> {
     }
 
     /// Whether the client data holds `expected` at `index`, read at that index as `WebAuthn.sol`
-    /// does rather than parsed as JSON.
+    /// does rather than parsed as JSON. An index at or past the end never matches, so the type
+    /// index that wraps around 2²⁵⁶ in `WebAuthn.sol` is rejected, as the SAC's own check does
+    /// ([DF-21], ADR-0072).
     fn client_data_has(&self, index: U256, expected: &[u8]) -> bool {
         usize::try_from(index)
             .ok()
