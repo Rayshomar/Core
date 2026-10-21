@@ -2,6 +2,7 @@
 src = "src"
 out = "out"
 libs = ["lib"]
+remappings = ["@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/"]
 solc_version = "0.8.37"
 # The encoding vectors shared with the Rust tests (script/encoding-vectors.sh).
 fs_permissions = [{ access = "read", path = "../test-vectors" }]
