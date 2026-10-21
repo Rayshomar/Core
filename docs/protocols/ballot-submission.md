@@ -164,7 +164,7 @@ When the ballot came through Core-API's bundler endpoint, step 3 already ran bef
 
 ## 7. No-chain mode
 For development and tests only ([BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)).
-- The voter's client sends `ct` with an SSK signature over `keccak256(abi.encode(bytes metadata, bytes32 payload_hash))` ([ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md)) and their Merkle proof to Core-API.
+- The voter's client sends `ct` with an SSK signature over `keccak256(abi.encode(bytes metadata, bytes32 payload_hash))` ([ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md); untagged by exception, [data formats §3](data-formats.md#3-hashing-and-domain-separation), [DF-20]) and their Merkle proof to Core-API.
 - Core-API performs the SAC + BBSC checks itself, verifies the proof, and appends an entry to the DB board ([data formats §6](data-formats.md#6-no-chain-board-entries)).
 - Authorities' DKG messages and partials, and verifiers' attestations, carry their own signatures, which Core-API checks and stores ([DF-13]). Core-API serves the whole log, so clients verify it themselves ([DF-14]), and marks the election as a test election ([DF-15]).
 - Core-API returns a signed receipt: entry sequence number, entry hash and board head hash.

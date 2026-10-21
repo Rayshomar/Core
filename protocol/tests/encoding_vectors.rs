@@ -6,7 +6,7 @@ use std::str::FromStr;
 use protocol::encoding::{
     Address, B256, BlobRef, Deadlines, ElectionConfig, FixedBytes, Party, U256, VerifierPolicy,
     WasmDigest, ballot_metadata, board_entry_hash, board_id, config_hash, election_ref,
-    receipt_hash, reg_msg, session_id,
+    no_chain_ballot_signature_hash, receipt_hash, reg_msg, session_id,
 };
 use serde_json::Value;
 
@@ -39,6 +39,14 @@ fn uint(v: &Value) -> u64 {
     v.as_u64().expect("unsigned integer")
 }
 
+/// A `uint256`: a JSON number, or a decimal string above 2⁶⁴ − 1.
+fn u256(v: &Value) -> U256 {
+    match v.as_str() {
+        Some(s) => U256::from_str_radix(s, 10).expect("decimal"),
+        None => U256::from(uint(v)),
+    }
+}
+
 fn string(v: &Value) -> String {
     v.as_str().expect("string").to_owned()
 }
@@ -67,8 +75,28 @@ fn reg_msg_of(c: &Value) -> B256 {
     )
 }
 
-/// [DF-17] `reg_msg` for credential kinds 1–3, empty, 128-character and UTF-8 external IDs, and
-/// the pair that collides under the old packed form.
+fn ballot_metadata_of(c: &Value) -> Vec<u8> {
+    ballot_metadata(
+        u256(&c["chain_id"]),
+        address(&c["bbsc"]),
+        b256(&c["eligibility_leaf"]),
+    )
+}
+
+fn session_id_of(c: &Value) -> B256 {
+    session_id(u256(&c["chain_id"]), address(&c["bbsc"]))
+}
+
+fn election_ref_of(c: &Value) -> B256 {
+    election_ref(
+        b256(&c["core_instance_id"]),
+        b16(&c["election_id"]),
+        uint(&c["attempt_no"]) as u32,
+    )
+}
+
+/// [DF-17] `reg_msg` for credential kinds 1–3, empty, 128-character and UTF-8 external IDs, the
+/// pair that collides under the old packed form, single-field variations and `attempt_no` = 2³² − 1.
 #[test]
 fn reg_msg_matches_foundry_vectors() {
     for c in cases("reg_msg") {
@@ -88,32 +116,103 @@ fn reg_msg_packed_collision_pair_differs() {
     assert_ne!(reg_msg_of(&pair[0]), reg_msg_of(&pair[1]));
 }
 
-/// [DF-17] Ballot metadata bytes, on chain and in no-chain mode.
+/// [DF-17] Ballot metadata bytes, on chain, in no-chain mode, single-field variations and
+/// `chain_id` = 2⁶⁴.
 #[test]
 fn ballot_metadata_matches_foundry_vectors() {
     for c in cases("ballot_metadata") {
-        let got = ballot_metadata(
-            U256::from(uint(&c["chain_id"])),
-            address(&c["bbsc"]),
-            b256(&c["eligibility_leaf"]),
+        assert_eq!(
+            ballot_metadata_of(&c),
+            bytes(&c["encoded"]),
+            "{}",
+            c["name"]
         );
-        assert_eq!(got, bytes(&c["encoded"]), "{}", c["name"]);
     }
 }
 
-/// [DF-17] `session_id`, on chain and in no-chain mode.
+/// [DF-17] `session_id`, on chain, in no-chain mode, single-field variations and `chain_id` = 2⁶⁴.
 #[test]
 fn session_id_matches_foundry_vectors() {
     for c in cases("session_id") {
-        let got = session_id(U256::from(uint(&c["chain_id"])), address(&c["bbsc"]));
-        assert_eq!(got, b256(&c["hash"]), "{}", c["name"]);
+        assert_eq!(session_id_of(&c), b256(&c["hash"]), "{}", c["name"]);
     }
 }
 
-/// [DF-17] No-chain board entry hashes, kinds 1 and 9, empty and non-empty payload.
+/// [DF-17] [EL-04] [SM-03] Every single-field variation differs from its base case in exactly the
+/// named field, and its encoding differs: no binding field is dropped or truncated.
+#[test]
+fn single_field_variations_differ() {
+    type Encode = fn(&Value) -> Vec<u8>;
+    let sections: [(&str, Encode, &[&str]); 4] = [
+        (
+            "reg_msg",
+            |c| reg_msg_of(c).to_vec(),
+            &[
+                "attempt_no",
+                "core_instance_id",
+                "credential",
+                "election_id",
+                "external_id",
+                "kind",
+            ],
+        ),
+        (
+            "ballot_metadata",
+            ballot_metadata_of,
+            &["bbsc", "chain_id", "eligibility_leaf"],
+        ),
+        (
+            "session_id",
+            |c| session_id_of(c).to_vec(),
+            &["bbsc", "chain_id"],
+        ),
+        (
+            "election_ref",
+            |c| election_ref_of(c).to_vec(),
+            &["attempt_no"],
+        ),
+    ];
+    const OUTPUTS: [&str; 6] = [
+        "name",
+        "encoded",
+        "hash",
+        "packed_hash",
+        "differs_from",
+        "field",
+    ];
+    for (section, encode, fields) in sections {
+        let all = cases(section);
+        let mut varied = Vec::new();
+        for c in all.iter().filter(|c| c.get("differs_from").is_some()) {
+            let base = all
+                .iter()
+                .find(|b| b["name"] == c["differs_from"])
+                .expect("base case");
+            let field = c["field"].as_str().expect("field");
+            let inputs = |v: &Value| {
+                let mut m = v.as_object().expect("object").clone();
+                m.retain(|k, _| !OUTPUTS.contains(&k.as_str()));
+                m
+            };
+            let (mut a, mut b) = (inputs(c), inputs(base));
+            assert_ne!(a.remove(field), b.remove(field), "{section} {}", c["name"]);
+            assert_eq!(a, b, "{section} {}: more than {field} differs", c["name"]);
+            assert_ne!(encode(c), encode(base), "{section} {}", c["name"]);
+            varied.push(field);
+        }
+        varied.sort();
+        assert_eq!(varied, fields, "{section}");
+    }
+}
+
+/// [DF-17] No-chain board entry hashes, kinds 1 and 9, empty and non-empty payload, and `seq` and
+/// `timestamp` = 2⁶⁴ − 1.
 #[test]
 fn board_entry_hash_matches_foundry_vectors() {
-    for c in cases("board_entry") {
+    for c in cases("board_entry")
+        .into_iter()
+        .chain(cases("board_entry_bounds"))
+    {
         let got = board_entry_hash(
             uint(&c["seq"]),
             b256(&c["prev_hash"]),
@@ -138,15 +237,19 @@ fn receipt_hash_matches_foundry_vectors() {
     }
 }
 
-/// [DF-17] Election reference.
+/// [DF-17] Election reference, with `attempt_no` = 2³² − 1.
 #[test]
 fn election_ref_matches_foundry_vectors() {
     for c in cases("election_ref") {
-        let got = election_ref(
-            b256(&c["core_instance_id"]),
-            b16(&c["election_id"]),
-            uint(&c["attempt_no"]) as u32,
-        );
+        assert_eq!(election_ref_of(&c), b256(&c["hash"]), "{}", c["name"]);
+    }
+}
+
+/// [DF-20] The no-chain ballot signature hash over the no-chain metadata bytes.
+#[test]
+fn no_chain_ballot_signature_hash_matches_foundry_vectors() {
+    for c in cases("no_chain_ballot_signature") {
+        let got = no_chain_ballot_signature_hash(&bytes(&c["metadata"]), b256(&c["payload_hash"]));
         assert_eq!(got, b256(&c["hash"]), "{}", c["name"]);
     }
 }
@@ -164,7 +267,8 @@ fn board_id_matches_foundry_vectors() {
     }
 }
 
-/// [DF-05] BlobRef accepts the referenced bytes only: a flipped bit or a wrong length is rejected.
+/// [DF-05] BlobRef accepts the referenced bytes only: a flipped bit, a wrong length, or matching
+/// bytes against a wrong `size` are rejected.
 #[test]
 fn blob_ref_check_matches_foundry_vectors() {
     for c in cases("blob_ref") {

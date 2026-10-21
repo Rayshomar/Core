@@ -1,6 +1,6 @@
 # ADR-0064: Adopt the development conventions and the contract toolchain
 
-- **Status:** Accepted
+- **Status:** Accepted · Amended by [ADR-0070](0070-external-id-format-and-untagged-no-chain-signature-hash.md) (external IDs are 1–128 printable ASCII bytes)
 - **Date:** 2026-10-16
 - **Deciders:** Rayshomar-Core maintainers
 - **Refines:** [BA-01](Base_Architecture.md#ba-01-decision-records-and-documentation) point 4 (the requirement-ID coverage check is adopted); [BA-13](Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship) follow-up "Solidity and EntryPoint versions" (Solidity is chosen; the EntryPoint version follows a rule applied after the #25 research)
