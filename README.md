@@ -34,6 +34,7 @@ wasm/        client-side WebAssembly modules: signing, dkg, encryption, decrypti
 contracts/   Solidity smart contracts (Foundry)
 db/          PostgreSQL dev stack, schema and migrations
 scripts/     repository tooling (requirement-ID check)
+research/    standalone experiments outside the workspace (tally-determinism: FEAS-03 harness)
 ```
 
 ## Quick start (development)

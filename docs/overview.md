@@ -1,6 +1,6 @@
 # Rayshomar-Core — Overview
 
-> **Status:** 📐 Designed (implementation starting; `src/` holds a Core-API skeleton) · **Scope:** the whole repository · **Last updated:** 2026-10-19
+> **Status:** 📐 Designed (implementation starting; `src/` holds a Core-API skeleton) · **Scope:** the whole repository · **Last updated:** 2026-10-20
 >
 > Status legend used across all docs, describing what is merged on `main`: ✅ Implemented · 🚧 Partly implemented · 📐 Designed (or `📐 since ADR-NNNN`: built code no longer matches) · ❓ Open question. Ideas that are not yet confirmed are labelled **Proposed**.
 
@@ -405,6 +405,7 @@ The full model, with threats, mitigations and known limits, is in [security-mode
 | **EvK** | Evaluation Key. The public TFHE `ServerKey` (bootstrapping and key-switching keys) needed to compute on ciphertexts, e.g. for sanitization and the tally. Large; stored off chain with its hash on the BBSC. |
 | **EVM** | Ethereum Virtual Machine. Rayshomar's contracts target any EVM chain (L1, L2 or permissioned). |
 | **FHE** | Fully Homomorphic Encryption. Encryption that allows computing on encrypted data. |
+| **FFT** | Fast Fourier Transform. TFHE-rs computes each PBS with floating-point FFTs; their plan and SIMD kernels affect the bytes of the result ([ADR-0071](adr/0071-canonical-tally-computation.md)). |
 | **HPKE** | Hybrid Public Key Encryption (RFC 9180). Encrypts a message to a recipient's public key; used for DKG point-to-point payloads and registration tokens ([data formats §7](protocols/data-formats.md#7-encryption-to-a-party-and-sealed-secrets)). |
 | **HSM / KMS** | Hardware Security Module / Key Management Service. Candidate places to keep Core's operator keys and KEK. |
 | **IRV / STV** | Instant-Runoff Voting / Single Transferable Vote. Ranked methods with elimination rounds (deferred after v1, [BA-05](adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width)). |
@@ -417,6 +418,7 @@ The full model, with threats, mitigations and known limits, is in [security-mode
 | **PoP** | Proof of Possession. A signature proving the registrant controls the SSK behind the SPK they register. |
 | **PSC** | Paymaster Smart Contract. The ERC-4337 paymaster that sponsors ballot fees. |
 | **SAC** | Smart Account Contract. The ERC-4337 account that a batch of aided voters submit through. |
+| **SIMD** | Single Instruction, Multiple Data. CPU vector instructions such as AVX2 and AVX-512, which TFHE-rs uses when the CPU has them. |
 | **SPK** | Signing Public Key. A voter's or authority's public signing key, registered with Core and committed in the Merkle tree. |
 | **SRI** | Subresource Integrity. A browser check that a loaded script or WASM file has an expected hash. |
 | **SSK** | Signing Secret Key. The secret half of the signing key pair; it never leaves the participant's device or authenticator. |
@@ -425,6 +427,7 @@ The full model, with threats, mitigations and known limits, is in [security-mode
 | **UserOp** | User Operation. The ERC-4337 transaction-like object signed by an account owner and relayed by bundlers. |
 | **WASM** | WebAssembly. The format the client modules are compiled to. |
 | **WebAuthn / PRF** | The browser standard behind passkeys (P-256 keys held by an authenticator) / its extension that derives a secret from a passkey, proposed for unlocking stored secrets. |
+| **x86-64-v2-AES** | An x86-64 CPU level, as Proxmox VE names the CPU model: x86-64-v2 (SSE3, SSSE3, SSE4.1, SSE4.2, POPCNT, CX16) plus AES-NI, without AVX. The platform Core-API ships on, and today the only one on which the cipher tally is expected to be bit-identical ([ballot types §1.6](protocols/ballot-types.md#16-tally-platforms)). |
 | **ZKP / ZK-PoK** | Zero-Knowledge Proof / ZK Proof of Knowledge. Here mainly TFHE's proof that a compact ciphertext list is well-formed and bound to given metadata. |
 
 ### 12.2 Standards and curves
