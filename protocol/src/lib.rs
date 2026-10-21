@@ -7,11 +7,16 @@
 //! ([`credential`], eligibility §1, [KG-07]), the eligibility leaf, the Merkle tree and eligibility
 //! proofs ([`merkle`], eligibility §3, [DF-17], [EL-10]), and signature and PoP verification
 //! ([`signature`], data formats §3.1, eligibility §1–2, [DF-21], [EL-04], [EL-05], [EL-15]).
+//!
+//! Interface only, pending #23: TFHE parameters, safe (de)serialization and ballot proof
+//! verification (`fhe`, feature `client`, data formats §2).
 
 use std::fmt;
 
 pub mod credential;
 pub mod encoding;
+#[cfg(feature = "client")]
+pub mod fhe;
 pub mod ids;
 pub mod merkle;
 pub mod signature;
