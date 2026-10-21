@@ -6,7 +6,8 @@ How to build and test the contracts. **Design:** [Design.md](Design.md). **Funct
 
 ## Requirements
 - [Foundry](https://book.getfoundry.sh/) (`forge`, `cast`, `anvil`)
-- `lib/forge-std` is committed in the repository (it is not a submodule), so no extra step is needed.
+- `lib/forge-std` and `lib/openzeppelin-contracts` are committed in the repository (they are not submodules), so no extra step is needed.
+- OpenZeppelin Contracts **v5.7.0** (`cab19933c33c2ad1d4c7a84864a3601dddfd16f3`): only its `contracts/` sources, `LICENSE` and `README.md`, imported as `@openzeppelin/contracts/...`. To upgrade, replace those files from the new release tag and update `foundry.lock`.
 
 ## Commands
 ```bash
@@ -17,6 +18,7 @@ forge snapshot              # gas snapshots
 forge doc                   # generate reference docs from NatSpec
 anvil                       # local chain for development and end-to-end tests
 script/encoding-vectors.sh ../test-vectors/encodings.json   # regenerate the encoding vectors (needs cast, jq)
+# Merkle vectors (test/MerkleVectors.t.sol): regenerate with Node, see ../test-vectors/generate/merkle/README.md
 ```
 
 ## Layout
@@ -24,5 +26,5 @@ script/encoding-vectors.sh ../test-vectors/encodings.json   # regenerate the enc
 src/       contracts
 test/      forge tests
 script/    deployment scripts, encoding-vector generator
-lib/       dependencies (forge-std, vendored)
+lib/       dependencies (forge-std, openzeppelin-contracts, vendored)
 ```

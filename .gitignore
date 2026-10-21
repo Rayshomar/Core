@@ -7,3 +7,4 @@ graphify-out/
 __pycache__/
 # Raw tally-determinism reports; only results/SUMMARY.md is tracked
 /research/tally-determinism/results/*/
+node_modules/

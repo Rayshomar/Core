@@ -1,0 +1,13 @@
+{
+  "name": "rayshomar-merkle-vectors",
+  "private": true,
+  "description": "Generates test-vectors/merkle.json with OpenZeppelin's StandardMerkleTree",
+  "type": "module",
+  "scripts": {
+    "generate": "node generate.mjs ../../merkle.json"
+  },
+  "dependencies": {
+    "@metamask/abi-utils": "2.0.4",
+    "@openzeppelin/merkle-tree": "1.0.8"
+  }
+}
