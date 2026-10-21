@@ -1,6 +1,6 @@
 # Eligibility and Credentials
 
-> **Status:** 📐 Designed · **Scope:** who may submit to a BBSC, and how that is proven on chain · **Last updated:** 2026-10-19
+> **Status:** 📐 Designed · **Scope:** who may submit to a BBSC, and how that is proven on chain · **Last updated:** 2026-10-21
 >
 > Decisions: [BA-02 P1](../adr/Base_Architecture.md#ba-02-design-principles) (no PII), [BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent) (authorities register with tokens), [BA-12](../adr/Base_Architecture.md#ba-12-signature-schemes) (signature schemes), [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility) (tokens, replacement, statistics, token-only, attempt-bound registration), [BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle) (authority exclusion, register early, mapping retention), [ADR-0065](../adr/0065-canonical-encodings.md) (replacement and statistics formats), [ADR-0066](../adr/0066-cryptographic-building-blocks.md) (WebAuthn assertions, token encryption), [ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md) (scheduled start), [ADR-0068](../adr/0068-v1-scope-archive-and-retention.md) (v1 deferrals), [ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md) (typed `reg_msg` and replacement encodings). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `EL-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
@@ -70,6 +70,8 @@ reg_msg = keccak256( abi.encode( "rayshomar/register/v1",
 | P-256 SPK | ECDSA-P256 signature over `reg_msg`, raw or a WebAuthn assertion with `reg_msg` as the challenge |
 | secp256k1 SPK | Signature over `reg_msg` that `ecrecover`s to the credential address |
 | EOA | EIP-191 `personal_sign` of `reg_msg` by the wallet |
+
+The signature encodings and the exact accept rules are in [data formats §3.1](data-formats.md#31-signature-encodings) ([DF-21]).
 
 - **[EL-05]** Core-API MUST verify the PoP before storing a credential.
 - A participant MAY replace their credential while the attempt is in `Ready`. **[EL-06]** Once a credential is registered, Core-API MUST accept a replacement only with either a signature by the currently registered credential over the new `reg_msg`, or a fresh one-time token. The Interface's bearer token alone can register a first credential but cannot replace one ([BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility)). **[EL-13]** The signature MUST be over `keccak256(abi.encode("rayshomar/replace/v1", bytes32 reg_msg_new))`, made the same way as the PoP for the old credential's kind ([ADR-0065](../adr/0065-canonical-encodings.md), encoding [ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md)). `reg_msg_new` includes the attempt number, so the authorization cannot be replayed in another attempt. The last valid registration wins.

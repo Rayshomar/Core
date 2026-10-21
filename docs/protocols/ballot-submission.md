@@ -1,6 +1,6 @@
 # Ballot Submission
 
-> **Status:** 📐 Designed · **Scope:** from an encrypted ballot on the voter's device to a verified ballot on the bulletin board · **Last updated:** 2026-10-19
+> **Status:** 📐 Designed · **Scope:** from an encrypted ballot on the voter's device to a verified ballot on the bulletin board · **Last updated:** 2026-10-21
 >
 > Decisions: [BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability) (storage, ballots on chain), [BA-12](../adr/Base_Architecture.md#ba-12-signature-schemes) (signatures), [BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship) (sponsorship), [BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap) (re-voting and its limits, rejections, ballot cap, verification order, write-once statuses), [BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability) (bundlers, [client obligations](client-obligations.md)), [BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations) (stated limits), [ADR-0066](../adr/0066-cryptographic-building-blocks.md) (WebAuthn assertions), [ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md) (no-chain board, `verification_timeout`), [ADR-0068](../adr/0068-v1-scope-archive-and-retention.md) (v1 deferrals), [ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md) (typed metadata, board ID, no-chain signature). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `BS-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
@@ -69,7 +69,7 @@ sequenceDiagram
 | `sender` | The SAC assigned to this voter's batch |
 | `nonce` | `EntryPoint.getNonce(SAC, key)` with `key = uint192(keccak256(leaf))`. This 2D nonce lets many voters share one SAC without colliding. |
 | `callData` | `SAC.execute(BBSC, submitBallot(leaf, ballot_data))` |
-| `signature` | `abi.encode(role, kind, credential, weight, merkle_proof, sig)`; `sig` is raw ECDSA-P256, a WebAuthn assertion, or a secp256k1 signature over `userOpHash` |
+| `signature` | `abi.encode(role, kind, credential, weight, merkle_proof, sig)`; `sig` is raw ECDSA-P256, a WebAuthn assertion, or a secp256k1 signature over `userOpHash`, encoded as in [data formats §3.1](data-formats.md#31-signature-encodings) ([DF-21]) |
 | `paymasterAndData` | The PSC address plus its parameters |
 
 `ballot_data` is always the full serialized `ct`: in calldata (also when the election's strategy is `offchain`) or in contract storage. Ballots never go to IPFS, so every party sees the same ballots ([BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability)).

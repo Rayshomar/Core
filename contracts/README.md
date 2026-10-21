@@ -18,6 +18,7 @@ forge snapshot              # gas snapshots
 forge doc                   # generate reference docs from NatSpec
 anvil                       # local chain for development and end-to-end tests
 script/encoding-vectors.sh ../test-vectors/encodings.json   # regenerate the encoding vectors (needs cast, jq)
+script/signature-vectors.sh   # regenerate ../test-vectors/signatures.json (needs forge, jq); deterministic, so git diff stays empty
 # Merkle vectors (test/MerkleVectors.t.sol): regenerate with Node, see ../test-vectors/generate/merkle/README.md
 ```
 

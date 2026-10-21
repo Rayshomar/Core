@@ -1,6 +1,6 @@
 # Data Formats
 
-> **Status:** 🚧 Partly implemented · **Scope:** serialization, hashing, identifiers and large-data references used across all parts · **Last updated:** 2026-10-20
+> **Status:** 🚧 Partly implemented · **Scope:** serialization, hashing, identifiers and large-data references used across all parts · **Last updated:** 2026-10-21
 >
 > Decisions: [BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust) (no-chain board), [BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability) (storage strategies, IPFS, ballots on chain, pinning and archive), [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility) (registration message), [BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest) (release manifest), [ADR-0064](../adr/0064-development-conventions-and-toolchain.md) (identifiers), [ADR-0065](../adr/0065-canonical-encodings.md) (canonical encodings), [ADR-0066](../adr/0066-cryptographic-building-blocks.md) (HPKE, sealed secrets, release manifest), [ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md) (no-chain board), [ADR-0068](../adr/0068-v1-scope-archive-and-retention.md) (archive format, deferrals), [ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md) (encoding of the tagged hashes), [ADR-0070](../adr/0070-external-id-format-and-untagged-no-chain-signature-hash.md) (external IDs, the untagged no-chain ballot signature hash). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `DF-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
@@ -72,6 +72,23 @@ Payload hashes are always taken over the exact serialized bytes (`payload_hash =
 - **[DF-07]** `config_hash` MUST be `keccak256(abi.encode("rayshomar/config/v1", config, parties, t))`, over the `ElectionConfig`, the ordered party list and the threshold *t*. It MUST NOT cover the eligibility root or the leaf list ([BA-21](../adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters) point 6).
 
 Ballot parameters ([ballot types §1](ballot-types.md#1-the-ballot-type-framework)) and registration statistics ([eligibility §3](eligibility.md#3-the-eligibility-tree-state-starting)) are ABI-encoded structs as well, hashed as payloads.
+
+### 3.1 Signature encodings
+
+> **Status:** 📐 Designed, confirmed by the owner: encodings and verdicts follow the vendored OpenZeppelin Contracts v5.7.0, so the SAC calls its libraries directly ([ADR-0066](../adr/0066-cryptographic-building-blocks.md) point 1, [BA-12](../adr/Base_Architecture.md#ba-12-signature-schemes)). Pinned by the Foundry vectors in `test-vectors/signatures.json`, checked with those libraries; the Rust implementation is #22.
+
+A credential signs a 32-byte hash: `reg_msg` for a PoP, the replacement hash of [EL-13], `userOpHash` for a UserOp, or the no-chain ballot signature hash ([DF-20]). The credential kinds are those of [eligibility §1](eligibility.md#1-credentials).
+
+| Kind | `sig` | Accepted when (OpenZeppelin) |
+|---|---|---|
+| `1` raw | `r‖s`, exactly 64 bytes, an ECDSA-P256 signature with the hash itself as the digest (no further hashing) | `P256.verify(hash, r, s, x, y)`: 0 < r < n, 0 < s ≤ n/2 (high *s* rejected), the key on the curve |
+| `1` WebAuthn | Any other length: `abi.encode(r, s, challengeIndex, typeIndex, authenticatorData, clientDataJSON)`, the fields of `WebAuthn.WebAuthnAuth` encoded as a tuple, as `WebAuthn.tryDecodeAuth` reads them (that is `abi.encode(auth)` without its leading offset word) | `tryDecodeAuth` succeeds and `WebAuthn.verify(abi.encodePacked(hash), auth, x, y)` with UV required: [EL-15], plus authenticator data of at least 37 bytes, the BS flag only with BE, `"type":"webauthn.get"` at `typeIndex` and `"challenge":"<base64url(hash), unpadded>"` at `challengeIndex` of the client data, and the `P256.verify` rules over `sha256(authenticatorData ‖ sha256(clientDataJSON))` |
+| `2` | `r‖s‖v`, exactly 65 bytes, `v` ∈ {27, 28}, over the hash itself | `ECDSA.tryRecover(hash, sig)` returns the credential address without error (s ≤ n/2, `ecrecover` succeeds) |
+| `3` (PoP and replacement only) | `r‖s‖v` as kind 2, over the EIP-191 hash `keccak256("\x19Ethereum Signed Message:\n32" ‖ hash)` (`personal_sign` of the 32 bytes) | `ECDSA.tryRecover(MessageHashUtils.toEthSignedMessageHash(hash), sig)` returns the credential address without error |
+
+A kind-1 `sig` of 64 bytes is raw and any other is a WebAuthn assertion; an encoded assertion is always longer (eight 32-byte words before its data). A credential of another length than eligibility §1 gives is rejected.
+
+- **[DF-21]** Signatures by credentials MUST be encoded, and MUST be accepted exactly when, as in the table above, in Core-API, `rayshomar-cli` and the SAC.
 
 ## 4. Large data and blob references
 
