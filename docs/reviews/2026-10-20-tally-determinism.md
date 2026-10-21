@@ -2,7 +2,7 @@
 
 > **Status:** Research report · **Scope:** [review FEAS-03](2026-10-11-security-ux-review.md#feas-03-tally-recomputation-must-be-bit-exact), answered from the 125 runs of the #81 harness [`research/tally-determinism/`](../../research/tally-determinism/README.md) on the issue branch of #21 at `f5f46ad`; timings for [FEAS-04](2026-10-11-security-ux-review.md#feas-04-verification-cost-is-multiplied-across-parties) · **Date:** 2026-10-20
 >
-> Terms and abbreviations: [overview §12](../overview.md#12-notation-and-glossary). Requirement: [BT-06](../protocols/ballot-types.md#1-the-ballot-type-framework). This report states evidence and proposes; the decision it proposes is [ADR-0070](../adr/0070-canonical-tally-computation.md) (**Proposed**). Confidence levels are those of the [2026-10-11 review §1](2026-10-11-security-ux-review.md#1-how-to-read-this-report).
+> Terms and abbreviations: [overview §12](../overview.md#12-notation-and-glossary). Requirement: [BT-06](../protocols/ballot-types.md#1-the-ballot-type-framework). This report states evidence and proposes; the decision taken on it is [ADR-0071](../adr/0071-canonical-tally-computation.md), which also pins the platform to x86-64-v2-AES. Confidence levels are those of the [2026-10-11 review §1](2026-10-11-security-ux-review.md#1-how-to-read-this-report).
 
 ---
 
@@ -42,13 +42,13 @@ FEAS-03 option 1 (a canonical computation, checked by CI) is therefore feasible.
 | Machine | CPU | SIMD (pulp level, FFT kernels) | Logical CPUs | OS | Builds (runs) |
 |---|---|---|---|---|---|
 | `i7-10510u` (laptop) | Intel Core i7-10510U @ 1.80 GHz (Comet Lake, 4 cores / 8 threads; AVX2, FMA, no AVX-512) | `x86-v3`, AVX2 + FMA; scalar in `cap-scalar-dif4` | 8 | Linux 6.18.57-2-lts | `default` (41), `dif4` (38), `cap-scalar-dif4` (8), `fft-trace` (30) |
-| `ci-runner-8` (CI job [733](https://gitlab.raygostaran.ir/rayshomar/core/-/jobs/733)) | `QEMU Virtual CPU version 2.5+` (SSE4.2, no AVX, no FMA; host CPU unknown) | none, scalar in both builds | 8 | Linux 7.0.0-34-generic | `dif4` (4), `cap-scalar-dif4` (4) |
+| `ci-runner-8` (CI job [733](https://gitlab.raygostaran.ir/rayshomar/core/-/jobs/733)) | `QEMU Virtual CPU version 2.5+`: a VM with the CPU model x86-64-v2-AES (SSSE3, SSE4.1, SSE4.2, POPCNT, CX16, AES; no AVX, no FMA; host CPU unknown) | none, scalar in both builds | 8 | Linux 7.0.0-34-generic | `dif4` (4), `cap-scalar-dif4` (4) |
 
-Every run used tfhe 1.8.1, tfhe-fft 0.10.1, tfhe-ntt 0.7.1, tfhe-zk-pok 0.9.0, pulp 0.22.2, rayon 1.12.0, rustc 1.99.0 (`b940084d7`, LLVM 23.1.1), target `x86_64-unknown-linux-gnu`, `opt-level=3`, no `RUSTFLAGS` (compile-time target features `fxsr,sse,sse2`), crate features `avx512` (+ `force-fft-dif4` where named). The full CPU flags and environment are in each report's `environment`; the table per build is in [SUMMARY.md](../../research/tally-determinism/results/SUMMARY.md#machines-and-builds).
+Every run used tfhe 1.8.1, tfhe-fft 0.10.1, tfhe-ntt 0.7.1, tfhe-zk-pok 0.9.0, pulp 0.22.2, rayon 1.12.0, rustc 1.99.0 (`b940084d7`, LLVM 23.1.1), target `x86_64-unknown-linux-gnu`, `opt-level=3`, no `RUSTFLAGS` (compile-time target features `fxsr,sse,sse2`), crate features `avx512` (+ `force-fft-dif4` where named). The full CPU flags and environment were recorded in each report's `environment`; the table per build is in [SUMMARY.md](../../research/tally-determinism/results/SUMMARY.md#machines-and-builds). Only the summary is kept in the repository; the raw reports are in its history ([harness README](../../research/tally-determinism/README.md#runbook)).
 
 ## 5. Results per variable
 
-Raw comparisons: [SUMMARY.md](../../research/tally-determinism/results/SUMMARY.md), reports in [`results/`](../../research/tally-determinism/results/).
+Raw comparisons: [SUMMARY.md](../../research/tally-determinism/results/SUMMARY.md).
 
 ### 5.1 Inputs
 
@@ -56,7 +56,7 @@ Keys, CRS and the 32 ballots have identical digests in every run with the same P
 
 ### 5.2 FFT plan
 
-TFHE-rs 1.8.1 picks its 64-bit FFT plan once per process by timing candidates (`Method::Measure(10 ms)`). The decompressed server key holds the bootstrapping keys in the Fourier domain of that plan. In the [trace](../../research/tally-determinism/results/i7-10510u/fft-trace/) (classic, 20 processes), 17 picked `Dif4/1024` and 3 `Dif8/512`, and the `server_key` and `expanded` digests follow the plan exactly ([README](../../research/tally-determinism/README.md#fft-plan)). The `default` build therefore disagrees with itself between processes ([repeat](../../research/tally-determinism/results/SUMMARY.md#repeat): classic sequential and tree rows). With the plan pinned (`dif4`, `cap-scalar-dif4`), every repetition with classic PBS agrees.
+TFHE-rs 1.8.1 picks its 64-bit FFT plan once per process by timing candidates (`Method::Measure(10 ms)`). The decompressed server key holds the bootstrapping keys in the Fourier domain of that plan. In the trace (`i7-10510u/fft-trace` in [SUMMARY.md](../../research/tally-determinism/results/SUMMARY.md#machines-and-builds), classic, 20 processes), 17 picked `Dif4/1024` and 3 `Dif8/512`, and the `server_key` and `expanded` digests follow the plan exactly ([README](../../research/tally-determinism/README.md#fft-plan)). The `default` build therefore disagrees with itself between processes ([repeat](../../research/tally-determinism/results/SUMMARY.md#repeat): classic sequential and tree rows). With the plan pinned (`dif4`, `cap-scalar-dif4`), every repetition with classic PBS agrees.
 
 ### 5.3 SIMD kernels and machine
 
@@ -103,7 +103,7 @@ With the plan pinned, every repetition of every classic cell and of multi-bit wi
 | C6 | The same holds on aarch64 with scalar kernels, and among AVX2 + FMA CPUs with the AVX2 kernels. | Speculative: no evidence yet |
 | C7 | Keys, CRS and seeded encryption are bit-exact across machines. | Confirmed (two machines) |
 
-**Answer to FEAS-03.** Option 1 is feasible: specify one canonical computation and check it in CI across CPU types. Options 2 and 3 are not needed on the evidence so far; they remain the fallback if a CPU class that must be supported cannot reproduce the reference bytes. [ADR-0070](../adr/0070-canonical-tally-computation.md) proposes the computation and leaves that fallback to the owner.
+**Answer to FEAS-03.** Option 1 is feasible: specify one canonical computation and check it in CI across CPU types. Options 2 and 3 are not needed on the evidence so far; they remain the fallback if a CPU class that must be supported cannot reproduce the reference bytes. [ADR-0071](../adr/0071-canonical-tally-computation.md) adopts the computation, expects it to match only on listed platforms (x86-64-v2-AES today) and leaves that fallback to the owner.
 
 ## 7. Limitations
 
