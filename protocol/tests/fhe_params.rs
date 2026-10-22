@@ -12,7 +12,6 @@ use tfhe::{CompactPublicKey, ServerKey};
 /// `tfhe_params` (key generation §1): the identifier recorded on the BBSC is stable and maps back
 /// to the same parameter set.
 #[test]
-#[ignore = "pending #23"]
 fn tfhe_params_identifier_is_stable() {
     assert_eq!(
         TfheParams::V1.id(),
@@ -23,7 +22,6 @@ fn tfhe_params_identifier_is_stable() {
 
 /// `tfhe_params`: an identifier this build does not know is refused, including near misses.
 #[test]
-#[ignore = "pending #23"]
 fn unknown_tfhe_params_are_refused() {
     for id in [
         "",
@@ -40,7 +38,6 @@ fn unknown_tfhe_params_are_refused() {
 /// `crs_max_bits` covers every block of the shape: an `FheBool` takes one block and a `Uint(b)`
 /// takes b / 2 blocks of 2 message bits (ballot types §1, [BT-03]).
 #[test]
-#[ignore = "pending #23"]
 fn crs_max_bits_covers_the_shape() {
     let cases = [
         (vec![EntryKind::Bool], 2),
@@ -60,7 +57,6 @@ fn crs_max_bits_covers_the_shape() {
 
 /// Ballot types §1: integer entries are whole blocks, and a ballot has at least one entry.
 #[test]
-#[ignore = "pending #23"]
 fn invalid_shapes_are_refused() {
     for entries in [
         vec![],
@@ -80,7 +76,6 @@ fn invalid_shapes_are_refused() {
 /// [DF-02], [SM-04] Every kind has a size limit, and bytes over it are refused as too large
 /// before parsing. The buffer is zeroed and never written, so it costs no memory unless read.
 #[test]
-#[ignore = "pending #23"]
 fn input_over_the_size_limit_is_refused() {
     fn over(kind: ObjectKind) -> Vec<u8> {
         let limit = kind.size_limit();
@@ -110,7 +105,6 @@ fn input_over_the_size_limit_is_refused() {
 
 /// [DF-02], [SM-04] Empty and random bytes are refused by every reader with an error.
 #[test]
-#[ignore = "pending #23"]
 fn empty_and_random_input_is_refused() {
     let crs = small_crs();
     let shape = BallotShape(vec![EntryKind::Bool]);

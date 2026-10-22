@@ -1,0 +1,15 @@
+# TFHE objects are read and written only through `protocol::fhe`, which checks size limits, the
+# election's hashes and conformance ([DF-02], [DF-03], [DF-23], review M1-4-07); that module
+# allows these items. Raw `bincode` is banned by cargo-deny (deny.toml). `allow-invalid`: crates
+# that do not depend on tfhe cannot resolve the paths.
+disallowed-methods = [
+    { path = "tfhe::safe_serialization::safe_serialize", reason = "use protocol::fhe::safe_serialize", allow-invalid = true },
+    { path = "tfhe::safe_serialization::safe_serialized_size", reason = "use protocol::fhe", allow-invalid = true },
+    { path = "tfhe::safe_serialization::safe_deserialize", reason = "use the readers of protocol::fhe", allow-invalid = true },
+    { path = "tfhe::safe_serialization::safe_deserialize_conformant", reason = "use the readers of protocol::fhe", allow-invalid = true },
+]
+disallowed-types = [
+    { path = "tfhe::safe_serialization::SerializationConfig", reason = "use protocol::fhe::safe_serialize", allow-invalid = true },
+    { path = "tfhe::safe_serialization::DeserializationConfig", reason = "use the readers of protocol::fhe", allow-invalid = true },
+    { path = "tfhe::safe_serialization::NonConformantDeserializationConfig", reason = "use the readers of protocol::fhe", allow-invalid = true },
+]

@@ -120,7 +120,6 @@ fn decrypt(ex: &CompactCiphertextListExpander, client: &ClientKey) -> Vec<u64> {
 /// [SM-03] A valid ballot verifies against the metadata rebuilt from the context and the leaf,
 /// and expands to the encrypted values.
 #[test]
-#[ignore = "pending #23"]
 fn valid_ballot_verifies() {
     let keys = keys();
     let ex = verify(&ctx(), LEAF, valid_ballot(), &shape(), &keys.crs).expect("valid ballot");
@@ -130,7 +129,6 @@ fn valid_ballot_verifies() {
 /// [SM-03] The same `ct` is rejected under another chain ID, BBSC or eligibility leaf (a copied
 /// ballot), and with a payload hash other than `keccak256(ct)`.
 #[test]
-#[ignore = "pending #23"]
 fn ballot_is_bound_to_chain_bbsc_and_leaf() {
     let keys = keys();
     let ct = valid_ballot();
@@ -172,7 +170,6 @@ fn ballot_is_bound_to_chain_bbsc_and_leaf() {
 /// [DF-03] A ballot with one entry too many or too few is refused by the reader and by
 /// verification.
 #[test]
-#[ignore = "pending #23"]
 fn wrong_entry_count_is_refused() {
     let keys = keys();
     let md = metadata(&ctx(), LEAF);
@@ -199,7 +196,6 @@ fn wrong_entry_count_is_refused() {
 
 /// [DF-03] A ballot with the shape's block count (7) but other entry kinds is refused.
 #[test]
-#[ignore = "pending #23"]
 fn other_entry_kinds_are_refused() {
     use EntryKind::{Bool, Uint};
     let keys = keys();
@@ -230,7 +226,6 @@ fn other_entry_kinds_are_refused() {
 /// [DF-03] A ballot made under another parameter set (TFHE-rs 1.8's ZK v1 compact public key
 /// parameters, of dimension 1024 instead of 2048) is refused.
 #[test]
-#[ignore = "pending #23"]
 fn ballot_under_other_parameters_is_refused() {
     let keys = keys();
     let config =
@@ -258,7 +253,6 @@ fn ballot_under_other_parameters_is_refused() {
 
 /// [DF-03] A ballot proven with another CRS is refused.
 #[test]
-#[ignore = "pending #23"]
 fn ballot_under_other_crs_is_refused() {
     let keys = keys();
     let bits = crs_max_bits(PARAMS, &crs_shape()).expect("valid shape");
@@ -270,7 +264,6 @@ fn ballot_under_other_crs_is_refused() {
 /// `crs_max_bits`: a CRS of `crs_max_bits(shape)` proves a ballot of the shape in one list, and a
 /// ballot of a larger shape than the CRS allows is refused.
 #[test]
-#[ignore = "pending #23"]
 fn crs_max_bits_bounds_the_ballot() {
     let keys = keys();
     let md = metadata(&ctx(), LEAF);
@@ -289,7 +282,6 @@ fn crs_max_bits_bounds_the_ballot() {
 /// [BT-09] Verification expands in the sanitizing mode with the EvK's casting key: the entries
 /// come out under the compute parameters and decrypt with the compute key.
 #[test]
-#[ignore = "pending #23"]
 fn entries_come_out_under_the_compute_parameters() {
     let keys = keys();
     let ex = verify(&ctx(), LEAF, valid_ballot(), &shape(), &keys.crs).expect("valid ballot");
@@ -306,7 +298,6 @@ fn entries_come_out_under_the_compute_parameters() {
 /// [BT-09] With an EvK without casting key, verification fails instead of expanding without
 /// casting, even when the thread has a usable server key set.
 #[test]
-#[ignore = "pending #23"]
 fn evk_without_casting_key_is_refused() {
     let keys = keys();
     set_server_key(keys.evk.clone());

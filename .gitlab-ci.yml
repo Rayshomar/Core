@@ -62,12 +62,48 @@ clippy:
   extends: .rust
   script:
     - cargo clippy --workspace --all-targets -- -D warnings
+    - cargo clippy -p protocol --all-targets --features server,test-keys -- -D warnings
 
 # Includes the migration test of #74, which runs against the PostgreSQL service.
 test:
   extends: [.rust, .postgres]
   script:
     - cargo test --workspace
+
+# The FHE-heavy tests of protocol (keys, proofs, expansion), optimised, outside the `test` job.
+fhe-test:
+  extends: .rust
+  script:
+    - cargo test -p protocol --release --features server,test-keys
+
+# Raw bincode banned from workspace code ([DF-04], deny.toml). cargo-deny is installed once into
+# a cached dir, like sqlx-cli.
+deny:
+  extends: .rust
+  cache:
+    - key:
+        prefix: cargo-registry
+        files: [Cargo.lock]
+      paths: [.cargo/registry, .cargo/git]
+    - key:
+        prefix: cargo-deny-0.20 # the binary links against the image's libc, so the key follows the toolchain pin
+        files: [rust-toolchain.toml]
+      paths: [.cache/cargo-deny]
+  script:
+    - test -x .cache/cargo-deny/bin/cargo-deny || cargo install cargo-deny --version '^0.20' --locked --no-default-features --root .cache/cargo-deny
+    - .cache/cargo-deny/bin/cargo-deny --workspace --all-features check bans
+
+# No release build enables protocol's test-keys or an insecure-dev key backend (P3, BA-06,
+# review M1-4-07). Reads only the dependency graph, nothing is compiled.
+release-features:
+  extends: .rust
+  cache:
+    - key:
+        prefix: cargo-registry
+        files: [Cargo.lock]
+      paths: [.cargo/registry, .cargo/git]
+  script:
+    - scripts/release-features.sh
 
 # sqlx-cli is installed once into a cached dir (version of db/README.md section 2).
 sqlx-check:

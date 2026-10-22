@@ -1,6 +1,6 @@
 # Ballot Submission
 
-> **Status:** 📐 Designed · **Scope:** from an encrypted ballot on the voter's device to a verified ballot on the bulletin board · **Last updated:** 2026-10-21
+> **Status:** 🚧 Partly implemented · **Scope:** from an encrypted ballot on the voter's device to a verified ballot on the bulletin board · **Last updated:** 2026-10-22
 >
 > Decisions: [BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability) (storage, ballots on chain), [BA-12](../adr/Base_Architecture.md#ba-12-signature-schemes) (signatures), [BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship) (sponsorship), [BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap) (re-voting and its limits, rejections, ballot cap, verification order, write-once statuses), [BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability) (bundlers, [client obligations](client-obligations.md)), [BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations) (stated limits), [ADR-0066](../adr/0066-cryptographic-building-blocks.md) (WebAuthn assertions), [ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md) (no-chain board, `verification_timeout`), [ADR-0068](../adr/0068-v1-scope-archive-and-retention.md) (v1 deferrals), [ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md) (typed metadata, board ID, no-chain signature). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `BS-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
@@ -9,6 +9,8 @@ There are two paths to the BBSC: **aided** (an ERC-4337 UserOp sponsored by the 
 ---
 
 ## 1. The ballot payload
+
+> **Status:** 🚧 Partly implemented: the metadata (`protocol::encoding::ballot_metadata`) and its check in [`protocol::fhe::verify_ballot`](../../protocol/src/fhe.rs) (rustdoc: `cargo doc -p protocol --features server,test-keys`). Remaining: the encryption module, which builds the proof with it ([wasm/Design.md](../../wasm/Design.md)).
 
 The encryption module ([wasm/Design.md](../../wasm/Design.md)) produces:
 
@@ -29,7 +31,7 @@ This ties the ballot to one chain, one BBSC (and so one attempt), and one creden
 Requirements:
 - **[BS-01]** The encryption module MUST check that the EK, the CRS and the ballot-type parameters it uses match the hashes on the BBSC before encrypting.
 - **[BS-02]** The voter's client MUST keep `payload_hash` until it has confirmed inclusion (§5).
-- Proofs are built with **`ZkComputeLoad::Verify`**: lighter proving on the voter's device, heavier verification on Core-API and verifiers. The setting is recorded in the BBSC configuration ([BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets)).
+- Proofs are built with **`ZkComputeLoad::Verify`**: lighter proving on the voter's device, heavier verification on Core-API and verifiers. The setting is recorded in the BBSC configuration ([BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets)); `protocol::fhe::TfheParams` fixes it with the parameter set, and verification refuses other settings ([BS-25]).
 
 ## 2. Aided path (ERC-4337)
 
@@ -138,10 +140,13 @@ Re-votes are visible per credential on chain. A coercer who learns the credentia
 
 ## 5. Verification and inclusion
 
+> **Status:** 🚧 Partly implemented: steps 2–3 are [`protocol::fhe::verify_ballot`](../../protocol/src/fhe.rs), shared by Core-API, the CLI and verifiers; its error variants are the **Proposed** `rejected(reason)` names. Remaining: Core-API's verifier, its blocking pool and `postVerification` (#41).
+
 **Core-API verification** (state `InProgress`, continuing in `Stopped`):
 1. The chain indexer sees `BallotSubmitted(leaf, index, payload_hash, …)`.
 2. Core fetches `ct` according to the storage strategy and checks `keccak256(ct) == payload_hash`.
 3. Core safe-deserializes it with size and conformance limits ([data formats](data-formats.md)), then runs `verify_and_expand(crs, ek, metadata)` with the metadata rebuilt from the chain ID, the BBSC and the submitting leaf.
+   - **[BS-25]** Core-API, verifiers and the CLI MUST refuse a ballot whose proof was made with another `ZkComputeLoad` than `Verify` ([BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets) point 1) or with another PKEv2 hash configuration than the current one of the pinned TFHE-rs version (`V0_8_0` under TFHE-rs 1.8.1) ([review M1-4-06](../reviews/2026-10-22-m1-4-tfhe.md#m1-4-06-proof-settings-are-not-pinned)).
 4. Core posts the final status, `verified` or `rejected(reason)`, to the BBSC in batches (`postVerification`), using its operator role.
 
 When the ballot came through Core-API's bundler endpoint, step 3 already ran before forwarding, so step 4 can follow inclusion directly.

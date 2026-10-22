@@ -1,0 +1,13 @@
+# cargo-deny, `bans` check only (CI job `deny`, CONTRIBUTING.md section "CI").
+# Raw `bincode` is banned from workspace code ([DF-04]): only TFHE-rs uses it, inside its safe
+# serialization. Dev-dependencies are exempt, so the conformance tests can build raw bincode bytes
+# to show that every reader refuses them. A crate cannot call a transitive dependency, so banning
+# the direct dependency bans the calls.
+[graph]
+exclude-dev = true
+
+[bans]
+multiple-versions = "allow"
+deny = [
+    { crate = "bincode", wrappers = ["tfhe", "tfhe-safe-serialize"], reason = "[DF-04] TFHE objects are read and written only through protocol::fhe" },
+]

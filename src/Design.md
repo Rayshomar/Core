@@ -1,6 +1,6 @@
 # Core-API — Design
 
-> **Status:** 📐 Designed. `src/` holds only a skeleton (§12). · **Scope:** the Core-API service: its role, internal structure and relationships · **Last updated:** 2026-10-20
+> **Status:** 📐 Designed. `src/` holds only a skeleton (§12). · **Scope:** the Core-API service: its role, internal structure and relationships · **Last updated:** 2026-10-22
 >
 > Read [docs/overview.md](../docs/overview.md) first. Endpoint-level reference is the Swagger UI served at `/docs` (generated from utoipa annotations). This document does not repeat it.
 
@@ -171,7 +171,7 @@ Still worth reusing from the removed code:
 
 | Reuse | From (commit `14725b4`) |
 |---|---|
-| TFHE parameter choice: `PARAM_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128` for compute, `PARAM_PKE_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128` for the compact public key, `PARAM_KEYSWITCH_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128` for casting; becomes a DKG input | `generate_tfhe_config` in [crypto.rs](https://gitlab.raygostaran.ir/rayshomar/core/-/blob/14725b46c66a0440b9406e5e0d4d32434e212ec2/src/crypto.rs) |
+| TFHE parameter choice: `PARAM_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128` for compute, `PARAM_PKE_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128` for the compact public key, `PARAM_KEYSWITCH_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128` for casting; becomes a DKG input. ✅ Reused as `TfheParams::V1` in [`protocol::fhe`](../protocol/src/fhe.rs) (#23), which names the sets these aliases are under TFHE-rs 1.8.1, `V1_8_PARAM_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128`, `V1_8_PARAM_PKE_TO_SMALL_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128_ZKV2` and `V1_8_PARAM_KEYSWITCH_PKE_TO_SMALL_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128_ZKV2` (#110) | `generate_tfhe_config` in [crypto.rs](https://gitlab.raygostaran.ir/rayshomar/core/-/blob/14725b46c66a0440b9406e5e0d4d32434e212ec2/src/crypto.rs) |
 | Proof verification and expansion (`ProvenCompactCiphertextList::verify_and_expand`) | [handlers/vote.rs](https://gitlab.raygostaran.ir/rayshomar/core/-/blob/14725b46c66a0440b9406e5e0d4d32434e212ec2/src/handlers/vote.rs) |
 | Homomorphic summation loop | `calc_sum` in [handlers/computation.rs](https://gitlab.raygostaran.ir/rayshomar/core/-/blob/14725b46c66a0440b9406e5e0d4d32434e212ec2/src/handlers/computation.rs) |
 
