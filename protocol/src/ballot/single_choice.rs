@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{Error, Weighting};
-use crate::fhe::BallotShape;
+use crate::fhe::{BallotShape, EntryKind, MAX_BALLOT_BLOCKS};
 
 #[allow(missing_docs)] // the documentation is the NatSpec of the Solidity file
 mod sol_types {
@@ -43,15 +43,27 @@ impl TryFrom<SingleChoiceJson> for SingleChoice {
     type Error = Error;
 
     fn try_from(json: SingleChoiceJson) -> Result<Self, Error> {
-        let _ = json;
-        todo!("#116")
+        Self::new(SingleChoiceParams {
+            candidates: json.candidates,
+            allowBlank: json.allow_blank,
+            weighting: json.weighting as u8,
+        })
     }
 }
 
 impl From<SingleChoice> for SingleChoiceJson {
     fn from(params: SingleChoice) -> Self {
-        let _ = params;
-        todo!("#116")
+        let p = params.0;
+        Self {
+            candidates: p.candidates,
+            allow_blank: p.allowBlank,
+            // `SingleChoice::new` admits only codes of `Weighting`.
+            weighting: match p.weighting {
+                0 => Weighting::None,
+                1 => Weighting::Scale,
+                _ => Weighting::Budget,
+            },
+        }
     }
 }
 
@@ -69,8 +81,11 @@ impl SingleChoice {
     /// `candidates` 0 or over [`MAX_BALLOT_BLOCKS`](crate::fhe::MAX_BALLOT_BLOCKS), or a
     /// `weighting` other than `0` ([BT-14]).
     pub fn new(params: SingleChoiceParams) -> Result<Self, Error> {
-        let _ = params;
-        todo!("#116")
+        let candidates = usize::from(params.candidates);
+        if candidates == 0 || candidates > MAX_BALLOT_BLOCKS || params.weighting != 0 {
+            return Err(Error::InvalidParams);
+        }
+        Ok(Self(params))
     }
 
     /// The Solidity-ABI struct.
@@ -82,35 +97,52 @@ impl SingleChoice {
     /// entries, so the proof alone bounds every entry and `Valid` checks only the sum ([BT-03],
     /// [BT-07], [BT-08]).
     pub fn shape(&self) -> BallotShape {
-        todo!("#116")
+        BallotShape(vec![EntryKind::Bool; usize::from(self.0.candidates)])
     }
 
     /// Client-side validation ([BT-04]): `choices` are candidate indices; exactly one, or none
     /// when `allowBlank`. [`Error::InvalidChoices`] otherwise, and for an index out of range.
     pub fn validate(&self, choices: &[u16]) -> Result<(), Error> {
-        let _ = choices;
-        todo!("#116")
+        match choices {
+            [] if self.0.allowBlank => Ok(()),
+            [c] if *c < self.0.candidates => Ok(()),
+            _ => Err(Error::InvalidChoices),
+        }
     }
 
     /// The plaintext entries `[m₀ … m_{J−1}]` of [`shape`](Self::shape): one-hot, `m_j = 1`
     /// for the chosen candidate ([BT-03]). Runs [`validate`](Self::validate) first and refuses
     /// what it refuses ([BT-04]).
     pub fn encode(&self, choices: &[u16]) -> Result<Vec<u64>, Error> {
-        let _ = choices;
-        todo!("#116")
+        self.validate(choices)?;
+        let mut m = vec![0; usize::from(self.0.candidates)];
+        for &c in choices {
+            m[usize::from(c)] = 1;
+        }
+        Ok(m)
     }
 
     /// The largest value an entry can take, `1` ([BT-13]).
     pub fn value_max(&self) -> u64 {
-        todo!("#116")
+        1
     }
 
     /// Decodes the plaintext tally `v_tally` of `counted` ballots: votes per candidate and, when
     /// `allowBlank`, the blanks. [`Error::InvalidTally`] for a `v_tally` of other than
     /// `candidates` entries or with `Σ v_tally > counted`.
     pub fn decode(&self, counted: u64, v_tally: &[u64]) -> Result<SingleChoiceResult, Error> {
-        let _ = (counted, v_tally);
-        todo!("#116")
+        if v_tally.len() != usize::from(self.0.candidates) {
+            return Err(Error::InvalidTally);
+        }
+        let votes = v_tally
+            .iter()
+            .try_fold(0u64, |sum, &v| sum.checked_add(v))
+            .filter(|&votes| votes <= counted)
+            .ok_or(Error::InvalidTally)?;
+        Ok(SingleChoiceResult {
+            counts: v_tally.to_vec(),
+            blanks: self.0.allowBlank.then(|| counted - votes),
+        })
     }
 }
 
@@ -120,8 +152,45 @@ impl SingleChoice {
     /// ([BT-06]): `Σ m_j = 1`, or `Σ m_j ≤ 1` when `allowBlank`. A fixed sequence of TFHE-rs
     /// operations, versioned with [`ID`] (ADR-0071 point 7). `weight` is unused with
     /// `weighting = none`. Runs with the calling thread's server key.
+    ///
+    /// The sequence of `single_choice/v1`:
+    /// 1. every entry `m_j` is cast to `FheUint8` when `candidates ≤ 255`, to `FheUint16`
+    ///    otherwise: a width that holds the sum;
+    /// 2. `s = (…((m₀ + m₁) + m₂) …) + m_{J−1}`, a left fold in entry order, each `+` being
+    ///    `add_parallelized` (the high-level API's addition);
+    /// 3. `s.eq(1)`, or `s.le(1)` when `allowBlank`.
+    ///
+    /// No entry needs a bound check: every entry is an `FheBool` ([BT-07], [BT-08]).
+    ///
+    /// # Panics
+    /// If `entries` does not hold exactly `candidates` entries, the shape `read_ballot` enforces.
     pub fn valid(&self, weight: u64, entries: &[tfhe::FheBool]) -> tfhe::FheBool {
-        let _ = (weight, entries);
-        todo!("#116")
+        let _ = weight;
+        assert_eq!(
+            entries.len(),
+            usize::from(self.0.candidates),
+            "one entry per candidate"
+        );
+        if self.0.candidates <= u16::from(u8::MAX) {
+            at_most_one::<tfhe::FheUint8Id>(entries, self.0.allowBlank)
+        } else {
+            at_most_one::<tfhe::FheUint16Id>(entries, self.0.allowBlank)
+        }
+    }
+}
+
+/// Steps 2 and 3 of [`SingleChoice::valid`] at the width `Id`.
+#[cfg(feature = "server")]
+fn at_most_one<Id: tfhe::FheUintId>(entries: &[tfhe::FheBool], allow_blank: bool) -> tfhe::FheBool {
+    use tfhe::prelude::*;
+    let mut terms = entries
+        .iter()
+        .map(|m| tfhe::FheUint::<Id>::cast_from(m.clone()));
+    let first = terms.next().expect("at least one candidate");
+    let sum = terms.fold(first, |acc, m| acc + m);
+    if allow_blank {
+        sum.le(1u8)
+    } else {
+        sum.eq(1u8)
     }
 }

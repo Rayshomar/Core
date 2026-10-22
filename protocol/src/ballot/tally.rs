@@ -2,6 +2,7 @@
 //! §1.2 and §1.5, BA-04, ADR-0071; [BT-06], [BT-15]). Feature `server`.
 
 use alloy_primitives::B256;
+use tfhe::prelude::*;
 use tfhe::{FheBool, FheUint, FheUintId};
 
 use super::{Error, Params};
@@ -36,15 +37,17 @@ pub struct TallyStages<Id: FheUintId> {
 /// Sanitization ([BT-06], BA-04): `select(valid, m, 0)` for every entry, so an invalid ballot
 /// becomes all zeros and a valid one is unchanged. Runs with the calling thread's server key.
 pub fn sanitize(valid: &FheBool, entries: &[FheBool]) -> Vec<FheBool> {
-    let _ = (valid, entries);
-    todo!("#116")
+    let zero = FheBool::encrypt_trivial(false);
+    entries.iter().map(|m| valid.select(m, &zero)).collect()
 }
 
 /// Widening to the tally type `FheUint<W>` (ballot types §1.2), value unchanged. Runs with the
 /// calling thread's server key.
 pub fn widen<Id: FheUintId>(entries: &[FheBool]) -> Vec<FheUint<Id>> {
-    let _ = entries;
-    todo!("#116")
+    entries
+        .iter()
+        .map(|m| FheUint::<Id>::cast_from(m.clone()))
+        .collect()
 }
 
 /// The cipher tally `c_tally` in the canonical computation `tally/v1` ([BT-06], [BT-15],

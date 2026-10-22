@@ -1,6 +1,6 @@
 # Ballot Types
 
-> **Status:** 📐 Designed · **Scope:** encoding, validity and tally of ballots; shared by WASM modules, Core-API and the CLI · **Last updated:** 2026-10-23
+> **Status:** 🚧 Partly implemented: the framework and `single_choice/v1` without the tally are in [`protocol::ballot`](../../protocol/src/ballot.rs) (rustdoc: `cargo doc -p protocol --features server`): parameter bytes and `params_hash` ([BT-14]), `encode`, `validate`, `value_max`, the shape, the minimum `W` ([BT-10], [BT-11]), `Valid`, sanitization, widening and `decode`. Remaining: the canonical tally `tally/v1` (§1.5), the other types and weighting (§2), and their use in Core-API and the clients · **Scope:** encoding, validity and tally of ballots; shared by WASM modules, Core-API and the CLI · **Last updated:** 2026-10-23
 >
 > Decisions: [BA-04](../adr/Base_Architecture.md#ba-04-homomorphic-sanitization) (sanitization, invalid count), [BA-05](../adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width) (registry, v1 scope, tally width checks), [BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets) (size limits), [BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations) (public weights), [ADR-0065](../adr/0065-canonical-encodings.md) (parameter encoding), [ADR-0071](../adr/0071-canonical-tally-computation.md) (canonical computation, platforms). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `BT-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
@@ -10,7 +10,7 @@ A **ballot type** defines how a voter's choices become an encrypted ballot, what
 
 ## 1. The ballot-type framework
 
-Every ballot type is a module in the shared `protocol` crate (**Proposed** location; see [wasm/Design.md](../../wasm/Design.md)) and provides:
+Every ballot type is a module of [`protocol::ballot`](../../protocol/src/ballot.rs) in the shared `protocol` crate (see [wasm/Design.md §8](../../wasm/Design.md#8-building-and-serving)), registered by its `id` in `protocol::ballot::Params`, and provides:
 
 | Element | Signature (conceptual) | Runs in |
 |---|---|---|
@@ -123,7 +123,7 @@ A CPU model, OS, target or backend (for example a GPU) is added as a row once it
 
 | Type `id` | Common names | Status |
 |---|---|---|
-| `single_choice/v1` | Plurality, first-past-the-post, yes/no referendum | 📐 |
+| `single_choice/v1` | Plurality, first-past-the-post, yes/no referendum | 🚧 [`protocol::ballot::single_choice`](../../protocol/src/ballot/single_choice.rs), without the tally |
 | `multi_choice/v1` | Approval, k-of-n, grouped choices (legacy type 0) | 📐 |
 | `multi_choice/v1` + `weighting: budget` | Cumulative / share distribution (legacy type 1) | 📐 |
 | `score/v1` | Score / range voting | 📐 |
@@ -140,7 +140,7 @@ A CPU model, OS, target or backend (for example a GPU) is added as a row once it
   `weighting` codes follow the table of §1.3: `0` none, `1` scale, `2` budget. The JSON view is `{"candidates": 3, "allow_blank": true, "weighting": "none"}`.
 - **Valid parameters** (**Proposed**): `1 ≤ candidates ≤ 512`, the ballot-size cap `MAX_BALLOT_BLOCKS` of [`protocol::fhe`](../../protocol/src/fhe.rs) (one block per candidate); only `weighting = 0` until `scale` and `budget` are built (#58). Other parameters, and parameter bytes that are not the canonical encoding of valid ones, are refused.
 - **Encoding:** a one-hot vector of *J* `FheBool`s; `m_j = 1` for the chosen candidate $C_j$.
-- **Validity:** `Σ m_j = 1`, or `Σ m_j ≤ 1` when `allow_blank`.
+- **Validity:** `Σ m_j = 1`, or `Σ m_j ≤ 1` when `allow_blank`. Its fixed sequence of TFHE-rs operations ([ADR-0071](../adr/0071-canonical-tally-computation.md) point 7) is the rustdoc of `SingleChoice::valid`: the entries cast to `FheUint8` (`FheUint16` above 255 candidates), summed as a left fold in entry order with `add_parallelized`, then `eq(1)` or `le(1)`.
 - **Tally:** element-wise sum. **Result:** count per candidate (and blanks = counted ballots − Σ counts when `allow_blank`).
 - A yes/no referendum is `single_choice` with two candidates; adding `abstain` makes three.
 - *Alternative considered:* encoding the choice as one index (`FheUint`) gives smaller ballots, but turning it into per-candidate counts needs *J* homomorphic equality tests per ballot. One-hot is cheaper overall.

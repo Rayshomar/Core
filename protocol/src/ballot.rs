@@ -9,7 +9,8 @@
 
 use std::fmt;
 
-use alloy_primitives::B256;
+use alloy_primitives::{B256, keccak256};
+use alloy_sol_types::{SolType, sol_data};
 use serde::{Deserialize, Serialize};
 
 pub mod single_choice;
@@ -74,7 +75,9 @@ pub enum Params {
 impl Params {
     /// The ballot type `id`, e.g. `single_choice/v1`.
     pub fn id(&self) -> &'static str {
-        todo!("#116")
+        match self {
+            Self::SingleChoice(_) => single_choice::ID,
+        }
     }
 
     /// Reads parameter bytes: the type is looked up by the `id` they start with
@@ -82,18 +85,42 @@ impl Params {
     /// the canonical `abi.encode(id, params)` of valid parameters ([`Error::InvalidParams`])
     /// ([BT-14]).
     pub fn from_param_bytes(bytes: &[u8]) -> Result<Self, Error> {
-        let _ = bytes;
-        todo!("#116")
+        // Every type's bytes start with the offset of `id`, so `id` is read before the struct.
+        let (id,) =
+            <(sol_data::String,)>::abi_decode_params(bytes).map_err(|_| Error::InvalidParams)?;
+        let params = match id.as_str() {
+            single_choice::ID => {
+                let (_, p) =
+                    <(sol_data::String, single_choice::SingleChoiceParams)>::abi_decode_params(
+                        bytes,
+                    )
+                    .map_err(|_| Error::InvalidParams)?;
+                Self::SingleChoice(SingleChoice::new(p)?)
+            }
+            _ => return Err(Error::UnknownType),
+        };
+        // Re-encoding refuses trailing bytes, other offsets and non-canonical words.
+        if params.param_bytes() != bytes {
+            return Err(Error::InvalidParams);
+        }
+        Ok(params)
     }
 
     /// The parameter bytes `abi.encode(id, params)` ([BT-14]).
     pub fn param_bytes(&self) -> Vec<u8> {
-        todo!("#116")
+        match self {
+            Self::SingleChoice(p) => {
+                <(sol_data::String, single_choice::SingleChoiceParams)>::abi_encode_params(&(
+                    single_choice::ID,
+                    p.params().clone(),
+                ))
+            }
+        }
     }
 
     /// `params_hash = keccak256(param_bytes)` ([BT-14]).
     pub fn params_hash(&self) -> B256 {
-        todo!("#116")
+        keccak256(self.param_bytes())
     }
 }
 
@@ -103,6 +130,15 @@ impl Params {
 /// is the number of voter leaves. [`Error::TallyWidth`] when the product overflows `u64` or so
 /// needs more than 64 bits.
 pub fn min_tally_width(n: u64, weight_max: u64, value_max: u64) -> Result<u16, Error> {
-    let _ = (n, weight_max, value_max);
-    todo!("#116")
+    let max = n
+        .checked_mul(weight_max)
+        .and_then(|v| v.checked_mul(value_max))
+        .ok_or(Error::TallyWidth)?;
+    // The bits of `max`, ⌈log₂(max + 1)⌉, without computing `max + 1`.
+    let bits = (u64::BITS - max.leading_zeros()) as u16;
+    Ok(if bits <= 16 {
+        bits.max(1).next_multiple_of(2)
+    } else {
+        bits.next_multiple_of(8)
+    })
 }

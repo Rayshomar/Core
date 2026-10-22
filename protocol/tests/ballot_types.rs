@@ -48,7 +48,6 @@ fn single(candidates: u16, allow_blank: bool) -> SingleChoice {
 /// their keccak256, equal to the Foundry vectors, for `candidates` 1, 2, 3 and 512 with and without
 /// `allowBlank`; reading the bytes back gives the same parameters.
 #[test]
-#[ignore = "pending #24"]
 fn param_bytes_match_the_foundry_vectors() {
     let mut checked = 0;
     for c in cases().iter().filter(|c| c.get("refused").is_none()) {
@@ -74,7 +73,6 @@ fn param_bytes_match_the_foundry_vectors() {
 /// [BT-14] The JSON view is only a view of the struct: the vector's JSON gives the same parameter
 /// bytes, and the parameters serialize back to the same JSON.
 #[test]
-#[ignore = "pending #24"]
 fn json_view_round_trips_to_the_same_bytes() {
     for c in cases().iter().filter(|c| c.get("refused").is_none()) {
         let name = c["name"].as_str().expect("name");
@@ -94,7 +92,6 @@ fn json_view_round_trips_to_the_same_bytes() {
 /// as parameter bytes: `candidates` 0 or over [`MAX_BALLOT_BLOCKS`], and a `weighting` other than
 /// `none`. Parameter bytes of a type `id` not in the registry are refused as an unknown type.
 #[test]
-#[ignore = "pending #24"]
 fn invalid_parameters_and_unknown_types_are_refused() {
     let mut seen = (0, 0);
     for c in cases().iter().filter(|c| c.get("refused").is_some()) {
@@ -148,7 +145,6 @@ fn invalid_parameters_and_unknown_types_are_refused() {
 /// 0 or 1, and a `uint16` word with higher bits set are refused, so one set of parameters has one
 /// `params_hash`.
 #[test]
-#[ignore = "pending #24"]
 fn non_canonical_param_bytes_are_refused() {
     let c3 = cases()
         .into_iter()
@@ -181,7 +177,6 @@ fn non_canonical_param_bytes_are_refused() {
 /// range guarantee bounds every entry and no integer entry needs a bound check in `Valid`; `encode`
 /// produces that shape, 0/1 values only.
 #[test]
-#[ignore = "pending #24"]
 fn shape_is_one_bool_per_candidate() {
     for j in [1u16, 2, 3, 512] {
         for blank in [false, true] {
@@ -201,7 +196,6 @@ fn shape_is_one_bool_per_candidate() {
 /// [BT-03] `encode` is one-hot: `m_j = 1` for the chosen candidate only, and all zeros for a blank
 /// ballot when `allowBlank`.
 #[test]
-#[ignore = "pending #24"]
 fn encode_is_one_hot() {
     let p = single(3, true);
     assert_eq!(p.encode(&[0]), Ok(vec![1, 0, 0]));
@@ -213,7 +207,6 @@ fn encode_is_one_hot() {
 
 /// [BT-04] `validate` accepts exactly one choice, and no choice only with `allowBlank`.
 #[test]
-#[ignore = "pending #24"]
 fn validate_accepts_one_choice_and_blank_only_when_allowed() {
     for blank in [false, true] {
         let p = single(3, blank);
@@ -229,7 +222,6 @@ fn validate_accepts_one_choice_and_blank_only_when_allowed() {
 /// choice without `allowBlank`; `encode` refuses the same choices, so it never encodes a ballot
 /// sanitization would zero.
 #[test]
-#[ignore = "pending #24"]
 fn validate_and_encode_refuse_invalid_choices() {
     let refused: [(&[u16], bool); 7] = [
         (&[0, 1], true),
@@ -253,7 +245,6 @@ fn validate_and_encode_refuse_invalid_choices() {
 
 /// [BT-13] `value_max` of `single_choice/v1` is exactly 1.
 #[test]
-#[ignore = "pending #24"]
 fn value_max_is_one() {
     for (j, blank) in [(1, false), (3, true), (512, false)] {
         assert_eq!(single(j, blank).value_max(), 1);
@@ -264,7 +255,6 @@ fn value_max_is_one() {
 /// `W ≥ ⌈log₂(N · weight_max · value_max + 1)⌉`: block-aligned (2–16 bits in steps of 2, then 24–64
 /// in steps of 8), with edges at powers of two and between supported widths.
 #[test]
-#[ignore = "pending #24"]
 fn min_tally_width_is_the_smallest_supported_width() {
     let cases: [(u64, u64, u64, u16); 16] = [
         (1, 1, 1, 2),
@@ -295,7 +285,6 @@ fn min_tally_width_is_the_smallest_supported_width() {
 
 /// [BT-10] A tally that needs more than 64 bits, or whose product overflows, is refused.
 #[test]
-#[ignore = "pending #24"]
 fn min_tally_width_refuses_over_64_bits() {
     for (n, weight_max, value_max) in [
         (u64::MAX, 2, 1),
@@ -314,7 +303,6 @@ fn min_tally_width_refuses_over_64_bits() {
 /// Ballot types §2.1: `decode` gives the votes per candidate and, with `allowBlank`, the blanks as
 /// counted ballots minus the votes.
 #[test]
-#[ignore = "pending #24"]
 fn decode_counts_votes_and_blanks() {
     assert_eq!(
         single(3, true).decode(10, &[4, 0, 3]),
@@ -342,7 +330,6 @@ fn decode_counts_votes_and_blanks() {
 /// Ballot types §2.1: `decode` refuses a plaintext tally of the wrong length, or with more votes
 /// than counted ballots.
 #[test]
-#[ignore = "pending #24"]
 fn decode_refuses_inconsistent_tallies() {
     let p = single(3, true);
     assert_eq!(p.decode(10, &[1, 2]), Err(Error::InvalidTally));

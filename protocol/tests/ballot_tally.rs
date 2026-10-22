@@ -149,7 +149,6 @@ fn digest<T: TfheObject>(obj: &T) -> String {
 /// [BT-03] A ballot of another shape than `shape(params)` is refused by `read_ballot` with that
 /// shape (fewer or more entries, or an integer entry); a ballot of `encode`'s output is read.
 #[test]
-#[ignore = "pending #24"]
 fn read_ballot_refuses_other_shapes() {
     let k = keys();
     let p = single(3, false);
@@ -176,7 +175,6 @@ fn read_ballot_refuses_other_shapes() {
 /// [BT-06] `Valid` is 1 for a one-hot ballot and, only with `allowBlank`, for an all-zero ballot;
 /// 0 for two choices and for all ones.
 #[test]
-#[ignore = "pending #24"]
 fn valid_accepts_one_hot_and_blank_only_when_allowed() {
     set_server_key(keys().evk.clone());
     for blank in [false, true] {
@@ -194,7 +192,6 @@ fn valid_accepts_one_hot_and_blank_only_when_allowed() {
 
 /// [BT-06] Sanitization zeroes every entry of an invalid ballot and keeps a valid one unchanged.
 #[test]
-#[ignore = "pending #24"]
 fn sanitize_zeroes_invalid_ballots_and_keeps_valid_ones() {
     set_server_key(keys().evk.clone());
     let p = single(3, false);
@@ -215,7 +212,6 @@ fn sanitize_zeroes_invalid_ballots_and_keeps_valid_ones() {
 
 /// [BT-06] Widening keeps every entry's value at the tally width *W* (8 and 32 bits).
 #[test]
-#[ignore = "pending #24"]
 fn widen_keeps_the_value() {
     set_server_key(keys().evk.clone());
     let client = &keys().client;

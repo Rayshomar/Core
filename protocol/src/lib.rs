@@ -13,7 +13,11 @@
 //! feature `test-keys`, and the election context and ballot verification with metadata binding,
 //! the pinned proof setting and casting-key expansion (`fhe::ElectionContext`,
 //! `fhe::verify_ballot`, feature `server`, ballot submission §1 and §5, [SM-03], [BS-25],
-//! [BT-09]).
+//! [BT-09]), and the ballot-type framework with `single_choice/v1` (`ballot`, ballot types §1,
+//! §1.2 and §2.1): parameter bytes and `params_hash` ([BT-14]), shape, `encode`, `validate`,
+//! `value_max` and `decode` ([BT-03], [BT-04], [BT-07], [BT-08], [BT-13]) and the minimum tally
+//! width ([BT-10], [BT-11]) under `client`, and `Valid`, sanitization and widening ([BT-06])
+//! under `server`.
 
 use std::fmt;
 
