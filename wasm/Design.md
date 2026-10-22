@@ -1,6 +1,6 @@
 # WASM Modules — Design
 
-> **Status:** 📐 Designed (no module implemented yet) · **Scope:** client-side cryptography modules and the `rayshomar-cli` that reuses them · **Last updated:** 2026-10-21
+> **Status:** 📐 Designed (no module implemented yet) · **Scope:** client-side cryptography modules and the `rayshomar-cli` that reuses them · **Last updated:** 2026-10-22
 >
 > Read [docs/overview.md](../docs/overview.md) first. Protocols used here: [ballot types](../docs/protocols/ballot-types.md), [eligibility](../docs/protocols/eligibility.md), [ballot submission](../docs/protocols/ballot-submission.md), [key generation](../docs/protocols/key-generation.md), [threshold decryption](../docs/protocols/threshold-decryption.md), [data formats](../docs/protocols/data-formats.md).
 
@@ -59,7 +59,7 @@ Types come from the shared **`protocol` crate** (in `protocol/`, [BA-25](../docs
 
 | Type | Content |
 |---|---|
-| `ElectionContext` | `chain_id`, `bbsc_address`, `attempt`, `ballot_type`, `params_hash`, `ek_hash`, `crs_hash`, `evk_hash`, `tfhe_params`, `revote_policy`, `storage_strategy`, `tally_width`, read from the BBSC by the host |
+| `ElectionContext` | `chain_id`, `bbsc_address`, `attempt`, `ballot_type`, `params_hash`, `ek_hash`, `crs_hash`, `evk_hash`, `tfhe_params`, `revote_policy`, `storage_strategy`, `tally_width`, read from the BBSC by the host; reference: the rustdoc of `protocol::fhe::ElectionContext` ([`protocol/src/fhe.rs`](../protocol/src/fhe.rs), `cargo doc -p protocol`) |
 | `Credential` | `kind` (P-256 / secp256k1 / EOA) and `value` ([eligibility §1](../docs/protocols/eligibility.md#1-credentials)); reference: the rustdoc of `protocol::credential::Credential` ([`protocol/src/credential.rs`](../protocol/src/credential.rs), `cargo doc -p protocol`) |
 | `EligibilityProof` | `role`, `credential`, `weight`, `leaf`, `merkle_proof`; reference: the rustdoc of `protocol::merkle::EligibilityProof` ([`protocol/src/merkle.rs`](../protocol/src/merkle.rs)) |
 | `SealedSecret` | A secret (SSK or $\mathrm{DSK}_k$) in the sealed-secret envelope: version and kind in the header, Argon2id, XChaCha20-Poly1305 ([data formats §7](../docs/protocols/data-formats.md#7-encryption-to-a-party-and-sealed-secrets)) |

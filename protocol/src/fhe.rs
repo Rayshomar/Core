@@ -406,11 +406,31 @@ pub struct ElectionKeys<'a> {
     pub crs: &'a CompactPkeCrs,
 }
 
-/// Verifies a ballot as Core-API and verifiers do (ballot submission §5): checks
+/// Verifies a ballot as Core-API and verifiers do (ballot submission §5 steps 2–3): checks
 /// `keccak256(ct) == payload_hash`, reads it with [`read_ballot`], verifies its proof against
 /// the metadata rebuilt from `ctx.chain_id`, `ctx.bbsc_address` and `leaf` ([SM-03]), and expands
 /// it in the sanitizing mode with the casting key of `keys.evk`, so the entries come out under
-/// the compute parameters ([BT-09]). Uses only `keys`, never a thread's server key.
+/// the compute parameters ([BT-09]). Returns the expanded entries, one per entry of `shape`, of
+/// its kinds ([DF-03]).
+///
+/// `leaf` is the eligibility leaf the ballot was submitted under, from the chain; `keys` are the
+/// election's EK, EvK and CRS, whose hashes the caller has checked against `ctx`. Whichever
+/// `ZkComputeLoad` the prover chose, the proof verifies the same way.
+///
+/// **Threads:** TFHE-rs expands with the calling thread's server key. This function sets
+/// `keys.evk` as that key for the expansion only (a reference-counted clone, not a copy) and
+/// restores the thread's previous key afterwards, also on panic, so it can run on any thread of
+/// a blocking pool, whatever key that thread holds. It never expands without the casting key.
+///
+/// **Rejection reasons** (**Proposed** names of `rejected(reason)`, ballot submission §5), in the
+/// order checked:
+/// - [`Error::NoCastingKey`]: `keys.evk` has no casting key. A setup error of the caller, not a
+///   reason to reject the ballot.
+/// - [`Error::PayloadHashMismatch`]: `ct` is not the payload the chain recorded.
+/// - [`Error::InvalidShape`]: `shape` is not a valid shape, also a setup error.
+/// - [`Error::TooLarge`], [`Error::Malformed`], [`Error::NotConformant`]: from [`read_ballot`].
+/// - [`Error::ProofRejected`]: the proof does not verify for this chain, BBSC and leaf, EK and
+///   CRS, or the expansion fails.
 #[cfg(feature = "server")]
 pub fn verify_ballot(
     ctx: &ElectionContext,
@@ -420,8 +440,28 @@ pub fn verify_ballot(
     shape: &BallotShape,
     keys: &ElectionKeys<'_>,
 ) -> Result<tfhe::CompactCiphertextListExpander, Error> {
-    let _ = (ctx, leaf, payload_hash, ct, shape, keys);
-    todo!("#23")
+    use tfhe::prelude::CiphertextList;
+
+    // Without it, TFHE-rs would expand without casting, skipping the block checks ([BT-09]).
+    if !keys.evk.has_cpk_key_switching_key_material() {
+        return Err(Error::NoCastingKey);
+    }
+    if alloy_primitives::keccak256(ct) != payload_hash {
+        return Err(Error::PayloadHashMismatch);
+    }
+    let list = read_ballot(ctx.tfhe_params, keys.crs, shape, ct)?;
+    // From the context and the submitting leaf, never from the payload ([SM-03]).
+    let metadata = crate::encoding::ballot_metadata(ctx.chain_id, ctx.bbsc_address, leaf);
+    let expanded = tfhe::with_server_key_as_context(keys.evk.clone(), || {
+        list.verify_and_expand(keys.crs, keys.ek, &metadata)
+    })
+    .map_err(|_| Error::ProofRejected)?;
+    let kinds = expanded.len() == shape.0.len()
+        && (shape.0.iter().enumerate()).all(|(i, e)| expanded.get_kind_of(i) == e.fhe_type());
+    if !kinds {
+        return Err(Error::NotConformant);
+    }
+    Ok(expanded)
 }
 
 #[cfg(all(test, feature = "test-keys"))]

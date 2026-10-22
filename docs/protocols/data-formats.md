@@ -13,7 +13,7 @@
 
 ## 2. TFHE objects
 
-> **Status:** 🚧 Partly implemented: [`protocol::fhe`](../../protocol/src/fhe.rs) (rustdoc: `cargo doc -p protocol --features server,test-keys`) writes and reads the EK, EvK, CRS and ballots with safe serialization and the versioned header only, refuses input over each kind's measured size limit before parsing (`ObjectKind::size_limit`), and reads ballots with conformance parameters from their `BallotShape` and the CRS (`read_ballot`). Raw `bincode` is banned from workspace code by cargo-deny ([deny.toml](../../deny.toml)). Remaining: ballot proof verification (#23), the cipher tally's format and limit (#24), DSK shares (#39), and Core-API and the CLI, which will use these readers.
+> **Status:** 🚧 Partly implemented: [`protocol::fhe`](../../protocol/src/fhe.rs) (rustdoc: `cargo doc -p protocol --features server,test-keys`) writes and reads the EK, EvK, CRS and ballots with safe serialization and the versioned header only, refuses input over each kind's measured size limit before parsing (`ObjectKind::size_limit`), and reads ballots with conformance parameters from their `BallotShape` and the CRS (`read_ballot`). Raw `bincode` is banned from workspace code by cargo-deny ([deny.toml](../../deny.toml)). Ballot proofs are verified by `verify_ballot` (feature `server`, [ballot submission §5](ballot-submission.md#5-verification-and-inclusion)). Remaining: the cipher tally's format and limit (#24), DSK shares (#39), and Core-API and the CLI, which will use these readers.
 
 **[DF-01]** TFHE objects (EK, EvK, CRS, ballot lists, cipher tally, DSK shares) MUST be serialized with TFHE-rs's **safe serialization** (`tfhe::safe_serialization` in Rust, the `safe_serialize` / `safe_deserialize` methods in the JS API):
 

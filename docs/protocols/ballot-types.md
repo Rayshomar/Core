@@ -1,6 +1,6 @@
 # Ballot Types
 
-> **Status:** 📐 Designed · **Scope:** encoding, validity and tally of ballots; shared by WASM modules, Core-API and the CLI · **Last updated:** 2026-10-20
+> **Status:** 📐 Designed · **Scope:** encoding, validity and tally of ballots; shared by WASM modules, Core-API and the CLI · **Last updated:** 2026-10-22
 >
 > Decisions: [BA-04](../adr/Base_Architecture.md#ba-04-homomorphic-sanitization) (sanitization, invalid count), [BA-05](../adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width) (registry, v1 scope, tally width checks), [BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets) (size limits), [BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations) (public weights), [ADR-0065](../adr/0065-canonical-encodings.md) (parameter encoding), [ADR-0071](../adr/0071-canonical-tally-computation.md) (canonical computation, platforms). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `BT-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
@@ -43,7 +43,7 @@ Requirements:
 - **Integer entries are block-aligned.** TFHE-rs encrypts an integer as blocks of `message_modulus` values each, for example 2 bits per block with `MESSAGE_2_CARRY_2` parameters. Expanding a proven list forces each boolean block to 0 or 1 and each integer block to be carry-free, so a block holds a value in `[0, message_modulus)`. An integer entry of *b* blocks can therefore hold any value up to `message_modulus^b − 1`, not just up to the type's declared maximum ([review CONS-04](../reviews/2026-10-11-security-ux-review.md#cons-04-integer-entry-ranges-are-block-aligned)). Hence:
   - entry widths are whole blocks: `FheUint<ℓ>` below means the smallest block-aligned width with at least *ℓ* bits;
   - **[BT-08]** `Valid` MUST always check the declared upper bound of every integer entry, so a malicious client cannot give a higher value;
-  - **[BT-09]** Core-API and verifiers MUST expand ballots in the sanitizing mode, with the casting key from the EvK. The mode without casting skips the block checks.
+  - **[BT-09]** Core-API and verifiers MUST expand ballots in the sanitizing mode, with the casting key from the EvK. The mode without casting skips the block checks. 🚧 [`protocol::fhe::verify_ballot`](../../protocol/src/fhe.rs) expands only with the EvK's casting key; Core-API, which will use it, is not built yet (#41).
 
   These rules also make `value_max` a true bound for the tally-width check (§1.2).
 

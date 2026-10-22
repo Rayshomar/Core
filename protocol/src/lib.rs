@@ -9,10 +9,9 @@
 //! ([`signature`], data formats §3.1, eligibility §1–2, [DF-21], [EL-04], [EL-05], [EL-15]), and
 //! the TFHE parameters, ballot shapes and safe (de)serialization of TFHE objects with measured
 //! size limits (`fhe`, feature `client`, data formats §2, [DF-01]–[DF-04], [SM-04]), with local
-//! test keys under the feature `test-keys`.
-//!
-//! Interface only, pending #23: ballot proof verification (`fhe::verify_ballot`, feature
-//! `server`).
+//! test keys under the feature `test-keys`, and the election context and ballot verification
+//! with metadata binding and casting-key expansion (`fhe::ElectionContext`, `fhe::verify_ballot`,
+//! feature `server`, ballot submission §1 and §5, [SM-03], [BT-09]).
 
 use std::fmt;
 

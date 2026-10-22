@@ -1,6 +1,6 @@
 # Ballot Submission
 
-> **Status:** 📐 Designed · **Scope:** from an encrypted ballot on the voter's device to a verified ballot on the bulletin board · **Last updated:** 2026-10-21
+> **Status:** 🚧 Partly implemented · **Scope:** from an encrypted ballot on the voter's device to a verified ballot on the bulletin board · **Last updated:** 2026-10-22
 >
 > Decisions: [BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability) (storage, ballots on chain), [BA-12](../adr/Base_Architecture.md#ba-12-signature-schemes) (signatures), [BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship) (sponsorship), [BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap) (re-voting and its limits, rejections, ballot cap, verification order, write-once statuses), [BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability) (bundlers, [client obligations](client-obligations.md)), [BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations) (stated limits), [ADR-0066](../adr/0066-cryptographic-building-blocks.md) (WebAuthn assertions), [ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md) (no-chain board, `verification_timeout`), [ADR-0068](../adr/0068-v1-scope-archive-and-retention.md) (v1 deferrals), [ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md) (typed metadata, board ID, no-chain signature). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `BS-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
@@ -9,6 +9,8 @@ There are two paths to the BBSC: **aided** (an ERC-4337 UserOp sponsored by the 
 ---
 
 ## 1. The ballot payload
+
+> **Status:** 🚧 Partly implemented: the metadata (`protocol::encoding::ballot_metadata`) and its check in [`protocol::fhe::verify_ballot`](../../protocol/src/fhe.rs) (rustdoc: `cargo doc -p protocol --features server,test-keys`). Remaining: the encryption module, which builds the proof with it ([wasm/Design.md](../../wasm/Design.md)).
 
 The encryption module ([wasm/Design.md](../../wasm/Design.md)) produces:
 
@@ -137,6 +139,8 @@ The BBSC keeps, per leaf, the list of that credential's ballot indices and the i
 Re-votes are visible per credential on chain. A coercer who learns the credential can see an override, and one who holds the key can vote last, so re-voting resists coercion only weakly ([BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)).
 
 ## 5. Verification and inclusion
+
+> **Status:** 🚧 Partly implemented: steps 2–3 are [`protocol::fhe::verify_ballot`](../../protocol/src/fhe.rs), shared by Core-API, the CLI and verifiers; its error variants are the **Proposed** `rejected(reason)` names. Remaining: Core-API's verifier, its blocking pool and `postVerification` (#41).
 
 **Core-API verification** (state `InProgress`, continuing in `Stopped`):
 1. The chain indexer sees `BallotSubmitted(leaf, index, payload_hash, …)`.

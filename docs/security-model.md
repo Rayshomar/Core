@@ -73,7 +73,7 @@ The paper's *Transparency* is also served by [P4 and P6](overview.md#10-design-p
 Requirements that follow:
 - **[SM-01]** The threshold *t* MUST be at least 2.
 - **[SM-02]** Core-API MUST NOT hold more than one DSK share.
-- **[SM-03]** Every ballot's ZK proof MUST be bound to the chain ID, the BBSC address and the submitting credential.
+- **[SM-03]** Every ballot's ZK proof MUST be bound to the chain ID, the BBSC address and the submitting credential. 🚧 [`protocol::fhe::verify_ballot`](../protocol/src/fhe.rs) checks the proof against the metadata rebuilt from the context and the submitting leaf ([ballot submission §5](protocols/ballot-submission.md#5-verification-and-inclusion)); Core-API, which will use it, is not built yet (#41).
 - **[SM-04]** Core-API MUST deserialize untrusted cryptographic data only with size-limited, versioned safe deserialization ([data formats](protocols/data-formats.md)). 🚧 The readers are in [`protocol::fhe`](../protocol/src/fhe.rs) ([data formats §2](protocols/data-formats.md#2-tfhe-objects)); Core-API, which will use them, is not built yet.
 - **[SM-05]** The plaintext of an individual ballot MUST NOT be decrypted at any point of the protocol. Only the cipher tally is decrypted.
 - **[SM-06]** Core-API MUST store its DSK share encrypted at rest ([BA-07](adr/Base_Architecture.md#ba-07-core-api-key-share)).
