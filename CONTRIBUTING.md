@@ -37,7 +37,8 @@ The CI runner gets the same file through the `CARGO_CONFIG_TOML` variable (see [
 
 - Keep changes focused and related to the issue. Commit messages follow `#<issue> <Type>(<scope>): <summary>` (see `git log`).
 - Follow the existing code style and the conventions and the "When you change X, update Y" table in [CLAUDE.md](CLAUDE.md): cite requirement IDs, update status markers and docs in the same MR.
-- Add or update tests for behavioral changes. Security-critical work is test-first: conformance tests land in their own MR, disabled with `#[ignore = "pending #<issue>"]` / `vm.skip(true)`.
+- Add or update tests for behavioral changes. Security-critical work is test-first: conformance tests are committed to the issue branch before the implementation, disabled with `#[ignore = "pending #<issue>"]` / `vm.skip(true)` ([ADR-0073](docs/adr/0073-conformance-tests-on-the-issue-branch-and-reviews-in-the-issue-mr.md)).
+- Review findings are fixed in the same MR; they are not filed as separate issues.
 - Do not commit generated files, local configuration, build artifacts or credentials.
 
 ## Merge Requests
