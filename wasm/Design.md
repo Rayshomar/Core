@@ -59,7 +59,7 @@ Types come from the shared **`protocol` crate** (in `protocol/`, [BA-25](../docs
 
 | Type | Content |
 |---|---|
-| `ElectionContext` | `chain_id`, `bbsc_address`, `attempt`, `ballot_type`, `params_hash`, `ek_hash`, `crs_hash`, `evk_hash`, `revote_policy`, `storage_strategy`, `tally_width`, read from the BBSC by the host |
+| `ElectionContext` | `chain_id`, `bbsc_address`, `attempt`, `ballot_type`, `params_hash`, `ek_hash`, `crs_hash`, `evk_hash`, `tfhe_params`, `revote_policy`, `storage_strategy`, `tally_width`, read from the BBSC by the host |
 | `Credential` | `kind` (P-256 / secp256k1 / EOA) and `value` ([eligibility §1](../docs/protocols/eligibility.md#1-credentials)); reference: the rustdoc of `protocol::credential::Credential` ([`protocol/src/credential.rs`](../protocol/src/credential.rs), `cargo doc -p protocol`) |
 | `EligibilityProof` | `role`, `credential`, `weight`, `leaf`, `merkle_proof`; reference: the rustdoc of `protocol::merkle::EligibilityProof` ([`protocol/src/merkle.rs`](../protocol/src/merkle.rs)) |
 | `SealedSecret` | A secret (SSK or $\mathrm{DSK}_k$) in the sealed-secret envelope: version and kind in the header, Argon2id, XChaCha20-Poly1305 ([data formats §7](../docs/protocols/data-formats.md#7-encryption-to-a-party-and-sealed-secrets)) |

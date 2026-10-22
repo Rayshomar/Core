@@ -54,6 +54,8 @@ cargo check --target wasm32-unknown-unknown -p protocol -p signing -p dkg -p enc
 python3 -m unittest discover scripts/tests && python3 scripts/req-ids.py
 ```
 
+The FHE-heavy tests of `protocol` (keys, proofs, expansion) are outside `cargo test --workspace`; run them when you change `protocol::fhe`: `cargo test -p protocol --release --features server,test-keys`.
+
 ## Reporting Issues
 
 Include the following when reporting a bug:
