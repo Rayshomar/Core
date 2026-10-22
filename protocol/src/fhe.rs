@@ -272,6 +272,9 @@ pub enum ObjectKind {
     Crs,
     /// Ballot, a `ProvenCompactCiphertextList`.
     Ballot,
+    /// One `FheBool` or `FheUint` of the tally computation: a stage of `ballot::tally::tally_v1`
+    /// or a cipher tally entry (ADR-0071 point 9).
+    Ciphertext,
 }
 
 impl ObjectKind {
@@ -304,6 +307,7 @@ impl ObjectKind {
             Self::Evk => 256 << 20,
             Self::Crs => 4608 << 10,
             Self::Ballot => 1 << 20,
+            Self::Ciphertext => todo!("#117"),
         }
     }
 }
@@ -365,6 +369,17 @@ impl SafeDeserialize for CompactPkeCrs {}
 
 impl TfheObject for ProvenCompactCiphertextList {
     const KIND: ObjectKind = ObjectKind::Ballot;
+}
+
+impl TfheObject for tfhe::FheBool {
+    const KIND: ObjectKind = ObjectKind::Ciphertext;
+}
+
+impl<Id: tfhe::FheUintId> TfheObject for tfhe::FheUint<Id>
+where
+    Self: Serialize + Versionize + Named,
+{
+    const KIND: ObjectKind = ObjectKind::Ciphertext;
 }
 
 /// The canonical bytes of `obj`: TFHE-rs safe serialization with its versioned header, within

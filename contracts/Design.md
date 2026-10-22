@@ -69,7 +69,7 @@ flowchart TB
 | **Result** | Result bytes + hash | Finishing → Finished |
 | **Phase** | See §2.2 | Every transition |
 
-The configuration group is one Solidity struct, `ElectionConfig` in `src/interfaces/`, which Rust binds with alloy's `sol!`. The encodings are pinned by the vectors in `test-vectors/encodings.json`, generated with `cast` by `script/encoding-vectors.sh` and checked by `test/EncodingVectors.t.sol` and the `protocol` crate. `configHash()` is `keccak256(abi.encode("rayshomar/config/v1", config, parties, t))`; the ballot parameters are `abi.encode(id, params)` with a parameter struct per ballot type ([ADR-0065](../docs/adr/0065-canonical-encodings.md), [data formats §3](../docs/protocols/data-formats.md#3-hashing-and-domain-separation)).
+The configuration group is one Solidity struct, `ElectionConfig` in `src/interfaces/`, which Rust binds with alloy's `sol!`. The encodings are pinned by the vectors in `test-vectors/encodings.json`, generated with `cast` by `script/encoding-vectors.sh` and checked by `test/EncodingVectors.t.sol` and the `protocol` crate. `configHash()` is `keccak256(abi.encode("rayshomar/config/v1", config, parties, t))`; the ballot parameters are `abi.encode(id, params)` with a parameter struct per ballot type in `src/interfaces/BallotTypes.sol`, pinned by `test-vectors/ballot-types.json` (`script/ballot-type-vectors.sh`, `test/BallotTypeVectors.t.sol`) ([ADR-0065](../docs/adr/0065-canonical-encodings.md), [data formats §3](../docs/protocols/data-formats.md#3-hashing-and-domain-separation)).
 
 ### 2.2 Phases
 The BBSC mirrors the attempt's state ([overview §8](../docs/overview.md#8-election-life-cycle)) in its own phase machine. Phases only move forward.
@@ -208,7 +208,7 @@ contracts/
   src/Deployer.sol           DSC
   src/interfaces/  src/libraries/
   test/                      forge tests (incl. the cross-implementation vectors of ../test-vectors/)
-  script/                    deployment scripts; encoding-vectors.sh generates ../test-vectors/encodings.json
+  script/                    deployment scripts; encoding-vectors.sh and ballot-type-vectors.sh generate ../test-vectors/
 ```
 - Toolchain and dependencies ([ADR-0064](../docs/adr/0064-development-conventions-and-toolchain.md)): the newest stable Solidity 0.8.x, pinned to one exact version; OpenZeppelin Contracts 5.x (`MerkleProof`, `P256`, `WebAuthn`, `Create2`); Safe for the DSC ([BA-14](../docs/adr/Base_Architecture.md#ba-14-deployer-contract)). The ERC-4337 base contracts follow the EntryPoint version (§10).
 - Every external function, event and error carries **NatSpec** (`@notice`, `@dev`, `@param`, `@return`); `forge doc` generates the reference.

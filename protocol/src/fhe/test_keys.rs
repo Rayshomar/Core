@@ -33,6 +33,31 @@ impl TestKeys {
     }
 }
 
+impl TestKeys {
+    /// Keys and CRS derived from `seed` alone, so their bytes, and those of every ballot built with
+    /// [`seeded_ballot`], are the same on every run and machine (ADR-0071 point 9), as in
+    /// `research/tally-determinism`. The EvK has its casting key.
+    pub fn seeded(params: TfheParams, crs_max_bits: usize, seed: u64) -> Self {
+        let _ = (params, crs_max_bits, seed);
+        todo!("#117")
+    }
+}
+
+/// A ballot as [`ballot`] builds it, with its encryption and proof randomness derived from `seed`
+/// and the ballot's `index`, so its bytes are reproducible.
+pub fn seeded_ballot(
+    ek: &CompactPublicKey,
+    crs: &CompactPkeCrs,
+    shape: &BallotShape,
+    values: &[u64],
+    metadata: &[u8],
+    seed: u64,
+    index: u64,
+) -> ProvenCompactCiphertextList {
+    let _ = (ek, crs, shape, values, metadata, seed, index);
+    todo!("#117")
+}
+
 /// A fresh CRS for `params` of `crs_max_bits` bits.
 pub fn crs(params: TfheParams, crs_max_bits: usize) -> CompactPkeCrs {
     CompactPkeCrs::from_config(params.config(), crs_max_bits).expect("CRS")

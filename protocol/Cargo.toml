@@ -33,6 +33,8 @@ test-keys = ["client"]
 [dev-dependencies]
 # The raw format refused by every reader ([DF-04]); the version TFHE-rs 1.8.1 uses.
 bincode = "1.3.3"
+# Outer thread pools of the tally determinism test (ADR-0071 point 5); the version TFHE-rs uses.
+rayon = "1.12.0"
 serde_json = "1.0.154"
 
 # FHE-heavy conformance tests, outside the default `cargo test --workspace`.
@@ -42,4 +44,8 @@ required-features = ["test-keys"]
 
 [[test]]
 name = "fhe_ballots"
+required-features = ["server", "test-keys"]
+
+[[test]]
+name = "ballot_tally"
 required-features = ["server", "test-keys"]

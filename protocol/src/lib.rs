@@ -17,6 +17,8 @@
 
 use std::fmt;
 
+#[cfg(feature = "client")]
+pub mod ballot;
 pub mod credential;
 pub mod encoding;
 #[cfg(feature = "client")]

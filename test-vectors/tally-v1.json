@@ -1,0 +1,43 @@
+{
+  "//": "Reference vectors of the canonical tally tally/v1 (ADR-0071 point 9, ballot types §1.5, [BT-15]). Inputs are fixed here; keys, CRS and ballots come from protocol::fhe::test_keys::{TestKeys::seeded, seeded_ballot} with the case's seed (ballot i with index i). Every digest is the SHA-256 (hex) of the safe_serialize bytes; `digests` is {inputs: {ek, crs, ballots[i]}, expanded[i][j], valid[i], sanitized[i][j], widened[i][j], tally[j]} for ballot i and entry j. `expected` is the plaintext tally of the valid ballots. `digests` is null until it is filled from the x86-64-v2-AES CI runner (#117): run the tally_v1 vector test there and copy the digests it prints.",
+  "computation": "tally/v1",
+  "tfhe": "1.8.1",
+  "tfhe_params": "message_2_carry_2_ks_pbs_tuniform_2m128/v1",
+  "cases": [
+    {
+      "name": "c3_blank_w8",
+      "seed": 1,
+      "ballot_type": "single_choice/v1",
+      "params": {"candidates": 3, "allow_blank": true, "weighting": "none"},
+      "tally_width": 8,
+      "chain_id": 31337,
+      "bbsc": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "ballots": [
+        {"leaf": "0x0101010101010101010101010101010101010101010101010101010101010101", "weight": 1, "entries": [1, 0, 0]},
+        {"leaf": "0x0202020202020202020202020202020202020202020202020202020202020202", "weight": 1, "entries": [0, 0, 0]},
+        {"leaf": "0x0303030303030303030303030303030303030303030303030303030303030303", "weight": 1, "entries": [0, 1, 1]},
+        {"leaf": "0x0404040404040404040404040404040404040404040404040404040404040404", "weight": 1, "entries": [0, 0, 1]},
+        {"leaf": "0x0505050505050505050505050505050505050505050505050505050505050505", "weight": 1, "entries": [1, 1, 1]}
+      ],
+      "expected": [1, 0, 1],
+      "digests": null
+    },
+    {
+      "name": "c2_w32",
+      "seed": 2,
+      "ballot_type": "single_choice/v1",
+      "params": {"candidates": 2, "allow_blank": false, "weighting": "none"},
+      "tally_width": 32,
+      "chain_id": 31337,
+      "bbsc": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "ballots": [
+        {"leaf": "0x0101010101010101010101010101010101010101010101010101010101010101", "weight": 1, "entries": [0, 1]},
+        {"leaf": "0x0202020202020202020202020202020202020202020202020202020202020202", "weight": 1, "entries": [0, 0]},
+        {"leaf": "0x0303030303030303030303030303030303030303030303030303030303030303", "weight": 1, "entries": [1, 1]},
+        {"leaf": "0x0404040404040404040404040404040404040404040404040404040404040404", "weight": 1, "entries": [1, 0]}
+      ],
+      "expected": [1, 1],
+      "digests": null
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 # Ballot Types
 
-> **Status:** 📐 Designed · **Scope:** encoding, validity and tally of ballots; shared by WASM modules, Core-API and the CLI · **Last updated:** 2026-10-22
+> **Status:** 📐 Designed · **Scope:** encoding, validity and tally of ballots; shared by WASM modules, Core-API and the CLI · **Last updated:** 2026-10-23
 >
 > Decisions: [BA-04](../adr/Base_Architecture.md#ba-04-homomorphic-sanitization) (sanitization, invalid count), [BA-05](../adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width) (registry, v1 scope, tally width checks), [BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets) (size limits), [BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations) (public weights), [ADR-0065](../adr/0065-canonical-encodings.md) (parameter encoding), [ADR-0071](../adr/0071-canonical-tally-computation.md) (canonical computation, platforms). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `BT-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
@@ -131,7 +131,14 @@ A CPU model, OS, target or backend (for example a GPU) is added as a row once it
 | `ranked/v1` (elimination) | IRV / STV, Condorcet methods | Deferred after v1 ([BA-05](../adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width)) |
 
 ### 2.1 `single_choice/v1`
-- **Parameters:** `candidates` (count *J*), `allow_blank` (bool), `weighting`.
+- **Parameters:** `candidates` (count *J*), `allow_blank` (bool), `weighting`. The Solidity-ABI struct of [BT-14], in [`contracts/src/interfaces/BallotTypes.sol`](../../contracts/src/interfaces/BallotTypes.sol):
+
+  ```solidity
+  struct SingleChoiceParams { uint16 candidates; bool allowBlank; uint8 weighting; }
+  ```
+
+  `weighting` codes follow the table of §1.3: `0` none, `1` scale, `2` budget. The JSON view is `{"candidates": 3, "allow_blank": true, "weighting": "none"}`.
+- **Valid parameters** (**Proposed**): `1 ≤ candidates ≤ 512`, the ballot-size cap `MAX_BALLOT_BLOCKS` of [`protocol::fhe`](../../protocol/src/fhe.rs) (one block per candidate); only `weighting = 0` until `scale` and `budget` are built (#58). Other parameters, and parameter bytes that are not the canonical encoding of valid ones, are refused.
 - **Encoding:** a one-hot vector of *J* `FheBool`s; `m_j = 1` for the chosen candidate $C_j$.
 - **Validity:** `Σ m_j = 1`, or `Σ m_j ≤ 1` when `allow_blank`.
 - **Tally:** element-wise sum. **Result:** count per candidate (and blanks = counted ballots − Σ counts when `allow_blank`).
