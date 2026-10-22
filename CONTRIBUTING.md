@@ -47,14 +47,17 @@ An MR includes a concise description, the reason, the exact test commands you ra
 ```bash
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy -p protocol --all-targets --features server,test-keys -- -D warnings
 cargo test --workspace
+cargo test -p protocol --release --features server,test-keys
+cargo deny --workspace --all-features check bans
 sqlx migrate run --source db/migrations && cargo sqlx prepare --workspace --check
 cargo check --target wasm32-unknown-unknown -p protocol -p signing -p dkg -p encryption -p decryption
 (cd contracts && forge fmt --check && forge build && forge test)
 python3 -m unittest discover scripts/tests && python3 scripts/req-ids.py
 ```
 
-The FHE-heavy tests of `protocol` (keys, proofs, expansion) are outside `cargo test --workspace`; run them when you change `protocol::fhe`: `cargo test -p protocol --release --features server,test-keys`.
+The FHE-heavy tests of `protocol` (keys, proofs, expansion) are outside `cargo test --workspace`, in the `fhe-test` job; run them when you change `protocol::fhe`: `cargo test -p protocol --release --features server,test-keys`. Dependencies are optimised in dev and test builds too (`[profile.dev.package."*"]` in `Cargo.toml`), because unoptimised TFHE-rs takes minutes for one CRS.
 
 ## Reporting Issues
 
@@ -73,8 +76,10 @@ Include the following when reporting a bug:
 | Job | Reproduce locally |
 |---|---|
 | `fmt` | `cargo fmt --all --check` |
-| `clippy` | `cargo clippy --workspace --all-targets -- -D warnings` |
+| `clippy` | `cargo clippy --workspace --all-targets -- -D warnings`, then `cargo clippy -p protocol --all-targets --features server,test-keys -- -D warnings` |
 | `test` (PostgreSQL service, runs #74's migration test) | `export DATABASE_URL=postgresql://parsa:parsa@127.0.0.1:5432/crypto_db` (see [db/README.md](db/README.md)), then `cargo test --workspace` |
+| `fhe-test` | `cargo test -p protocol --release --features server,test-keys` |
+| `deny` (raw `bincode` banned from workspace code, [DF-04], [deny.toml](deny.toml)) | `cargo install cargo-deny --version '^0.20' --locked --no-default-features`, then `cargo deny --workspace --all-features check bans` |
 | `sqlx-check` | `sqlx migrate run --source db/migrations && cargo sqlx prepare --workspace --check` |
 | `wasm32` | `cargo check --target wasm32-unknown-unknown -p protocol -p signing -p dkg -p encryption -p decryption` |
 | `foundry` | `cd contracts && forge fmt --check && forge build && forge test` |
@@ -82,7 +87,7 @@ Include the following when reporting a bug:
 
 `tally-determinism` (research, #21) is not in the default pipeline: start it by hand, or run a pipeline with the variable `TALLY_DETERMINISM=1`. It runs [the harness's quick matrix](research/tally-determinism/README.md#runbook) with the FFT plan pinned, plus the scalar-SIMD build, on the runner's CPU (one to two hours) and keeps the result JSONs as artifacts.
 
-Jobs without a database run with `SQLX_OFFLINE=true`. Caches: Cargo registry (keyed on `Cargo.lock`), `target/` per job, `sqlx-cli`, Foundry's solc downloads (`svm`).
+Jobs without a database run with `SQLX_OFFLINE=true`. Caches: Cargo registry (keyed on `Cargo.lock`), `target/` per job, `sqlx-cli`, `cargo-deny`, Foundry's solc downloads (`svm`).
 
 CI/CD variables the owner may set (Settings → CI/CD → Variables), none is required:
 

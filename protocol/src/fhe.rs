@@ -18,6 +18,16 @@ use tfhe::named::Named;
 use tfhe::zk::CompactPkeCrs;
 use tfhe::{CompactPublicKey, ProvenCompactCiphertextList, ServerKey, Unversionize, Versionize};
 
+use tfhe::conformance::ParameterSetConformant;
+use tfhe::integer::ciphertext::IntegerProvenCompactCiphertextListConformanceParams;
+use tfhe::safe_serialization::{DeserializationConfig, SerializationConfig};
+use tfhe::shortint::parameters::{
+    PARAM_KEYSWITCH_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128,
+    PARAM_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128,
+    PARAM_PKE_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128,
+};
+use tfhe::{ConfigBuilder, FheTypes};
+
 use crate::encoding::{Address, B256, U256};
 
 #[cfg(feature = "test-keys")]
@@ -80,20 +90,57 @@ pub enum TfheParams {
 
 impl TfheParams {
     /// The identifier recorded on the BBSC (`ElectionConfig.tfheParams`).
+    /// **Proposed** text form: the compute set's name, then `/vN` for the triple of sets under
+    /// the pinned TFHE-rs version, which the BBSC records next to it (data formats §1).
     pub fn id(self) -> &'static str {
-        todo!("#23")
+        match self {
+            Self::V1 => "message_2_carry_2_ks_pbs_tuniform_2m128/v1",
+        }
     }
 
     /// The parameter set with identifier `id`; [`Error::UnknownParams`] for any other.
     pub fn from_id(id: &str) -> Result<Self, Error> {
-        let _ = id;
-        todo!("#23")
+        [Self::V1]
+            .into_iter()
+            .find(|p| p.id() == id)
+            .ok_or(Error::UnknownParams)
     }
 
     /// The TFHE-rs configuration: compute parameters, with the dedicated compact-public-key and
     /// casting parameters.
     pub fn config(self) -> tfhe::Config {
-        todo!("#23")
+        match self {
+            Self::V1 => {
+                ConfigBuilder::with_custom_parameters(PARAM_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128)
+                    .use_dedicated_compact_public_key_parameters((
+                        PARAM_PKE_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128,
+                        PARAM_KEYSWITCH_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128,
+                    ))
+                    .build()
+            }
+        }
+    }
+
+    /// Conformance parameters of a proven list under these parameters and `crs` ([DF-03]).
+    fn list_conformance(
+        self,
+        crs: &CompactPkeCrs,
+    ) -> IntegerProvenCompactCiphertextListConformanceParams {
+        match self {
+            Self::V1 => {
+                IntegerProvenCompactCiphertextListConformanceParams::from_crs_and_parameters(
+                    PARAM_PKE_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128,
+                    crs,
+                )
+            }
+        }
+    }
+
+    /// Message bits per block.
+    fn message_bits(self) -> u16 {
+        match self {
+            Self::V1 => 2,
+        }
     }
 }
 
@@ -106,17 +153,71 @@ pub enum EntryKind {
     Uint(u16),
 }
 
+impl EntryKind {
+    /// The TFHE-rs type of the entry; `None` for a width TFHE-rs has no type for.
+    fn fhe_type(self) -> Option<FheTypes> {
+        Some(match self {
+            Self::Bool => FheTypes::Bool,
+            Self::Uint(2) => FheTypes::Uint2,
+            Self::Uint(4) => FheTypes::Uint4,
+            Self::Uint(6) => FheTypes::Uint6,
+            Self::Uint(8) => FheTypes::Uint8,
+            Self::Uint(10) => FheTypes::Uint10,
+            Self::Uint(12) => FheTypes::Uint12,
+            Self::Uint(14) => FheTypes::Uint14,
+            Self::Uint(16) => FheTypes::Uint16,
+            Self::Uint(24) => FheTypes::Uint24,
+            Self::Uint(32) => FheTypes::Uint32,
+            Self::Uint(40) => FheTypes::Uint40,
+            Self::Uint(48) => FheTypes::Uint48,
+            Self::Uint(56) => FheTypes::Uint56,
+            Self::Uint(64) => FheTypes::Uint64,
+            Self::Uint(_) => return None,
+        })
+    }
+}
+
 /// The number and kinds of entries a ballot type declares for its parameters ([BT-03]); each
 /// ballot type builds it (#24).
+///
+/// A valid shape has 1 to [`MAX_BALLOT_BLOCKS`] blocks, and each integer entry is a whole number
+/// of blocks with a width TFHE-rs has an `FheUint` type for, up to 64 bits: 2–16 bits in steps
+/// of 2, then 24–64 bits in steps of 8.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BallotShape(pub Vec<EntryKind>);
 
+impl BallotShape {
+    /// Number of blocks of a ballot of this shape; [`Error::InvalidShape`] for an invalid shape.
+    fn blocks(&self, params: TfheParams) -> Result<usize, Error> {
+        let bits = params.message_bits();
+        let blocks = self
+            .0
+            .iter()
+            .map(|e| match *e {
+                EntryKind::Bool => Ok(1),
+                EntryKind::Uint(b) if b % bits == 0 && e.fhe_type().is_some() => {
+                    Ok(usize::from(b / bits))
+                }
+                EntryKind::Uint(_) => Err(Error::InvalidShape),
+            })
+            .sum::<Result<usize, Error>>()?;
+        if blocks == 0 || blocks > MAX_BALLOT_BLOCKS {
+            return Err(Error::InvalidShape);
+        }
+        Ok(blocks)
+    }
+}
+
+/// Largest number of blocks of a ballot shape; it bounds the CRS and ballot size limits
+/// ([DF-02]). **Proposed:** the ballot-size limits of BA-09 point 2 and [BS-21] come from
+/// benchmarks (#41); until then this cap admits, e.g., 64 candidates with 16-bit entries.
+pub const MAX_BALLOT_BLOCKS: usize = 512;
+
 /// `crs_max_bits` for ballots of `shape` (key generation §1): enough plaintext bits for every
 /// block of the shape in one proven list. [`Error::InvalidShape`] for an empty or
-/// non-block-aligned shape.
+/// non-block-aligned shape, or one over [`MAX_BALLOT_BLOCKS`].
 pub fn crs_max_bits(params: TfheParams, shape: &BallotShape) -> Result<usize, Error> {
-    let _ = (params, shape);
-    todo!("#23")
+    Ok(shape.blocks(params)? * usize::from(params.message_bits()))
 }
 
 /// Kind of TFHE object read from outside, each with its size limit ([DF-02]).
@@ -133,10 +234,67 @@ pub enum ObjectKind {
 }
 
 impl ObjectKind {
-    /// Largest accepted serialized size in bytes; larger input is refused before parsing.
+    /// Largest accepted serialized size in bytes; larger input is refused before parsing
+    /// ([DF-02]).
+    ///
+    /// Serialized sizes measured with [`TfheParams::V1`] and TFHE-rs 1.8.1 (they do not depend on
+    /// the key or the plaintexts), and the limits set from them:
+    ///
+    /// | Kind | Measured | Limit | Margin |
+    /// |---|---|---|---|
+    /// | EK | 33,018 | 1 MiB | floor |
+    /// | EvK (with casting key) | 240,838,576 | 256 MiB | +11% |
+    /// | CRS, 2 to 4 bits | 3,394,024 | | |
+    /// | CRS, 1024 bits ([`MAX_BALLOT_BLOCKS`]) | 3,981,544 | 4.5 MiB | +18% |
+    /// | Ballot, 1 block | 18,674 | 20 KiB + 32 bytes per block, in [`read_ballot`] | +10% |
+    /// | Ballot, 512 `Uint(2)` entries | 28,890 | | +28% |
+    /// | Ballot, any | | 1 MiB | floor |
+    ///
+    /// A CRS grows by about 1,150 bytes per block and a ballot by about 20 bytes per block
+    /// (12 bytes with `Bool` entries). No limit is below 1 MiB: serde preallocates up to 1 MiB
+    /// for a sequence whose length the bytes claim, so a lower limit would not bound a reader's
+    /// largest allocation. [`read_ballot`] refuses input over its shape's limit, and
+    /// [`ObjectKind::Ballot`]'s 1 MiB bounds what [`safe_serialize`] writes, including test
+    /// ballots split into several proven lists of about 18.7 kB each. Limits for the DSK shares
+    /// and the cipher tally come with their formats (#39, #24).
     pub fn size_limit(self) -> u64 {
-        todo!("#23")
+        match self {
+            Self::Ek => 1 << 20,
+            Self::Evk => 256 << 20,
+            Self::Crs => 4608 << 10,
+            Self::Ballot => 1 << 20,
+        }
     }
+}
+
+/// Size limit of a ballot of `blocks` blocks (see [`ObjectKind::size_limit`]).
+fn ballot_size_limit(blocks: usize) -> u64 {
+    (20 << 10) + 32 * blocks as u64
+}
+
+/// Start of every safe-serialization header TFHE-rs 1.8.1 writes: `header_version` "0.5" as a
+/// `u64` length and its bytes, then the `Versioned` mode (`u32` 0). TFHE-rs also reads the
+/// unversioned mode, which [DF-01] excludes, so the readers check this prefix first.
+const VERSIONED_PREFIX: [u8; 15] = [3, 0, 0, 0, 0, 0, 0, 0, b'0', b'.', b'5', 0, 0, 0, 0];
+
+/// Reads one `T` that fills `bytes` exactly, within `limit` ([DF-02]).
+fn read<T: DeserializeOwned + Unversionize + Named>(bytes: &[u8], limit: u64) -> Result<T, Error> {
+    if bytes.len() as u64 > limit {
+        return Err(Error::TooLarge);
+    }
+    if !bytes.starts_with(&VERSIONED_PREFIX) {
+        return Err(Error::Malformed);
+    }
+    let mut rest = bytes;
+    let obj = DeserializationConfig::new(limit)
+        .disable_conformance()
+        .deserialize_from(&mut rest)
+        .map_err(|_| Error::Malformed)?;
+    // Trailing bytes would give one object a second byte form ([DF-01]).
+    if !rest.is_empty() {
+        return Err(Error::Malformed);
+    }
+    Ok(obj)
 }
 
 /// A TFHE object with its [`ObjectKind`], written with [`safe_serialize`].
@@ -171,16 +329,18 @@ impl TfheObject for ProvenCompactCiphertextList {
 /// The canonical bytes of `obj`: TFHE-rs safe serialization with its versioned header, within
 /// the kind's size limit ([DF-01]).
 pub fn safe_serialize<T: TfheObject>(obj: &T) -> Result<Vec<u8>, Error> {
-    let _ = obj;
-    todo!("#23")
+    let mut bytes = Vec::new();
+    SerializationConfig::new(T::KIND.size_limit())
+        .serialize_into(obj, &mut bytes)
+        .map_err(|_| Error::Serialization)?;
+    Ok(bytes)
 }
 
 /// Reads an object written by [`safe_serialize`], refusing bytes over the kind's size limit
 /// before parsing ([DF-01], [DF-02], [SM-04]). Never panics, and never allocates more than the
 /// limit, whatever the input.
 pub fn safe_deserialize<T: SafeDeserialize>(bytes: &[u8]) -> Result<T, Error> {
-    let _ = bytes;
-    todo!("#23")
+    read(bytes, T::KIND.size_limit())
 }
 
 /// Reads a ballot with the size limit and conformance to `params`, `crs` and `shape`: one proven
@@ -192,8 +352,17 @@ pub fn read_ballot(
     shape: &BallotShape,
     bytes: &[u8],
 ) -> Result<ProvenCompactCiphertextList, Error> {
-    let _ = (params, crs, shape, bytes);
-    todo!("#23")
+    let blocks = shape.blocks(params)?;
+    let list: ProvenCompactCiphertextList = read(bytes, ballot_size_limit(blocks))?;
+    // Packed lists carry two blocks per LWE ciphertext, in its message and carry bits. A shape
+    // the CRS cannot prove in one list is refused, as conformance alone admits several lists.
+    let one_list = blocks.div_ceil(2) <= crs.max_num_messages().0;
+    let kinds = list.len() == shape.0.len()
+        && (shape.0.iter().enumerate()).all(|(i, e)| list.get_kind_of(i) == e.fhe_type());
+    if !(one_list && kinds && list.is_conformant(&params.list_conformance(crs))) {
+        return Err(Error::NotConformant);
+    }
+    Ok(list)
 }
 
 /// What a host reads from the BBSC about an election attempt (wasm/Design.md §3).
@@ -253,4 +422,101 @@ pub fn verify_ballot(
 ) -> Result<tfhe::CompactCiphertextListExpander, Error> {
     let _ = (ctx, leaf, payload_hash, ct, shape, keys);
     todo!("#23")
+}
+
+#[cfg(all(test, feature = "test-keys"))]
+mod tests {
+    use tfhe::shortint::parameters::v1_8::{
+        V1_8_PARAM_KEYSWITCH_PKE_TO_SMALL_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128_ZKV1,
+        V1_8_PARAM_PKE_TO_SMALL_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128_ZKV1,
+    };
+    use tfhe::{ClientKey, CompactPublicKey};
+
+    use super::EntryKind::{Bool, Uint};
+    use super::*;
+
+    const PARAMS: TfheParams = TfheParams::V1;
+
+    /// An EK of `config`; no EvK, which these tests do not need.
+    fn new_ek(config: tfhe::Config) -> CompactPublicKey {
+        CompactPublicKey::new(&ClientKey::generate(config))
+    }
+
+    fn ballot(ek: &CompactPublicKey, crs: &CompactPkeCrs, entries: Vec<EntryKind>) -> Vec<u8> {
+        let values = vec![1; entries.len()];
+        let list = test_keys::ballot(ek, crs, &BallotShape(entries), &values, b"m");
+        safe_serialize(&list).expect("serialize")
+    }
+
+    /// [DF-02] The limits admit the largest objects: the EK, and a CRS and a ballot of
+    /// [`MAX_BALLOT_BLOCKS`] blocks of the largest entry encoding. The EvK is checked by the
+    /// `fhe_objects` round trip.
+    #[test]
+    fn limits_admit_the_largest_objects() {
+        let ek = new_ek(PARAMS.config());
+        assert!(safe_serialize(&ek).expect("EK").len() as u64 <= ObjectKind::Ek.size_limit());
+        let shape = BallotShape(vec![Uint(2); MAX_BALLOT_BLOCKS]);
+        let crs = test_keys::crs(PARAMS, crs_max_bits(PARAMS, &shape).expect("shape"));
+        let crs_bytes = safe_serialize(&crs).expect("CRS");
+        assert!(crs_bytes.len() as u64 <= ObjectKind::Crs.size_limit());
+        assert!(safe_deserialize::<CompactPkeCrs>(&crs_bytes).is_ok());
+        let ct = ballot(&ek, &crs, shape.0.clone());
+        assert!(ct.len() as u64 <= ObjectKind::Ballot.size_limit());
+        assert!(read_ballot(PARAMS, &crs, &shape, &ct).is_ok());
+
+        let mut over = shape.0;
+        over.push(Bool);
+        assert_eq!(
+            crs_max_bits(PARAMS, &BallotShape(over)),
+            Err(Error::InvalidShape)
+        );
+    }
+
+    /// [DF-01], [DF-03] The reader refuses trailing bytes, and a ballot of another entry count or
+    /// kinds, of a shape the CRS cannot prove in one list, or under another parameter set.
+    #[test]
+    fn read_ballot_checks_conformance() {
+        let shape = BallotShape(vec![Bool, Bool, Bool, Uint(8)]);
+        let ek = new_ek(PARAMS.config());
+        let crs = test_keys::crs(PARAMS, 24);
+        let read = |ct: &[u8]| read_ballot(PARAMS, &crs, &shape, ct);
+
+        let ct = ballot(&ek, &crs, shape.0.clone());
+        assert!(read(&ct).is_ok());
+        let mut trailing = ct.clone();
+        trailing.push(0);
+        assert_eq!(read(&trailing).err(), Some(Error::Malformed));
+
+        for entries in [
+            vec![Bool, Bool, Bool, Uint(8), Bool],
+            vec![Bool, Bool, Uint(8)],
+            vec![Uint(2), Bool, Bool, Uint(8)],
+            vec![Bool; 7],
+            vec![Uint(8), Bool, Bool, Bool],
+        ] {
+            let ct = ballot(&ek, &crs, entries.clone());
+            assert_eq!(read(&ct).err(), Some(Error::NotConformant), "{entries:?}");
+        }
+
+        // A CRS for 2 blocks: the 7-block ballot does not fit it, and the same entries split
+        // into several lists are over the shape's size limit.
+        let small = test_keys::crs(PARAMS, 4);
+        assert_eq!(
+            read_ballot(PARAMS, &small, &shape, &ct).err(),
+            Some(Error::NotConformant)
+        );
+        let split = ballot(&ek, &small, shape.0.clone());
+        assert!(read_ballot(PARAMS, &small, &shape, &split).is_err());
+
+        let other =
+            ConfigBuilder::with_custom_parameters(PARAM_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128)
+                .use_dedicated_compact_public_key_parameters((
+                    V1_8_PARAM_PKE_TO_SMALL_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128_ZKV1,
+                    V1_8_PARAM_KEYSWITCH_PKE_TO_SMALL_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128_ZKV1,
+                ))
+                .build();
+        let other_crs = CompactPkeCrs::from_config(other, 24).expect("CRS");
+        let ct = ballot(&new_ek(other), &other_crs, shape.0.clone());
+        assert_eq!(read(&ct).err(), Some(Error::NotConformant));
+    }
 }

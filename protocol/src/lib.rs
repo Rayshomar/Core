@@ -6,10 +6,13 @@
 //! forms ([`ids`], data formats §5, [DF-18], [DF-19]), credentials and the SPK fingerprint
 //! ([`credential`], eligibility §1, [KG-07]), the eligibility leaf, the Merkle tree and eligibility
 //! proofs ([`merkle`], eligibility §3, [DF-17], [EL-10]), and signature and PoP verification
-//! ([`signature`], data formats §3.1, eligibility §1–2, [DF-21], [EL-04], [EL-05], [EL-15]).
+//! ([`signature`], data formats §3.1, eligibility §1–2, [DF-21], [EL-04], [EL-05], [EL-15]), and
+//! the TFHE parameters, ballot shapes and safe (de)serialization of TFHE objects with measured
+//! size limits (`fhe`, feature `client`, data formats §2, [DF-01]–[DF-04], [SM-04]), with local
+//! test keys under the feature `test-keys`.
 //!
-//! Interface only, pending #23: TFHE parameters, safe (de)serialization and ballot proof
-//! verification (`fhe`, feature `client`, data formats §2).
+//! Interface only, pending #23: ballot proof verification (`fhe::verify_ballot`, feature
+//! `server`).
 
 use std::fmt;
 

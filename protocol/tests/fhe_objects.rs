@@ -132,7 +132,6 @@ fn round_trip<T: SafeDeserialize>(obj: &T) {
 
 /// [DF-01] EK, EvK, CRS and a ballot round-trip through the wrappers with the versioned header.
 #[test]
-#[ignore = "pending #23"]
 fn objects_round_trip_with_versioned_header() {
     let f = fixture();
     round_trip(&f.keys.ek);
@@ -208,7 +207,6 @@ fn refuses_hostile_bytes<T: SafeDeserialize>(obj: &T, step: usize, read: impl Fn
 
 /// [DF-02], [SM-04] The EK reader refuses hostile bytes without panicking or over-allocating.
 #[test]
-#[ignore = "pending #23"]
 fn ek_reader_refuses_hostile_bytes() {
     refuses_hostile_bytes(&fixture().keys.ek, 97, |b| {
         safe_deserialize::<CompactPublicKey>(b).is_ok()
@@ -218,7 +216,6 @@ fn ek_reader_refuses_hostile_bytes() {
 /// [DF-02], [SM-04] The EvK reader refuses hostile bytes without panicking or over-allocating.
 /// The EvK is large, so fewer body positions are flipped.
 #[test]
-#[ignore = "pending #23"]
 fn evk_reader_refuses_hostile_bytes() {
     let evk = &fixture().keys.evk;
     let len = safe_serialize(evk).expect("serialize").len();
@@ -230,7 +227,6 @@ fn evk_reader_refuses_hostile_bytes() {
 /// [DF-02], [SM-04] The CRS reader refuses hostile bytes without panicking or over-allocating.
 /// Reading a CRS checks its curve points, which is slow, so fewer body positions are flipped.
 #[test]
-#[ignore = "pending #23"]
 fn crs_reader_refuses_hostile_bytes() {
     let crs = &fixture().keys.crs;
     let len = safe_serialize(crs).expect("serialize").len();
@@ -242,7 +238,6 @@ fn crs_reader_refuses_hostile_bytes() {
 /// [DF-02], [SM-04] The ballot reader refuses hostile bytes without panicking or
 /// over-allocating.
 #[test]
-#[ignore = "pending #23"]
 fn ballot_reader_refuses_hostile_bytes() {
     let ballot = &fixture().ballot;
     let limit = usize::try_from(ObjectKind::Ballot.size_limit()).expect("limit fits in memory");
@@ -283,7 +278,6 @@ fn refuses_raw_bincode<T: TfheObject>(obj: &T, read: impl Fn(&[u8]) -> bool) {
 
 /// [DF-04] Every reader refuses the raw `bincode` serialization of the legacy prototype.
 #[test]
-#[ignore = "pending #23"]
 fn raw_bincode_is_refused_by_every_reader() {
     let f = fixture();
     refuses_raw_bincode(&f.keys.ek, |b| {

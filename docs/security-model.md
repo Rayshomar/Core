@@ -1,6 +1,6 @@
 # Security and Trust Model
 
-> **Status:** 📐 Designed · **Scope:** the whole Rayshomar-Core system · **Last updated:** 2026-10-16
+> **Status:** 📐 Designed · **Scope:** the whole Rayshomar-Core system · **Last updated:** 2026-10-22
 >
 > Terms and abbreviations: see [overview §12](overview.md#12-notation-and-glossary). The words MUST, MUST NOT, SHOULD and MAY are used as defined in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `SM-nn` ([BA-01](adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
@@ -74,7 +74,7 @@ Requirements that follow:
 - **[SM-01]** The threshold *t* MUST be at least 2.
 - **[SM-02]** Core-API MUST NOT hold more than one DSK share.
 - **[SM-03]** Every ballot's ZK proof MUST be bound to the chain ID, the BBSC address and the submitting credential.
-- **[SM-04]** Core-API MUST deserialize untrusted cryptographic data only with size-limited, versioned safe deserialization ([data formats](protocols/data-formats.md)).
+- **[SM-04]** Core-API MUST deserialize untrusted cryptographic data only with size-limited, versioned safe deserialization ([data formats](protocols/data-formats.md)). 🚧 The readers are in [`protocol::fhe`](../protocol/src/fhe.rs) ([data formats §2](protocols/data-formats.md#2-tfhe-objects)); Core-API, which will use them, is not built yet.
 - **[SM-05]** The plaintext of an individual ballot MUST NOT be decrypted at any point of the protocol. Only the cipher tally is decrypted.
 - **[SM-06]** Core-API MUST store its DSK share encrypted at rest ([BA-07](adr/Base_Architecture.md#ba-07-core-api-key-share)).
 - **[SM-07]** Core-API MUST NOT include its DSK share in backups ([BA-07](adr/Base_Architecture.md#ba-07-core-api-key-share)).

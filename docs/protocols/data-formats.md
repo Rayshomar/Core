@@ -1,6 +1,6 @@
 # Data Formats
 
-> **Status:** 🚧 Partly implemented · **Scope:** serialization, hashing, identifiers and large-data references used across all parts · **Last updated:** 2026-10-21
+> **Status:** 🚧 Partly implemented · **Scope:** serialization, hashing, identifiers and large-data references used across all parts · **Last updated:** 2026-10-22
 >
 > Decisions: [BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust) (no-chain board), [BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability) (storage strategies, IPFS, ballots on chain, pinning and archive), [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility) (registration message), [BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest) (release manifest), [ADR-0064](../adr/0064-development-conventions-and-toolchain.md) (identifiers), [ADR-0065](../adr/0065-canonical-encodings.md) (canonical encodings), [ADR-0066](../adr/0066-cryptographic-building-blocks.md) (HPKE, sealed secrets, release manifest), [ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md) (no-chain board), [ADR-0068](../adr/0068-v1-scope-archive-and-retention.md) (archive format, deferrals), [ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md) (encoding of the tagged hashes), [ADR-0070](../adr/0070-external-id-format-and-untagged-no-chain-signature-hash.md) (external IDs, the untagged no-chain ballot signature hash), [ADR-0072](../adr/0072-spk-fingerprint-and-webauthn-signature-rules.md) (SPK fingerprint, WebAuthn indices and signature bytes). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `DF-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
@@ -13,6 +13,8 @@
 
 ## 2. TFHE objects
 
+> **Status:** 🚧 Partly implemented: [`protocol::fhe`](../../protocol/src/fhe.rs) (rustdoc: `cargo doc -p protocol --features server,test-keys`) writes and reads the EK, EvK, CRS and ballots with safe serialization and the versioned header only, refuses input over each kind's measured size limit before parsing (`ObjectKind::size_limit`), and reads ballots with conformance parameters from their `BallotShape` and the CRS (`read_ballot`). Raw `bincode` is banned from workspace code by cargo-deny ([deny.toml](../../deny.toml)). Remaining: ballot proof verification (#23), the cipher tally's format and limit (#24), DSK shares (#39), and Core-API and the CLI, which will use these readers.
+
 **[DF-01]** TFHE objects (EK, EvK, CRS, ballot lists, cipher tally, DSK shares) MUST be serialized with TFHE-rs's **safe serialization** (`tfhe::safe_serialization` in Rust, the `safe_serialize` / `safe_deserialize` methods in the JS API):
 
 - it embeds a type and version header, so objects remain readable across TFHE-rs versions;
@@ -23,7 +25,7 @@ Requirements:
 - **[DF-02]** Core-API and the CLI MUST deserialize every TFHE object received from outside with a size limit.
 - **[DF-03]** Core-API and the CLI MUST deserialize every ballot with conformance parameters derived from the ballot type ([ballot types](ballot-types.md)).
 - **[DF-04]** The raw `bincode` serialization used by the removed legacy prototype ([src/Design.md §12](../../src/Design.md#12-legacy-prototype-in-src)) MUST NOT be used for new data.
-- Concrete size limits per object type are set during implementation, once parameters are fixed and sizes measured.
+- The size limits per object kind, with the measured sizes and margins, are in the rustdoc of `protocol::fhe::ObjectKind::size_limit`. They assume at most `MAX_BALLOT_BLOCKS` blocks per ballot, a **Proposed** cap until the ballot-size limits of [BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets) and [BS-21] are set (#41).
 
 ## 3. Hashing and domain separation
 
