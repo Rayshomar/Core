@@ -255,8 +255,8 @@ Each row is a decision some slice needs. **The owner accepted every recommendati
 
 The planner reads these with each planning issue; the issue bodies don't repeat them.
 
-- **Conformance first** ([BA-01](../../docs/adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4). Security-critical tasks get a `Conformance` task first, disabled with `#[ignore = "pending #<issue>"]` or `vm.skip(true)`. **Group conformance tests by feature**: one conformance task may cover several requirements of one slice, within the size limit, so a slice does not double its task count requirement by requirement.
-- **Review task.** Every security-critical slice ends with a review by a fresh session (Opus, high or xhigh): an MR adding `docs/reviews/<date>-<slice>.md`. Findings become `Bug` issues. (§3 lever 3 would move these to one per milestone for M3–M5.)
+- **Conformance first** ([BA-01](../../docs/adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4, [ADR-0073](../../docs/adr/0073-conformance-tests-on-the-issue-branch-and-reviews-in-the-issue-mr.md)). Security-critical tasks get a `Conformance` task first, committed to the issue branch with no MR of its own, disabled with `#[ignore = "pending #<issue>"]` or `vm.skip(true)`. **Group conformance tests by feature**: one conformance task may cover several requirements of one slice, within the size limit, so a slice does not double its task count requirement by requirement.
+- **No review task** ([ADR-0073](../../docs/adr/0073-conformance-tests-on-the-issue-branch-and-reviews-in-the-issue-mr.md), replacing the review task of this draft: an MR adding `docs/reviews/<date>-<slice>.md`, findings as `Bug` issues). Once all tasks are closed, the reviewer reviews the issue MR, as its security review when the issue is security-critical. Findings stay in that MR and are fixed there, never filed as issues.
 - **Models.** The developer runs Sonnet at high effort by default. The planner adds `model:opus` for hardness 3 and up and `effort:medium` for docs-only or mechanical tasks; `Security-critical` tasks get Opus automatically. Each issue below gives the expected mix.
 - **Docs in the same MR.** Each task cites its requirement IDs in rustdoc, NatSpec or SQL comments and in its tests, and updates the status markers and the docs listed in CLAUDE.md's "When you change X, update Y" table. Run `graphify update .` after code changes.
 - **Process files.** MRs that touch `.gitlab-ci.yml`, `.claude/`, `CLAUDE.md`, `docs/adr/` or `docs/foundations.md` always go to the owner.
@@ -407,7 +407,7 @@ Each issue below is written in the template of Handoff 02 §9; in GitLab, the bo
 
 **Depends on.** M1-4; M1-2 for the tally task only. Decisions D-04, D-26.
 
-**Notes for the planner.** About 7 tasks: framework and parameters (`model:opus`), conformance and implementation for the plaintext side (`validate`, `encode`, `value_max`, *W*), conformance and implementation for the homomorphic side (`Valid`, sanitization, tally, with local keys), `decode`, review. Plan the tally task last, so it can wait for D-26 without blocking the rest.
+**Notes for the planner.** About 7 tasks: framework and parameters (`model:opus`), conformance and implementation for the plaintext side (`validate`, `encode`, `value_max`, *W*), conformance and implementation for the homomorphic side (`Valid`, sanitization, tally, with local keys), `decode`. Plan the tally task last, so it can wait for D-26 without blocking the rest.
 
 ### M2 Contracts (human track)
 
@@ -447,7 +447,7 @@ Each issue below is written in the template of Handoff 02 §9; in GitLab, the bo
 
 **Depends on.** M1-1, M0-1. Decisions D-03, D-12, D-18 (Solidity part).
 
-**Notes for the planner.** About 8 tasks: setup (normal), conformance tasks for the developer bot, implementation tasks for the human developer, review. Pitfalls: no setter may touch the configuration after `initialize`; events must carry the data itself under the `calldata` strategy.
+**Notes for the planner.** About 8 tasks: setup (normal), conformance tasks for the developer bot, implementation tasks for the human developer. Pitfalls: no setter may touch the configuration after `initialize`; events must carry the data itself under the `calldata` strategy.
 
 #### M2-3 · Build BBSC ballot submission, statuses and the ballot cap
 
@@ -644,7 +644,7 @@ Each issue below is written in the template of Handoff 02 §9; in GitLab, the bo
 
 **Depends on.** M3-1, M3-2, M1-3, M1-5. Decisions D-07, D-10, D-16.
 
-**Notes for the planner.** About 9 tasks: CRUD with Sonnet; configuration guards, tokens and PoP registration as conformance-first pairs; review.
+**Notes for the planner.** About 9 tasks: CRUD with Sonnet; configuration guards, tokens and PoP registration as conformance-first pairs.
 
 #### M3-5 · Run the attempt state machine and freeze eligibility at Starting
 
@@ -1072,7 +1072,7 @@ Each issue below is written in the template of Handoff 02 §9; in GitLab, the bo
 
 **Depends on.** M1-5, M4-4, M6-2. Decision D-04.
 
-**Notes for the planner.** About 9 tasks: one conformance and one implementation task per type, plus `report_invalid` and a review. `budget` needs the weight bound on every entry (BT-08).
+**Notes for the planner.** About 9 tasks: one conformance and one implementation task per type, plus `report_invalid`. `budget` needs the weight bound on every entry (BT-08).
 
 #### M8-2 · Protect registration: replacement, token-only mode and statistics
 

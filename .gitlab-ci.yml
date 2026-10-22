@@ -22,7 +22,16 @@ variables:
   XDG_DATA_HOME: $CI_PROJECT_DIR/.cache/xdg-data # svm (solc) lives in $XDG_DATA_HOME/svm
   SQLX_OFFLINE: "true" # jobs with a database set it to "false"
   CARGO_TERM_COLOR: always
+  # Line tables keep file:line in backtraces; with full debug info every test executable that links
+  # tfhe was ~600 MB. A change here rebuilds every artifact: bump the -vN of the target/ cache keys.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  # The caches stay on the runner's disk: multi-threaded zip, light compression.
+  FF_USE_FASTZIP: "true"
+  CACHE_COMPRESSION_LEVEL: fastest
 
+# A job that caches target/ ends with `cargo clean --workspace` (plus its profile or target), so the
+# cache holds dependencies only: workspace crates are rebuilt on every commit anyway, and without
+# it stale test executables pile up until Cargo.lock changes.
 .rust:
   image: $RUST_IMAGE
   cache:
@@ -31,7 +40,7 @@ variables:
         files: [Cargo.lock]
       paths: [.cargo/registry, .cargo/git]
     - key:
-        prefix: $CI_JOB_NAME
+        prefix: $CI_JOB_NAME-v2
         files: [Cargo.lock, rust-toolchain.toml]
       paths: [target/]
   before_script:
@@ -55,6 +64,7 @@ variables:
 
 fmt:
   extends: .rust
+  cache: [] # rustfmt reads only the sources
   script:
     - cargo fmt --all --check
 
@@ -63,18 +73,21 @@ clippy:
   script:
     - cargo clippy --workspace --all-targets -- -D warnings
     - cargo clippy -p protocol --all-targets --features server,test-keys -- -D warnings
+    - cargo clean --workspace
 
 # Includes the migration test of #74, which runs against the PostgreSQL service.
 test:
   extends: [.rust, .postgres]
   script:
     - cargo test --workspace
+    - cargo clean --workspace
 
 # The FHE-heavy tests of protocol (keys, proofs, expansion), optimised, outside the `test` job.
 fhe-test:
   extends: .rust
   script:
     - cargo test -p protocol --release --features server,test-keys
+    - cargo clean --workspace --release
 
 # Raw bincode banned from workspace code ([DF-04], deny.toml). cargo-deny is installed once into
 # a cached dir, like sqlx-cli.
@@ -114,7 +127,7 @@ sqlx-check:
         files: [Cargo.lock]
       paths: [.cargo/registry, .cargo/git]
     - key:
-        prefix: $CI_JOB_NAME
+        prefix: $CI_JOB_NAME-v2
         files: [Cargo.lock, rust-toolchain.toml]
       paths: [target/]
     - key:
@@ -126,11 +139,13 @@ sqlx-check:
     - export PATH="$PWD/.cache/sqlx-cli/bin:$PATH"
     - sqlx migrate run --source db/migrations
     - cargo sqlx prepare --workspace --check
+    - cargo clean --workspace
 
 wasm32:
   extends: .rust
   script:
     - cargo check --target wasm32-unknown-unknown -p protocol -p signing -p dkg -p encryption -p decryption
+    - cargo clean --workspace --target wasm32-unknown-unknown
 
 foundry:
   image:
@@ -149,9 +164,12 @@ foundry:
 # Research (#81): the tally-determinism quick matrix on the runner's CPU, with the FFT plan pinned
 # (force-fft-dif4) because a measured plan changes the bytes from one process to the next. Never
 # in the default pipeline: started by hand, or by a pipeline run with TALLY_DETERMINISM=1. The
-# results are the artifact, and a base64 tar.gz of them in the log.
+# results are the artifact, and a base64 tar.gz of them in the log. Only the runner tagged long-run
+# takes it, so its one to two hours never hold up the shared runner; it stays pending until that
+# runner is online.
 tally-determinism:
   extends: .rust
+  tags: [long-run]
   rules:
     - if: $TALLY_DETERMINISM == "1"
     - when: manual

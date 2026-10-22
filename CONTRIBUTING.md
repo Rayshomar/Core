@@ -37,7 +37,8 @@ The CI runner gets the same file through the `CARGO_CONFIG_TOML` variable (see [
 
 - Keep changes focused and related to the issue. Commit messages follow `#<issue> <Type>(<scope>): <summary>` (see `git log`).
 - Follow the existing code style and the conventions and the "When you change X, update Y" table in [CLAUDE.md](CLAUDE.md): cite requirement IDs, update status markers and docs in the same MR.
-- Add or update tests for behavioral changes. Security-critical work is test-first: conformance tests land in their own MR, disabled with `#[ignore = "pending #<issue>"]` / `vm.skip(true)`.
+- Add or update tests for behavioral changes. Security-critical work is test-first: conformance tests are committed to the issue branch before the implementation, disabled with `#[ignore = "pending #<issue>"]` / `vm.skip(true)` ([ADR-0073](docs/adr/0073-conformance-tests-on-the-issue-branch-and-reviews-in-the-issue-mr.md)).
+- Review findings are fixed in the same MR; they are not filed as separate issues.
 - Do not commit generated files, local configuration, build artifacts or credentials.
 
 ## Merge Requests
@@ -86,9 +87,9 @@ Include the following when reporting a bug:
 | `foundry` | `cd contracts && forge fmt --check && forge build && forge test` |
 | `req-ids` | `python3 -m unittest discover scripts/tests && python3 scripts/req-ids.py` |
 
-`tally-determinism` (research, #21) is not in the default pipeline: start it by hand, or run a pipeline with the variable `TALLY_DETERMINISM=1`. It runs [the harness's quick matrix](research/tally-determinism/README.md#runbook) with the FFT plan pinned, plus the scalar-SIMD build, on the runner's CPU (one to two hours) and keeps the result JSONs as artifacts.
+`tally-determinism` (research, #21) is not in the default pipeline: start it by hand, or run a pipeline with the variable `TALLY_DETERMINISM=1`. It runs [the harness's quick matrix](research/tally-determinism/README.md#runbook) with the FFT plan pinned, plus the scalar-SIMD build, on the runner's CPU (one to two hours) and keeps the result JSONs as artifacts. Only the runner tagged `long-run` takes it; the job stays pending until that runner is online.
 
-Jobs without a database run with `SQLX_OFFLINE=true`. Caches: Cargo registry (keyed on `Cargo.lock`), `target/` per job, `sqlx-cli`, `cargo-deny`, Foundry's solc downloads (`svm`).
+Jobs without a database run with `SQLX_OFFLINE=true`. Debug builds carry line tables only (`CARGO_PROFILE_DEV_DEBUG=line-tables-only`). Caches: Cargo registry (keyed on `Cargo.lock`), `target/` per job (keyed on `Cargo.lock` and `rust-toolchain.toml`; the job ends with `cargo clean --workspace`, so it keeps dependencies only), `sqlx-cli`, `cargo-deny`, Foundry's solc downloads (`svm`). A change to a variable that rebuilds every artifact (a `CARGO_PROFILE_*`, `RUSTFLAGS`) bumps the `-vN` of the `target/` cache keys, so the old artifacts are not carried along.
 
 CI/CD variables the owner may set (Settings → CI/CD → Variables), none is required:
 

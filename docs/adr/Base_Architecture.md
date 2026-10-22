@@ -49,7 +49,7 @@
 
 ## BA-01: Decision records and documentation
 
-- **Status:** Accepted · Refined by [ADR-0064](0064-development-conventions-and-toolchain.md)
+- **Status:** Accepted · Refined by [ADR-0064](0064-development-conventions-and-toolchain.md) · Amended by [ADR-0073](0073-conformance-tests-on-the-issue-branch-and-reviews-in-the-issue-mr.md) (point 4: conformance tests are a task on the issue branch, with no merge request of their own)
 - **Date:** 2026-10-13; point 4 added 2026-10-15 by the project owner, as an update of this section rather than a new ADR
 - **Deciders:** Rayshomar-Core maintainers
 - **Former ADRs:** 0001, 0002, 0059 (where the paper lives; notation in ADRs)
