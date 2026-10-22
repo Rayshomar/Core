@@ -93,6 +93,18 @@ deny:
     - test -x .cache/cargo-deny/bin/cargo-deny || cargo install cargo-deny --version '^0.20' --locked --no-default-features --root .cache/cargo-deny
     - .cache/cargo-deny/bin/cargo-deny --workspace --all-features check bans
 
+# No release build enables protocol's test-keys or an insecure-dev key backend (P3, BA-06,
+# review M1-4-07). Reads only the dependency graph, nothing is compiled.
+release-features:
+  extends: .rust
+  cache:
+    - key:
+        prefix: cargo-registry
+        files: [Cargo.lock]
+      paths: [.cargo/registry, .cargo/git]
+  script:
+    - scripts/release-features.sh
+
 # sqlx-cli is installed once into a cached dir (version of db/README.md section 2).
 sqlx-check:
   extends: [.rust, .postgres]

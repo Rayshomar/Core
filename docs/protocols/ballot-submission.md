@@ -31,7 +31,7 @@ This ties the ballot to one chain, one BBSC (and so one attempt), and one creden
 Requirements:
 - **[BS-01]** The encryption module MUST check that the EK, the CRS and the ballot-type parameters it uses match the hashes on the BBSC before encrypting.
 - **[BS-02]** The voter's client MUST keep `payload_hash` until it has confirmed inclusion (§5).
-- Proofs are built with **`ZkComputeLoad::Verify`**: lighter proving on the voter's device, heavier verification on Core-API and verifiers. The setting is recorded in the BBSC configuration ([BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets)).
+- Proofs are built with **`ZkComputeLoad::Verify`**: lighter proving on the voter's device, heavier verification on Core-API and verifiers. The setting is recorded in the BBSC configuration ([BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets)); `protocol::fhe::TfheParams` fixes it with the parameter set, and verification refuses other settings ([BS-25]).
 
 ## 2. Aided path (ERC-4337)
 
@@ -146,6 +146,7 @@ Re-votes are visible per credential on chain. A coercer who learns the credentia
 1. The chain indexer sees `BallotSubmitted(leaf, index, payload_hash, …)`.
 2. Core fetches `ct` according to the storage strategy and checks `keccak256(ct) == payload_hash`.
 3. Core safe-deserializes it with size and conformance limits ([data formats](data-formats.md)), then runs `verify_and_expand(crs, ek, metadata)` with the metadata rebuilt from the chain ID, the BBSC and the submitting leaf.
+   - **[BS-25]** Core-API, verifiers and the CLI MUST refuse a ballot whose proof was made with another `ZkComputeLoad` than `Verify` ([BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets) point 1) or with another PKEv2 hash configuration than the current one of the pinned TFHE-rs version (`V0_8_0` under TFHE-rs 1.8.1) ([review M1-4-06](../reviews/2026-10-22-m1-4-tfhe.md#m1-4-06-proof-settings-are-not-pinned)).
 4. Core posts the final status, `verified` or `rejected(reason)`, to the BBSC in batches (`postVerification`), using its operator role.
 
 When the ballot came through Core-API's bundler endpoint, step 3 already ran before forwarding, so step 4 can follow inclusion directly.

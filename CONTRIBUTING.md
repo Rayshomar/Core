@@ -76,10 +76,11 @@ Include the following when reporting a bug:
 | Job | Reproduce locally |
 |---|---|
 | `fmt` | `cargo fmt --all --check` |
-| `clippy` | `cargo clippy --workspace --all-targets -- -D warnings`, then `cargo clippy -p protocol --all-targets --features server,test-keys -- -D warnings` |
+| `clippy` (with [clippy.toml](clippy.toml): `tfhe::safe_serialization` only in `protocol::fhe`) | `cargo clippy --workspace --all-targets -- -D warnings`, then `cargo clippy -p protocol --all-targets --features server,test-keys -- -D warnings` |
 | `test` (PostgreSQL service, runs #74's migration test) | `export DATABASE_URL=postgresql://parsa:parsa@127.0.0.1:5432/crypto_db` (see [db/README.md](db/README.md)), then `cargo test --workspace` |
 | `fhe-test` | `cargo test -p protocol --release --features server,test-keys` |
 | `deny` (raw `bincode` banned from workspace code, [DF-04], [deny.toml](deny.toml)) | `cargo install cargo-deny --version '^0.20' --locked --no-default-features`, then `cargo deny --workspace --all-features check bans` |
+| `release-features` (no release build enables `protocol/test-keys` or an `insecure-dev` backend, P3, BA-06) | `scripts/release-features.sh` |
 | `sqlx-check` | `sqlx migrate run --source db/migrations && cargo sqlx prepare --workspace --check` |
 | `wasm32` | `cargo check --target wasm32-unknown-unknown -p protocol -p signing -p dkg -p encryption -p decryption` |
 | `foundry` | `cd contracts && forge fmt --check && forge build && forge test` |

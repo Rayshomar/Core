@@ -8,10 +8,12 @@
 //! proofs ([`merkle`], eligibility §3, [DF-17], [EL-10]), and signature and PoP verification
 //! ([`signature`], data formats §3.1, eligibility §1–2, [DF-21], [EL-04], [EL-05], [EL-15]), and
 //! the TFHE parameters, ballot shapes and safe (de)serialization of TFHE objects with measured
-//! size limits (`fhe`, feature `client`, data formats §2, [DF-01]–[DF-04], [SM-04]), with local
-//! test keys under the feature `test-keys`, and the election context and ballot verification
-//! with metadata binding and casting-key expansion (`fhe::ElectionContext`, `fhe::verify_ballot`,
-//! feature `server`, ballot submission §1 and §5, [SM-03], [BT-09]).
+//! size limits, hash checks before parsing and conformance (`fhe`, feature `client`, data
+//! formats §2, [DF-01]–[DF-04], [DF-23], [DF-24], [SM-04]), with local test keys under the
+//! feature `test-keys`, and the election context and ballot verification with metadata binding,
+//! the pinned proof setting and casting-key expansion (`fhe::ElectionContext`,
+//! `fhe::verify_ballot`, feature `server`, ballot submission §1 and §5, [SM-03], [BS-25],
+//! [BT-09]).
 
 use std::fmt;
 
