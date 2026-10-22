@@ -87,9 +87,9 @@ Include the following when reporting a bug:
 | `foundry` | `cd contracts && forge fmt --check && forge build && forge test` |
 | `req-ids` | `python3 -m unittest discover scripts/tests && python3 scripts/req-ids.py` |
 
-`tally-determinism` (research, #21) is not in the default pipeline: start it by hand, or run a pipeline with the variable `TALLY_DETERMINISM=1`. It runs [the harness's quick matrix](research/tally-determinism/README.md#runbook) with the FFT plan pinned, plus the scalar-SIMD build, on the runner's CPU (one to two hours) and keeps the result JSONs as artifacts.
+`tally-determinism` (research, #21) is not in the default pipeline: start it by hand, or run a pipeline with the variable `TALLY_DETERMINISM=1`. It runs [the harness's quick matrix](research/tally-determinism/README.md#runbook) with the FFT plan pinned, plus the scalar-SIMD build, on the runner's CPU (one to two hours) and keeps the result JSONs as artifacts. Only the runner tagged `long-run` takes it; the job stays pending until that runner is online.
 
-Jobs without a database run with `SQLX_OFFLINE=true`. Caches: Cargo registry (keyed on `Cargo.lock`), `target/` per job, `sqlx-cli`, `cargo-deny`, Foundry's solc downloads (`svm`).
+Jobs without a database run with `SQLX_OFFLINE=true`. Debug builds carry line tables only (`CARGO_PROFILE_DEV_DEBUG=line-tables-only`). Caches: Cargo registry (keyed on `Cargo.lock`), `target/` per job (keyed on `Cargo.lock` and `rust-toolchain.toml`; the job ends with `cargo clean --workspace`, so it keeps dependencies only), `sqlx-cli`, `cargo-deny`, Foundry's solc downloads (`svm`). A change to a variable that rebuilds every artifact (a `CARGO_PROFILE_*`, `RUSTFLAGS`) bumps the `-vN` of the `target/` cache keys, so the old artifacts are not carried along.
 
 CI/CD variables the owner may set (Settings → CI/CD → Variables), none is required:
 
