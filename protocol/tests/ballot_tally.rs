@@ -226,7 +226,6 @@ fn widen_keeps_the_value() {
 /// plaintext counts of the valid ones, for N = 1, odd and even N, with and without `allowBlank`,
 /// at W = 8 and W = 32.
 #[test]
-#[ignore = "pending #24"]
 fn tally_v1_counts_the_valid_ballots() {
     let k = keys();
     for (blank, n) in [(false, 1), (true, 3), (false, 3), (true, 4), (false, 6)] {
@@ -254,7 +253,6 @@ fn tally_v1_counts_the_valid_ballots() {
 /// [BT-06] [BT-15] `tally_v1` gives byte-identical ciphertexts when called from outer rayon pools
 /// of 1 and 4 threads, and twice in a row (ADR-0071 point 5).
 #[test]
-#[ignore = "pending #24"]
 fn tally_v1_bytes_do_not_depend_on_the_callers_pool() {
     let k = keys();
     let p = single(3, true);
@@ -315,7 +313,6 @@ where
 /// tally decrypts to the case's plaintext counts. On a difference it prints the digests computed
 /// here, in the file's layout.
 #[test]
-#[ignore = "pending #24"]
 fn tally_v1_stages_match_the_reference_digests() {
     let file: Value =
         serde_json::from_str(include_str!("../../test-vectors/tally-v1.json")).expect("valid JSON");

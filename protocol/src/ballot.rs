@@ -29,8 +29,12 @@ pub enum Error {
     InvalidParams,
     /// Choices that `validate` refuses ([BT-04]).
     InvalidChoices,
-    /// `N · weight_max · value_max` needs more than 64 bits, the widest tally type ([BT-10]).
+    /// `N · weight_max · value_max` needs more than 64 bits, the widest tally type ([BT-10]);
+    /// or, in `tally::tally_v1`, a tally type other than the election's *W* or too narrow for
+    /// the counted ballots.
     TallyWidth,
+    /// A tally of no ballots.
+    NoBallots,
     /// A plaintext tally of the wrong length, or with more votes than counted ballots.
     InvalidTally,
     /// An error of the TFHE layer, e.g. a ballot the canonical computation cannot read.
@@ -43,7 +47,8 @@ impl fmt::Display for Error {
             Self::UnknownType => f.write_str("unknown ballot type"),
             Self::InvalidParams => f.write_str("invalid ballot parameters"),
             Self::InvalidChoices => f.write_str("invalid choices"),
-            Self::TallyWidth => f.write_str("tally needs more than 64 bits"),
+            Self::TallyWidth => f.write_str("tally width cannot hold the tally"),
+            Self::NoBallots => f.write_str("no ballots to tally"),
             Self::InvalidTally => f.write_str("invalid plaintext tally"),
             Self::Fhe(e) => write!(f, "{e}"),
         }

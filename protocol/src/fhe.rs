@@ -293,21 +293,24 @@ impl ObjectKind {
     /// | Ballot, 1 block | 18,674 | 20 KiB + 32 bytes per block, in [`read_ballot`] | +10% |
     /// | Ballot, 512 `Uint(2)` entries | 28,890 | | +28% |
     /// | Ballot, any | | 1 MiB | floor |
+    /// | Ciphertext, `FheBool` | 16,593 | 1 MiB | floor |
+    /// | Ciphertext, `FheUint64`, the largest tally entry | 528,101 | 1 MiB | +99% |
     ///
     /// A CRS grows by about 1,150 bytes per block and a ballot by about 20 bytes per block
     /// (12 bytes with `Bool` entries). No limit is below 1 MiB: serde preallocates up to 1 MiB
     /// for a sequence whose length the bytes claim, so a lower limit would not bound a reader's
     /// largest allocation. [`read_ballot`] refuses input over its shape's limit, and
     /// [`ObjectKind::Ballot`]'s 1 MiB bounds what [`safe_serialize`] writes, including test
-    /// ballots split into several proven lists of about 18.7 kB each. Limits for the DSK shares
-    /// and the cipher tally come with their formats (#39, #24).
+    /// ballots split into several proven lists of about 18.7 kB each. A ciphertext grows by
+    /// about 16,500 bytes per block, so the widest tally entry (*W* = 64, 32 blocks) stays
+    /// under the floor. The limit for the DSK shares comes with their format (#39).
     pub fn size_limit(self) -> u64 {
         match self {
             Self::Ek => 1 << 20,
             Self::Evk => 256 << 20,
             Self::Crs => 4608 << 10,
             Self::Ballot => 1 << 20,
-            Self::Ciphertext => todo!("#117"),
+            Self::Ciphertext => 1 << 20,
         }
     }
 }
@@ -498,6 +501,29 @@ pub fn read_ballot(
     Ok(list)
 }
 
+/// Reads one entry of a cipher tally (`ballot::tally::tally_v1`, data formats §2): an
+/// `FheUint<W>` written with [`safe_serialize`], within [`ObjectKind::Ciphertext`]'s size limit
+/// and conformant to the compute parameters of `ctx.tfhe_params` and to `W = ctx.tally_width`
+/// ([DF-01], [DF-02]). [`Error::NotConformant`] also when `Id` is not `ctx.tally_width` bits
+/// wide.
+pub fn read_tally_entry<Id: tfhe::FheUintId>(
+    ctx: &ElectionContext,
+    bytes: &[u8],
+) -> Result<tfhe::FheUint<Id>, Error>
+where
+    tfhe::FheUint<Id>: DeserializeOwned + Unversionize + Named + ParameterSetConformant,
+    <tfhe::FheUint<Id> as ParameterSetConformant>::ParameterSet: From<ClassicPBSParameters>,
+{
+    if tfhe::FheUint::<Id>::num_bits() != usize::from(ctx.tally_width) {
+        return Err(Error::NotConformant);
+    }
+    let entry: tfhe::FheUint<Id> = read(bytes, ObjectKind::Ciphertext.size_limit())?;
+    if !entry.is_conformant(&ctx.tfhe_params.compute().into()) {
+        return Err(Error::NotConformant);
+    }
+    Ok(entry)
+}
+
 /// What a host reads from the BBSC about an election attempt (wasm/Design.md §3).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ElectionContext {
@@ -557,11 +583,12 @@ pub struct ElectionKeys<'a> {
 /// a blocking pool, whatever key that thread holds. It never expands without the casting key.
 ///
 /// **Not the canonical computation** (review M1-4-08): the expansion runs on the caller's rayon
-/// pool with TFHE-rs's measured FFT plan, not under the conditions of ADR-0071 points 2–5
-/// (pinned FFT plan, deterministic PBS, one-thread pools). The returned entries serve the
-/// verification decision only; their bytes may differ between machines. The tally (#24) decides
-/// whether it re-expands every counted ballot inside the canonical computation or calls this
-/// function under those conditions; until then, nothing feeds this output into a tally.
+/// pool with `keys.evk` as given, not under all the conditions of ADR-0071 points 2–5
+/// (deterministic PBS, one-thread pools). The returned entries serve the verification decision
+/// only; their bytes may differ between machines, and no tally takes them. The canonical tally
+/// `ballot::tally::tally_v1` starts from the counted ballots' bytes instead and re-expands each
+/// one with this function's reading and expansion code, in a one-thread pool with the
+/// deterministic-PBS key ([BT-06], ADR-0071 point 1). The decision to count a ballot stays here.
 ///
 /// **Panics:** none known on hostile ballots (the readers' sweeps in the tests and review M1-4).
 /// Callers that run it on untrusted ballots still catch unwinding panics and reject the ballot,
@@ -586,8 +613,6 @@ pub fn verify_ballot(
     shape: &BallotShape,
     keys: &ElectionKeys<'_>,
 ) -> Result<tfhe::CompactCiphertextListExpander, Error> {
-    use tfhe::prelude::CiphertextList;
-
     // Without it, TFHE-rs would try to sanitize the uncast blocks with the PBS key and fail;
     // this check makes that a clear setup error ([BT-09]).
     if !keys.evk.has_cpk_key_switching_key_material() {
@@ -596,6 +621,22 @@ pub fn verify_ballot(
     if alloy_primitives::keccak256(ct) != payload_hash {
         return Err(Error::PayloadHashMismatch);
     }
+    expand_ballot(ctx, leaf, ct, shape, keys)
+}
+
+/// The reading, proof verification and expansion of [`verify_ballot`], after its casting-key and
+/// payload-hash checks; shared with the canonical tally, which re-expands every counted ballot
+/// (ADR-0071 point 1). `keys.evk` must have its casting key.
+#[cfg(feature = "server")]
+pub(crate) fn expand_ballot(
+    ctx: &ElectionContext,
+    leaf: B256,
+    ct: &[u8],
+    shape: &BallotShape,
+    keys: &ElectionKeys<'_>,
+) -> Result<tfhe::CompactCiphertextListExpander, Error> {
+    use tfhe::prelude::CiphertextList;
+
     let list = read_ballot(ctx.tfhe_params, keys.crs, shape, ct)?;
     // From the context and the submitting leaf, never from the payload ([SM-03]).
     let metadata = crate::encoding::ballot_metadata(ctx.chain_id, ctx.bbsc_address, leaf);
@@ -685,6 +726,66 @@ mod tests {
         assert_eq!(
             crs_max_bits(PARAMS, &BallotShape(over)),
             Err(Error::InvalidShape)
+        );
+    }
+
+    /// [DF-01], [DF-02] The ciphertext limit admits the widest cipher tally entry (*W* = 64).
+    /// `read_tally_entry` reads an entry of the election's *W* and parameters, and refuses another
+    /// *W*, other parameters, trailing bytes and input over the limit. Prints the measured sizes
+    /// of [`ObjectKind::size_limit`].
+    #[test]
+    fn read_tally_entry_checks_width_and_parameters() {
+        use tfhe::prelude::*;
+        use tfhe::shortint::parameters::v1_8::V1_8_PARAM_MESSAGE_1_CARRY_1_KS_PBS_TUNIFORM_2M128;
+        use tfhe::{FheBool, FheUint8, FheUint8Id, FheUint16Id, FheUint64};
+
+        let client = ClientKey::generate(PARAMS.config());
+        let width = |tally_width| ElectionContext {
+            tally_width,
+            ..context()
+        };
+        let entry = safe_serialize(&FheUint8::encrypt(3u8, &client)).expect("entry");
+        let read = read_tally_entry::<FheUint8Id>(&width(8), &entry).expect("entry");
+        let value: u8 = read.decrypt(&client);
+        assert_eq!(value, 3);
+        // A type other than the election's W, and an 8-bit entry read at W = 16.
+        assert_eq!(
+            read_tally_entry::<FheUint8Id>(&width(16), &entry).err(),
+            Some(Error::NotConformant)
+        );
+        assert_eq!(
+            read_tally_entry::<FheUint16Id>(&width(16), &entry).err(),
+            Some(Error::NotConformant)
+        );
+        let mut trailing = entry.clone();
+        trailing.push(0);
+        assert_eq!(
+            read_tally_entry::<FheUint8Id>(&width(8), &trailing).err(),
+            Some(Error::Malformed)
+        );
+        let other = ClientKey::generate(ConfigBuilder::with_custom_parameters(
+            V1_8_PARAM_MESSAGE_1_CARRY_1_KS_PBS_TUNIFORM_2M128,
+        ));
+        let other = safe_serialize(&FheUint8::encrypt(3u8, &other)).expect("entry");
+        assert_eq!(
+            read_tally_entry::<FheUint8Id>(&width(8), &other).err(),
+            Some(Error::NotConformant)
+        );
+
+        let limit = ObjectKind::Ciphertext.size_limit();
+        let wide = safe_serialize(&FheUint64::encrypt(u64::MAX, &client)).expect("W = 64");
+        let bool_len = safe_serialize(&FheBool::encrypt(true, &client))
+            .expect("FheBool")
+            .len();
+        println!(
+            "FheBool {bool_len} bytes, FheUint8 {}, FheUint64 {}",
+            entry.len(),
+            wide.len()
+        );
+        assert!(wide.len() as u64 <= limit);
+        assert_eq!(
+            read_tally_entry::<FheUint8Id>(&width(8), &vec![0; limit as usize + 1]).err(),
+            Some(Error::TooLarge)
         );
     }
 

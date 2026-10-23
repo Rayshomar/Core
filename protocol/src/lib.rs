@@ -16,8 +16,10 @@
 //! [BT-09]), and the ballot-type framework with `single_choice/v1` (`ballot`, ballot types §1,
 //! §1.2 and §2.1): parameter bytes and `params_hash` ([BT-14]), shape, `encode`, `validate`,
 //! `value_max` and `decode` ([BT-03], [BT-04], [BT-07], [BT-08], [BT-13]) and the minimum tally
-//! width ([BT-10], [BT-11]) under `client`, and `Valid`, sanitization and widening ([BT-06])
-//! under `server`.
+//! width ([BT-10], [BT-11]) and the reader of cipher tally entries (`fhe::read_tally_entry`,
+//! [DF-01], [DF-02]) under `client`, and `Valid`, sanitization, widening and the canonical tally
+//! `tally/v1` (`ballot::tally::tally_v1`, ADR-0071, [BT-06], [BT-15]) under `server`, which also
+//! pins the FFT plan; seeded keys and ballots for its reference digests under `test-keys`.
 
 use std::fmt;
 
