@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 use alloy_primitives::{B256, hex};
 use protocol::ballot::single_choice::{ID, SingleChoiceParams};
 use protocol::ballot::tally::{CountedBallot, sanitize, tally_v1, tally_v1_stages, widen};
-use protocol::ballot::{Params, SingleChoice};
+use protocol::ballot::{Error, Params, SingleChoice};
 use protocol::encoding::{Address, U256, ballot_metadata};
 use protocol::fhe::{
     BallotShape, ElectionContext, ElectionKeys, EntryKind, Error as FheError, TfheObject,
@@ -18,7 +18,7 @@ use protocol::fhe::{
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tfhe::prelude::*;
-use tfhe::{FheBool, FheUint, FheUint8Id, FheUint32Id, FheUintId, set_server_key};
+use tfhe::{FheBool, FheUint, FheUint2Id, FheUint8Id, FheUint32Id, FheUintId, set_server_key};
 
 const PARAMS: TfheParams = TfheParams::V1;
 const CHAIN_ID: u64 = 31337;
@@ -248,6 +248,46 @@ fn tally_v1_counts_the_valid_ballots() {
             assert_eq!(decrypt_uints(&tally, &k.client), plain_tally(values));
         }
     }
+}
+
+/// [BT-06] [BT-10] [SM-03] `tally_v1` refuses its inputs before any sum: a *W* too narrow for
+/// the counted ballots or other than `ctx.tally_width`, parameters other than the context's, a
+/// ballot counted under another leaf than its proof binds, and an empty list (review M1-5-01).
+#[test]
+fn tally_v1_refuses_bad_inputs() {
+    let k = keys();
+    let keys = election_keys(k);
+    let p = single(3, true);
+    let params = Params::SingleChoice(p.clone());
+    let ctx = context(&params, 8);
+    let cts = ballots(&ctx, &p.shape(), &MIX[..4]);
+    let ballots = counted(&cts);
+
+    // 4 ballots need more than 2 bits.
+    let narrow = context(&params, 2);
+    assert_eq!(
+        tally_v1::<FheUint2Id>(&narrow, &params, &ballots, &keys).err(),
+        Some(Error::TallyWidth)
+    );
+    assert_eq!(
+        tally_v1::<FheUint32Id>(&ctx, &params, &ballots, &keys).err(),
+        Some(Error::TallyWidth)
+    );
+    let other = Params::SingleChoice(single(3, false));
+    assert_eq!(
+        tally_v1::<FheUint8Id>(&ctx, &other, &ballots, &keys).err(),
+        Some(Error::InvalidParams)
+    );
+    let mut wrong_leaf = ballots.clone();
+    wrong_leaf[0].leaf = leaf(1);
+    assert_eq!(
+        tally_v1::<FheUint8Id>(&ctx, &params, &wrong_leaf, &keys).err(),
+        Some(Error::Fhe(FheError::ProofRejected))
+    );
+    assert_eq!(
+        tally_v1::<FheUint8Id>(&ctx, &params, &[], &keys).err(),
+        Some(Error::NoBallots)
+    );
 }
 
 /// [BT-06] [BT-15] `tally_v1` gives byte-identical ciphertexts when called from outer rayon pools
