@@ -208,7 +208,9 @@ tally-platform:
   extends: .rust
   rules:
     - changes:
+        - Cargo.toml
         - Cargo.lock
+        - .gitlab-ci.yml
         - rust-toolchain.toml
         - vendor/**/*
         - protocol/Cargo.toml
