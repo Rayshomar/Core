@@ -202,11 +202,10 @@ tally-determinism:
 # Platform check of the canonical tally tally/v1 (ADR-0071 point 9, ballot types §1.6): recomputes
 # the reference digests of test-vectors/tally-v1.json on the x86-64-v2-AES runner and fails on any
 # difference. FHE-heavy, so outside the default pipeline: it runs when the lock file, the toolchain
-# or the computation's code changes, and by hand. Only the runner tagged long-run takes it; the CPU
-# check refuses any other CPU model than the listed one.
+# or the computation's code changes, and by hand. It takes minutes, so it runs on the default runner,
+# a VM with the x86-64-v2-AES CPU model; the CPU check refuses any other CPU model.
 tally-platform:
   extends: .rust
-  tags: [long-run]
   rules:
     - changes:
         - Cargo.lock

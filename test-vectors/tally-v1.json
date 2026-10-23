@@ -1,5 +1,5 @@
 {
-  "//": "Reference vectors of the canonical tally tally/v1 (ADR-0071 point 9, ballot types §1.5, [BT-15]). Inputs are fixed here; keys, CRS and ballots come from protocol::fhe::test_keys::{TestKeys::seeded, seeded_ballot} with the case's seed (ballot i with index i). Every digest is the SHA-256 (hex) of the safe_serialize bytes; `digests` is {inputs: {ek, crs, ballots[i]}, expanded[i][j], valid[i], sanitized[i][j], widened[i][j], tally[j]} for ballot i and entry j. `expected` is the plaintext tally of the valid ballots. `digests` is null until it is filled from the x86-64-v2-AES CI runner (#117): run the tally_v1 vector test there and copy the digests it prints.",
+  "//": "Reference vectors of the canonical tally tally/v1 (ADR-0071 point 9, ballot types §1.5, [BT-15]). Inputs are fixed here; keys, CRS and ballots come from protocol::fhe::test_keys::{TestKeys::seeded, seeded_ballot} with the case's seed (ballot i with index i). Every digest is the SHA-256 (hex) of the safe_serialize bytes; `digests` is {inputs: {ek, crs, ballots[i]}, expanded[i][j], valid[i], sanitized[i][j], widened[i][j], tally[j]} for ballot i and entry j. `expected` is the plaintext tally of the valid ballots. The digests come from the x86-64-v2-AES CI runner, where the tally_v1 vector test prints them on a difference (#117: fhe-test job 1097, checked by the tally-platform job), never from a developer machine.",
   "computation": "tally/v1",
   "tfhe": "1.8.1",
   "tfhe_params": "message_2_carry_2_ks_pbs_tuniform_2m128/v1",
@@ -20,7 +20,112 @@
         {"leaf": "0x0505050505050505050505050505050505050505050505050505050505050505", "weight": 1, "entries": [1, 1, 1]}
       ],
       "expected": [1, 0, 1],
-      "digests": null
+      "digests": {
+        "expanded": [
+          [
+            "442574b407ab81b9a726ccaf1a776cd9a5b25e6b2fc55284e324a3f950dbad60",
+            "4063a768a8421ec0a902200746e0ed90491de241c42b7fe2a959e0f7c50de9f3",
+            "a3362cae837c95247b4725b1ae8f1bda3ac67fdc381e878e98701fd57d77a22f"
+          ],
+          [
+            "2f9b2a2b85ca877f572627d36940de4a3ac3b355c7631f5eb7b778dc950962f4",
+            "142f68f4a18a611d62041d1423c558933761506139858814d76ef1242872ca6b",
+            "e929e63110a3c3a00573073c48bca68c915fd23ff17b1767f146acf8837dfe44"
+          ],
+          [
+            "7e3f7f8cb301ba56715c9f6fdc416f293689bcee2117bad6373cc7e1ab53720b",
+            "0825ae9b60c18fbe207ab70d51d6294e819ab11fcf3bf52796346265b9e73910",
+            "2e773705ae20b3814525804382943600633d2e40882f34129b3b1779e9392996"
+          ],
+          [
+            "4de2c6d6bf817e5a5e23eebf8e5b02048509a471004c827287e5e2f46a6ee623",
+            "b3a2e242269b67b7e3795451068fab92711bbcf1b8802fa945c5e664674c4461",
+            "a88b1ca6a8aa6752970f7a54b754bc3a8e8a010973321ff5a529082f92c4ea27"
+          ],
+          [
+            "e5eee86a5f695475633b009574a79ff6c4a831cfbd24c8a572672791522a1905",
+            "29fde146297b652569f9556c761744ea17a051aff89ce36cc68d5c7537c03f6a",
+            "39a4fd76b9c733ace6987c5e869f77e92ccf95d205495df936a542402e3193cc"
+          ]
+        ],
+        "inputs": {
+          "ballots": [
+            "a9b78f5a81fed9a3d2c47dcdb4506a88e5388d416297dfa1f31161109ded7485",
+            "cca2137c5aecf4451e0a20f19a44000433416e1ffb4e0573403b69075db94822",
+            "bac62c285a5c1af1e24db36aa810be3a5ae55371eb0a1d1f6523db1cc7fb77e0",
+            "303b4a7abfdd1122f64bf31198997c8217f84c803a241b889d43820f89d9effa",
+            "0fd2507148456a5e51d2825536e1401ac6932e313743a62b65296d400d7a1144"
+          ],
+          "crs": "c71f5db550c21605636fa0ea8b5cd2934a4d9e7e2a65c5d8238b2e3fdf24d2b5",
+          "ek": "e502bca2c5521c78a6e26de79034122bf48e46ae5b3a2e80f0d2d05e78b60e77"
+        },
+        "sanitized": [
+          [
+            "133798fc287d172d1d8be8f578298dc5e836d39d1d0a6c51008bdd7e29e3c79f",
+            "dc494a251f15bb07d957d6541f4a46a8d51f205203a2c094a200855ea933335a",
+            "c3b499dd653d676e8feaefa21b002e16095bdc07f7c8afce1575e3335ea60a64"
+          ],
+          [
+            "a29cd652a6c9aa5935ba3f377527b8df3079833e4952951047e20dafb2dff338",
+            "c3cccacdaef84cb0573b4674229afeda94e3ce6320cfc5faece72a56d0e7c415",
+            "19575777b45c119831bc7cc0aef40ba53f1e0b3e4dabc831506e2d4a35287d54"
+          ],
+          [
+            "1027178b251f2faea619f893a9b1fe6f772a187001ef5b007f745d0115ffc8a2",
+            "8182670dce95a3c3637afe3238efe7534e67b3dccc20bf64166dece5778705d5",
+            "1a1b0f4d9daeb17daaf18d6e020a7ae6e37c2ddba9bbbe48abd30c5db6f67dc0"
+          ],
+          [
+            "a89c5f3f08493b4f44f34ea1e204ded6c832c3bd52cc356562c0cc08ecdc70cd",
+            "67cece5fc19e4270d030f3d4ff7b660029e3137cf514a89e388a8a2a8d77da6a",
+            "b12a25c98b937820ea7eee477f009a3b07dd1eddfd87f5fd18ba1609c7bc9d9e"
+          ],
+          [
+            "78562db6e9c031b950e0d668991619cb5c40a4ba1e5436de3705dd54c233edfe",
+            "a631e331b56b932a2b293968450c17e18ad49266f4a35375ab33d30081122faf",
+            "75a700fda8d88b708dc2e8045730537dbbec67181b2ae4e3e6fe3886a4f63620"
+          ]
+        ],
+        "tally": [
+          "d585cf907ee6e325636dec395e8c809dfa498ff06ddbd46898ca0e2e139f0514",
+          "f30621876e206203ac6998ccea974c7f77bd0f39187b157508c729449a2d1996",
+          "880a6dfbf92398005088b9c1231986ebb1347e52afdef1dbe6e9d19f6880ea72"
+        ],
+        "valid": [
+          "b8e85172c91bf8af3995e924d4fb17fcf7cc90eabbc3fd9cf15cd5887b36710e",
+          "90554845480328efd759f05eea899b30c36e732dbb0ea0b2440a8fadb9bff05d",
+          "a09c2f9cc35b6f512323c97345df731fcdae248441589f81c81a8164e7ca8828",
+          "18d8fe2b11e153b6a92c656cca8293c849d09b946716960cfbd62bc0617005fe",
+          "744d59db2b5102cc58f0dbc11536c1997be7c1aab79e97d9306971408b662568"
+        ],
+        "widened": [
+          [
+            "466c35f38c5b0fd515045bda288a215d865bdb3ce0f5e84561f560190eced0b7",
+            "b15bc0e8be01ccd0a6a57793b74cbbfb503c62a28e86841709b5fe81f89922cd",
+            "44170bab605a3fadb586acb191d3c610bfe97e72b12c6e8f45913aa72faed2e6"
+          ],
+          [
+            "49b49df3a17b8c0f91274a4085b5d6131ef8c03a18bd9da75ff6b8642a6708c7",
+            "9c4083712cd4205c064a6e6c9c8efb308536007050b62faa3967a06039204d8e",
+            "0e7fc0f572a9dd49104d16b3a0814fee4ee21a9f24ba945bcc9ac5d8556a7a6b"
+          ],
+          [
+            "e88ac1219d9f2a0366f8c23f192aa59b7bad93b20b418d1025d31e827247bf7a",
+            "e9771b340aa0657ac243431ec73df69e0966bddcb18cd953e05c5fa73b1bbd9c",
+            "dee84e5df3cf3a98b302807a86dcbb01f522fbc8ba67505dc6a1df47c784fddd"
+          ],
+          [
+            "6af330bf9ff366075d5cd3b2ed7c1a6001661cec5fd9bd3f874de57eab6f2093",
+            "b3f73433bba9a80a09c0ecec6d73082b2ff50ddfa737473684d409cb2b65edc6",
+            "38a35c643283477a1ab7c60480727c81fa3c007082618375d511c4834a87f6dc"
+          ],
+          [
+            "e6fdbcc115ab0ba2950c2f8098d9b84c7ee43c1bc7b246d828b96b06e56b8873",
+            "fc7165b347fb0e24c9be823fc66bf41d930939f4a522e13fcf3fadbc35469a84",
+            "ce6ef73b4db262d49486ce541f72beee02743dec1b3090ce32da5e3758dbdc1e"
+          ]
+        ]
+      }
     },
     {
       "name": "c2_w32",
@@ -37,7 +142,82 @@
         {"leaf": "0x0404040404040404040404040404040404040404040404040404040404040404", "weight": 1, "entries": [1, 0]}
       ],
       "expected": [1, 1],
-      "digests": null
+      "digests": {
+        "expanded": [
+          [
+            "9650bb63d5f3e996094a1db436583ccffcc909c8c2f8d1c135b7bacddeac9d00",
+            "73c1ff652688d7a542fbbb12812ace605a5b29463ba5d5cee69a68a10d4b8b59"
+          ],
+          [
+            "2877482dcfb396c577f19d00dd8cf4fe6846194927e97a3caca07fb205d1e23c",
+            "44732793630ba0cee1d5a9c085c2b74f747e1d91cf42705bd5a2f4b0c9fc1847"
+          ],
+          [
+            "b678e293cf16e728179a7ba491f41df368a5eafcdb9cc7dd9c18dde5564edf6a",
+            "ce58a72fa6bd2faa6ea60edc3664efa46f8aefea5b057995b9f3c688f3dab141"
+          ],
+          [
+            "0a2d74e07172eaf31b48d250bee565efc0dae1630b130b5cb4a4dc23ad1a53bc",
+            "e73093f9986aa1941493330eb8a9cc117dc49c5ec0d17a1c5e6cb2a2f0f1ba2c"
+          ]
+        ],
+        "inputs": {
+          "ballots": [
+            "16d8b4f9fc6f5f467ee4c47dcdc169d35e57bd3a27db5fdc85084730b23a8afd",
+            "610f387ba383b34e034ccfd1e65167dc071e2de08073a4636383057489c0a2bb",
+            "859368fa545ad8586b34f0ae4cc5ef037e9cb4891b92381cd461e60ae69c0039",
+            "7d5378a5d39f86546cc74635f5dfa2cf08c21266178ad590f1927c020bca7d19"
+          ],
+          "crs": "333aa124be862088e706fcd7bf914a24ea047592e221a3149e1fcdea8710b9d0",
+          "ek": "8c7294450d39063c6d9bfde0040b7b0da5fc9f4b6da68a9e48de2f16b6af3408"
+        },
+        "sanitized": [
+          [
+            "30729359145478c8fe6b7c914dcf15cf3216e202958da1e1988eb361b8920c7c",
+            "d8ff7e67627eb098690b4f9f70b07d62c7761157feb6577383b03b7436a4745b"
+          ],
+          [
+            "d5ae85e423559b1ecc770e6c6b3fe56fc86bb40ea29a17f6194761eba01fbba9",
+            "9d85551e16565c370dfd3edfa276a54051d63d06cf1b08f862f2095918b3f4fa"
+          ],
+          [
+            "0d6b8226d440188569a3540307c5e3bfb527ae78727d2434efa4ef2c2570d935",
+            "b0a7c631b228c8d974094281cbc37602d6db0c0a5228dcaa568a9606d2caf198"
+          ],
+          [
+            "5abaa84b96bf5dcaace669eabbdd39e7e1ebc057e031340fde77df77364465bb",
+            "c79e6154f8edf6ae38c07784bc2eea6feba3de941c2a3f3f82fdf4a5ec9b6ace"
+          ]
+        ],
+        "tally": [
+          "6cd8b095fbae7129cc70010d9167912ecc83dc9b24a9590a0093c2672a520634",
+          "e8f681ee86e0c76b9705dac9db80c2bdf1b4ae25b0c43315fb0403c6a878be15"
+        ],
+        "valid": [
+          "4d2f5d44d0af43774a52bd1049cfb17fe8366ab9d989fe02f3f376575b4ce466",
+          "7f294802961655e3c7217d11682557d54b5e3f4a2c61ea9a63bb20f1345c3ffb",
+          "a6956e70d45eaa8c0adde04893a43f20023f01bdfbb229b51e60aff0643b9ae3",
+          "311779a869bdc75f8cdd2354f60293a1cea3268433156db71a10ad0725c71ff3"
+        ],
+        "widened": [
+          [
+            "55ec6dbb26b45a11210984caf318d54b76e39f1120e93ff23ab813a7d9231422",
+            "fdddf9d6be58c704d1965d39f7e178c7ff05d10882fb08673a5a02dbd9da6c1d"
+          ],
+          [
+            "9e96dee556dd07b3615a95c097eca07b54898efff24cb4c6dac8cfdcf7792eaf",
+            "e422190eecff29e39a2863ef21e38dfe94cc9b06c752f6e4ee561f100dd91dfb"
+          ],
+          [
+            "f1e27fb4537fb3f5e733d1558118bec8683bd4b6449acd011242d69642126f34",
+            "afe71d01bf8a582edddb403086ada3f56beff16f39f303df29793a70e7e3face"
+          ],
+          [
+            "2566a1ee61571ab874a572a9a1213aa0d26b7440879bdd6e102fa1e4996e1133",
+            "8265eafbb85fd634cac4df4dcae36148b66a0a546623a66254bfcecd9b2532cf"
+          ]
+        ]
+      }
     }
   ]
 }
