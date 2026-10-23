@@ -199,6 +199,37 @@ tally-determinism:
     when: always
     paths: [research/tally-determinism/results/, research/tally-determinism/results.tar.gz]
 
+# Platform check of the canonical tally tally/v1 (ADR-0071 point 9, ballot types §1.6): recomputes
+# the reference digests of test-vectors/tally-v1.json on the x86-64-v2-AES runner and fails on any
+# difference. FHE-heavy, so outside the default pipeline: it runs when the lock file, the toolchain
+# or the computation's code changes, and by hand. It takes minutes, so it runs on the default runner,
+# a VM with the x86-64-v2-AES CPU model; the CPU check refuses any other CPU model.
+tally-platform:
+  extends: .rust
+  rules:
+    - changes:
+        - Cargo.toml
+        - Cargo.lock
+        - .gitlab-ci.yml
+        - rust-toolchain.toml
+        - vendor/**/*
+        - protocol/Cargo.toml
+        - protocol/src/ballot.rs
+        - protocol/src/ballot/**/*
+        - protocol/src/fhe.rs
+        - protocol/src/fhe/**/*
+        - protocol/tests/ballot_tally.rs
+        - test-vectors/tally-v1.json
+    - when: manual
+      allow_failure: true
+  timeout: 2h
+  script:
+    - grep -m1 'model name' /proc/cpuinfo && nproc
+    - grep -qw aes /proc/cpuinfo
+    - if grep -qwE 'avx|avx2|fma|avx512f' /proc/cpuinfo; then echo "not the x86-64-v2-AES CPU model"; exit 1; fi
+    - cargo test -p protocol --release --features server,test-keys --test ballot_tally tally_v1_stages_match_the_reference_digests -- --nocapture
+    - cargo clean --workspace --release
+
 # Python standard library only, nothing to install (ADR-0064 section 1).
 req-ids:
   image: $PYTHON_IMAGE

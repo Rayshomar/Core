@@ -184,7 +184,8 @@ Recomputing the homomorphic tally is done by the **verifiers** the authorities a
 ```
 Cargo.toml                 workspace (edition 2024 implies resolver 3, a superset of resolver 2: native and wasm32 targets)
 src/                       Core-API (workspace root crate; skeleton today)
-protocol/                  shared types, ballot types, Merkle, hashing, formats
+protocol/                  shared types (ids, credential, encoding), ballot types (ballot), Merkle (merkle),
+                           signatures (signature), TFHE objects and ballot verification (fhe)
 wasm/signing/              rlib + cdylib
 wasm/dkg/                  rlib + cdylib  (backends behind features)
 wasm/encryption/           rlib + cdylib
@@ -194,6 +195,7 @@ wasm-dist/                 build output (git-ignored)
 ```
 
 - Pure logic lives in the `rlib`. The `wasm-bindgen` exports sit in a thin layer compiled only for `wasm32`.
+- `protocol` features: `client` (default, builds for `wasm32`) has the TFHE parameters, safe (de)serialization and the plaintext side of the ballot types (`protocol::ballot`: parameters, `encode`, `validate`, the shape, the tally width, `decode`); `server` (native only) adds ballot verification and the homomorphic side (`Valid`, sanitization, widening, tally); `test-keys` adds local keys for tests.
 - **TFHE-rs features (WASM):** the integer client API, `zk-pok`, and the client JS/WASM API features listed in TFHE-rs's *JS on WASM API* guide. The browser API covers key handling, encryption, decryption and proofs, **not** homomorphic computation, which stays native (Core-API, CLI).
 - **RNG:** `getrandom` must use its browser backend (the configuration is version-specific).
 - **Targets:** `wasm-pack build --target web` for browsers, `--target nodejs` for tests. Release builds of TFHE-rs for WASM are slow, so use `--dev` while iterating.

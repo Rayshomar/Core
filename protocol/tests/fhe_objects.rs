@@ -6,13 +6,15 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::OnceLock;
 
+use protocol::encoding::{Address, B256, U256};
 use protocol::fhe::{
-    BallotShape, EntryKind, ObjectKind, SafeDeserialize, TfheObject, TfheParams, crs_max_bits,
-    read_ballot, safe_deserialize, safe_serialize, test_keys,
+    BallotShape, ElectionContext, EntryKind, ObjectKind, SafeDeserialize, TfheObject, TfheParams,
+    crs_max_bits, read_ballot, read_tally_entry, safe_deserialize, safe_serialize, test_keys,
 };
 use tfhe::named::Named;
+use tfhe::prelude::*;
 use tfhe::zk::CompactPkeCrs;
-use tfhe::{CompactPublicKey, ProvenCompactCiphertextList, ServerKey};
+use tfhe::{CompactPublicKey, FheUint8, FheUint8Id, ProvenCompactCiphertextList, ServerKey};
 
 /// Records the largest single allocation of the current thread, so the tests can show that no
 /// reader allocates what hostile bytes claim.
@@ -179,7 +181,7 @@ fn hostile(bytes: &[u8], header: usize, step: usize, mut check: impl FnMut(&[u8]
 /// header claims a 2⁴⁰-byte string are refused with an error. A bit flip elsewhere may decode
 /// (key material carries no checksum) but never panics. No input makes a reader allocate more
 /// than the kind's size limit.
-fn refuses_hostile_bytes<T: SafeDeserialize>(obj: &T, step: usize, read: impl Fn(&[u8]) -> bool) {
+fn refuses_hostile_bytes<T: TfheObject>(obj: &T, step: usize, read: impl Fn(&[u8]) -> bool) {
     let kind = T::KIND;
     let limit = usize::try_from(kind.size_limit()).expect("limit fits in memory");
     let bytes = safe_serialize(obj).expect("serialize");
@@ -262,6 +264,30 @@ fn ballot_reader_refuses_hostile_bytes() {
         peak <= limit,
         "ballot: allocated {peak} for a claimed {claimed}"
     );
+}
+
+/// [DF-02], [SM-04] The tally-entry reader refuses hostile bytes without panicking or
+/// over-allocating (review M1-5-02).
+#[test]
+fn tally_entry_reader_refuses_hostile_bytes() {
+    let ctx_w8 = ElectionContext {
+        chain_id: U256::from(31337),
+        bbsc_address: Address::repeat_byte(0xbb),
+        attempt: 1,
+        ballot_type: "single_choice/v1".into(),
+        params_hash: B256::repeat_byte(1),
+        ek_hash: B256::repeat_byte(2),
+        crs_hash: B256::repeat_byte(3),
+        evk_hash: B256::repeat_byte(4),
+        tfhe_params: PARAMS,
+        revote_policy: 2,
+        storage_strategy: 1,
+        tally_width: 8,
+    };
+    let entry = FheUint8::encrypt(3u8, &fixture().keys.client);
+    refuses_hostile_bytes(&entry, 7, |b| {
+        read_tally_entry::<FheUint8Id>(&ctx_w8, b).is_ok()
+    });
 }
 
 /// [DF-04] Raw `bincode` bytes of a valid object, plain or versioned, are refused by its reader.
