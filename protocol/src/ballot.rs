@@ -35,6 +35,9 @@ pub enum Error {
     TallyWidth,
     /// A tally of no ballots.
     NoBallots,
+    /// A build that cannot compute `tally/v1`: on x86-64, pulp detects AVX2, so the build lacks
+    /// the pulp patch of `vendor/README.md` and would run non-canonical kernels (ADR-0071 point 4).
+    NonCanonicalBuild,
     /// A plaintext tally of the wrong length, or with more votes than counted ballots.
     InvalidTally,
     /// An error of the TFHE layer, e.g. a ballot the canonical computation cannot read.
@@ -49,6 +52,7 @@ impl fmt::Display for Error {
             Self::InvalidChoices => f.write_str("invalid choices"),
             Self::TallyWidth => f.write_str("tally width cannot hold the tally"),
             Self::NoBallots => f.write_str("no ballots to tally"),
+            Self::NonCanonicalBuild => f.write_str("build without the canonical scalar kernels"),
             Self::InvalidTally => f.write_str("invalid plaintext tally"),
             Self::Fhe(e) => write!(f, "{e}"),
         }

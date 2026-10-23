@@ -6,7 +6,10 @@
 //!   `set_deterministic_pbs_execution(true)` on the server key [`tally_v1`] uses;
 //! - the FFT plan pinned to Dif4: the feature `server` enables
 //!   `tfhe/experimental-force_fft_algo_dif4`;
-//! - scalar kernels: pulp's run-time SIMD detection is patched out (`vendor/README.md`);
+//! - scalar kernels: pulp's run-time SIMD detection is patched out (`vendor/README.md`). A build
+//!   without the patch (e.g. `protocol` outside this workspace, without its `[patch.crates-io]`)
+//!   on an AVX2 CPU would compute other bytes, so [`tally_v1`] refuses to run when pulp detects
+//!   AVX2 on x86-64 ([`Error::NonCanonicalBuild`]);
 //! - every TFHE-rs operation in a one-thread rayon pool, so `add_parallelized` always propagates
 //!   carries sequentially. Ballots, entries and the nodes of one tree level run in parallel on
 //!   the caller's pool, each in its own one-thread pool; results are collected in order and no
@@ -108,7 +111,8 @@ pub fn widen<Id: FheUintId>(entries: &[FheBool]) -> Vec<FheUint<Id>> {
 ///
 /// Errors: [`Error::InvalidParams`] when `ctx` records another ballot type or `params_hash`;
 /// [`Error::TallyWidth`] when `Id` is not `ctx.tally_width` bits wide or cannot hold the count of
-/// `ballots`; [`Error::NoBallots`] for an empty list; [`Error::Fhe`] when `keys.evk` has no
+/// `ballots`; [`Error::NoBallots`] for an empty list; [`Error::NonCanonicalBuild`] on x86-64 when
+/// pulp detects AVX2, i.e. the build lacks the pulp patch; [`Error::Fhe`] when `keys.evk` has no
 /// casting key or a ballot does not read, verify or expand.
 pub fn tally_v1<Id: FheUintId>(
     ctx: &ElectionContext,
@@ -163,6 +167,11 @@ fn deterministic_key<Id: FheUintId>(
 ) -> Result<ServerKey, Error> {
     if counted == 0 {
         return Err(Error::NoBallots);
+    }
+    // The patched pulp never detects a SIMD level; an unpatched one does on an AVX2 CPU.
+    #[cfg(target_arch = "x86_64")]
+    if pulp::x86::V3::try_new().is_some() {
+        return Err(Error::NonCanonicalBuild);
     }
     if ctx.ballot_type != params.id() || ctx.params_hash != params.params_hash() {
         return Err(Error::InvalidParams);

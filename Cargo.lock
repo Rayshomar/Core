@@ -2545,6 +2545,7 @@ dependencies = [
  "bincode",
  "k256",
  "p256",
+ "pulp",
  "rayon",
  "serde",
  "serde_json",

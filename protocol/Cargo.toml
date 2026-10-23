@@ -22,6 +22,9 @@ tfhe = { version = "=1.8.1", default-features = false, features = ["boolean", "s
 uuid = { version = "1.21.0", default-features = false, features = ["std", "serde"] }
 # One-thread pools of the canonical tally (ADR-0071 point 5); the version TFHE-rs uses.
 rayon = { version = "1.12.0", optional = true }
+# The guard of `tally_v1` against a build without the pulp patch (`vendor/README.md`, review
+# M1-5-04); the version `[patch.crates-io]` patches.
+pulp = { version = "=0.22.2", optional = true }
 
 [features]
 default = ["client"]
@@ -30,7 +33,7 @@ client = ["dep:tfhe"]
 # Ballot proof verification and expansion with the casting key, and the canonical tally `tally/v1`
 # (native only). The tally needs the FFT plan pinned to Dif4 (ADR-0071 point 3), so every build
 # that contains it has the feature.
-server = ["client", "dep:rayon", "tfhe/experimental-force_fft_algo_dif4"]
+server = ["client", "dep:rayon", "dep:pulp", "tfhe/experimental-force_fft_algo_dif4"]
 # Local keys, CRS and ballots for tests; never in release builds.
 test-keys = ["client"]
 
