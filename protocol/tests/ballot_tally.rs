@@ -190,6 +190,24 @@ fn valid_accepts_one_hot_and_blank_only_when_allowed() {
     }
 }
 
+/// [BT-06] With more than 255 candidates (the `FheUint16` sum of `Valid`), `Valid` is 1 for a
+/// one-hot ballot, 0 for two choices, and equals `allowBlank` for an all-zero ballot (review
+/// M1-5-03).
+#[test]
+fn valid_with_more_than_255_candidates() {
+    set_server_key(keys().evk.clone());
+    let at = |indices: &[usize]| -> Vec<u64> {
+        (0..256).map(|i| u64::from(indices.contains(&i))).collect()
+    };
+    for blank in [false, true] {
+        let p = single(256, blank);
+        let valid = |m: &[u64]| -> bool { p.valid(1, &encrypt(m)).decrypt(&keys().client) };
+        assert!(valid(&at(&[255])), "one-hot at 255, allowBlank = {blank}");
+        assert!(!valid(&at(&[0, 255])), "0 and 255, allowBlank = {blank}");
+        assert_eq!(valid(&at(&[])), blank, "blank, allowBlank = {blank}");
+    }
+}
+
 /// [BT-06] Sanitization zeroes every entry of an invalid ballot and keeps a valid one unchanged.
 #[test]
 fn sanitize_zeroes_invalid_ballots_and_keeps_valid_ones() {
