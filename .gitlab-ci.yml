@@ -25,13 +25,16 @@ variables:
   # Line tables keep file:line in backtraces; with full debug info every test executable that links
   # tfhe was ~600 MB. A change here rebuilds every artifact: bump the -vN of the target/ cache keys.
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
-  # The caches stay on the runner's disk: multi-threaded zip, light compression.
+  # The caches stay on the runner's disk: multi-threaded zip, light compression. Not `fastest`:
+  # it stores without compression, and the test cache took 2.6 GiB instead of 0.6 GiB.
   FF_USE_FASTZIP: "true"
-  CACHE_COMPRESSION_LEVEL: fastest
+  CACHE_COMPRESSION_LEVEL: fast
 
 # A job that caches target/ ends with `cargo clean --workspace` (plus its profile or target), so the
 # cache holds dependencies only: workspace crates are rebuilt on every commit anyway, and without
-# it stale test executables pile up until Cargo.lock changes.
+# it stale test executables pile up. The target/ key leaves out Cargo.lock: each job has one entry
+# that every run overwrites, and a dependency change rebuilds only the changed crates. Keyed on
+# Cargo.lock, every lock-file version left a full set of entries on the runner's disk.
 .rust:
   image: $RUST_IMAGE
   cache:
@@ -41,7 +44,7 @@ variables:
       paths: [.cargo/registry, .cargo/git]
     - key:
         prefix: $CI_JOB_NAME-v2
-        files: [Cargo.lock, rust-toolchain.toml]
+        files: [rust-toolchain.toml]
       paths: [target/]
   before_script:
     - |
@@ -128,7 +131,7 @@ sqlx-check:
       paths: [.cargo/registry, .cargo/git]
     - key:
         prefix: $CI_JOB_NAME-v2
-        files: [Cargo.lock, rust-toolchain.toml]
+        files: [rust-toolchain.toml]
       paths: [target/]
     - key:
         prefix: sqlx-cli-0.9 # the binary links against the image's libc, so the key follows the toolchain pin
