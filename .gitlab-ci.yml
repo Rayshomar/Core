@@ -86,10 +86,38 @@ test:
     - cargo clean --workspace
 
 # The FHE-heavy tests of protocol (keys, proofs, expansion), optimised, outside the `test` job.
+# The one that takes an hour is in fhe-test-long.
 fhe-test:
   extends: .rust
   script:
-    - cargo test -p protocol --release --features server,test-keys
+    - cargo test -p protocol --release --features server,test-keys -- --exact --skip valid_with_more_than_255_candidates
+    - cargo clean --workspace --release
+
+# The protocol test that takes an hour on the runner's CPU: `Valid` at 256 candidates (ballot_tally),
+# six evaluations of 255 sequential FheUint16 additions, ~10 min each (measured on 2026-10-25). Only
+# the runner tagged long-run takes it, so it never holds one of the default runner's job slots for an
+# hour. It runs when the code it tests, the dependencies or this file change, and by hand.
+fhe-test-long:
+  extends: .rust
+  tags: [long-run]
+  rules:
+    - changes:
+        - Cargo.toml
+        - Cargo.lock
+        - .gitlab-ci.yml
+        - rust-toolchain.toml
+        - vendor/**/*
+        - protocol/Cargo.toml
+        - protocol/src/ballot.rs
+        - protocol/src/ballot/**/*
+        - protocol/src/fhe.rs
+        - protocol/src/fhe/**/*
+        - protocol/tests/ballot_tally.rs
+    - when: manual
+      allow_failure: true
+  timeout: 3h
+  script:
+    - cargo test -p protocol --release --features server,test-keys --test ballot_tally -- --exact valid_with_more_than_255_candidates
     - cargo clean --workspace --release
 
 # Raw bincode banned from workspace code ([DF-04], deny.toml). cargo-deny is installed once into
@@ -168,8 +196,7 @@ foundry:
 # (force-fft-dif4) because a measured plan changes the bytes from one process to the next. Never
 # in the default pipeline: started by hand, or by a pipeline run with TALLY_DETERMINISM=1. The
 # results are the artifact, and a base64 tar.gz of them in the log. Only the runner tagged long-run
-# takes it, so its one to two hours never hold up the shared runner; it stays pending until that
-# runner is online.
+# takes it, so its one to two hours never hold up the shared runner.
 tally-determinism:
   extends: .rust
   tags: [long-run]

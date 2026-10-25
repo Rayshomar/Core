@@ -50,7 +50,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy -p protocol --all-targets --features server,test-keys -- -D warnings
 cargo test --workspace
-cargo test -p protocol --release --features server,test-keys
+cargo test -p protocol --release --features server,test-keys -- --exact --skip valid_with_more_than_255_candidates
 cargo deny --workspace --all-features check bans
 sqlx migrate run --source db/migrations && cargo sqlx prepare --workspace --check
 cargo check --target wasm32-unknown-unknown -p protocol -p signing -p dkg -p encryption -p decryption
@@ -58,7 +58,7 @@ cargo check --target wasm32-unknown-unknown -p protocol -p signing -p dkg -p enc
 python3 -m unittest discover scripts/tests && python3 scripts/req-ids.py
 ```
 
-The FHE-heavy tests of `protocol` (keys, proofs, expansion) are outside `cargo test --workspace`, in the `fhe-test` job; run them when you change `protocol::fhe`: `cargo test -p protocol --release --features server,test-keys`. Dependencies are optimised in dev and test builds too (`[profile.dev.package."*"]` in `Cargo.toml`), because unoptimised TFHE-rs takes minutes for one CRS.
+The FHE-heavy tests of `protocol` (keys, proofs, expansion) are outside `cargo test --workspace`, in the `fhe-test` job; run them when you change `protocol::fhe`: `cargo test -p protocol --release --features server,test-keys`. That includes `valid_with_more_than_255_candidates` of `ballot_tally`, which takes about an hour and is in the `fhe-test-long` job instead (see [CI](#ci)). Dependencies are optimised in dev and test builds too (`[profile.dev.package."*"]` in `Cargo.toml`), because unoptimised TFHE-rs takes minutes for one CRS.
 
 ## Reporting Issues
 
@@ -79,7 +79,8 @@ Include the following when reporting a bug:
 | `fmt` | `cargo fmt --all --check` |
 | `clippy` (with [clippy.toml](clippy.toml): `tfhe::safe_serialization` only in `protocol::fhe`) | `cargo clippy --workspace --all-targets -- -D warnings`, then `cargo clippy -p protocol --all-targets --features server,test-keys -- -D warnings` |
 | `test` (PostgreSQL service, runs #74's migration test) | `export DATABASE_URL=postgresql://parsa:parsa@127.0.0.1:5432/crypto_db` (see [db/README.md](db/README.md)), then `cargo test --workspace` |
-| `fhe-test` | `cargo test -p protocol --release --features server,test-keys` |
+| `fhe-test` | `cargo test -p protocol --release --features server,test-keys -- --exact --skip valid_with_more_than_255_candidates` |
+| `fhe-test-long` (about an hour; on the runner tagged `long-run`; runs when `protocol`'s ballot or FHE code, the manifests, `Cargo.lock`, `rust-toolchain.toml`, `vendor/` or `.gitlab-ci.yml` change, otherwise by hand) | `cargo test -p protocol --release --features server,test-keys --test ballot_tally -- --exact valid_with_more_than_255_candidates` |
 | `deny` (raw `bincode` banned from workspace code, [DF-04], [deny.toml](deny.toml)) | `cargo install cargo-deny --version '^0.20' --locked --no-default-features`, then `cargo deny --workspace --all-features check bans` |
 | `release-features` (no release build enables `protocol/test-keys` or an `insecure-dev` backend, P3, BA-06) | `scripts/release-features.sh` |
 | `sqlx-check` | `sqlx migrate run --source db/migrations && cargo sqlx prepare --workspace --check` |
@@ -87,7 +88,7 @@ Include the following when reporting a bug:
 | `foundry` | `cd contracts && forge fmt --check && forge build && forge test` |
 | `req-ids` | `python3 -m unittest discover scripts/tests && python3 scripts/req-ids.py` |
 
-`tally-determinism` (research, #21) is not in the default pipeline: start it by hand, or run a pipeline with the variable `TALLY_DETERMINISM=1`. It runs [the harness's quick matrix](research/tally-determinism/README.md#runbook) with the FFT plan pinned, plus the scalar-SIMD build, on the runner's CPU (one to two hours) and keeps the result JSONs as artifacts. Only the runner tagged `long-run` takes it; the job stays pending until that runner is online.
+`tally-determinism` (research, #21) is not in the default pipeline: start it by hand, or run a pipeline with the variable `TALLY_DETERMINISM=1`. It runs [the harness's quick matrix](research/tally-determinism/README.md#runbook) with the FFT plan pinned, plus the scalar-SIMD build, on the runner's CPU (one to two hours) and keeps the result JSONs as artifacts. Only the runner tagged `long-run` takes it, as it takes `fhe-test-long`, so neither holds one of the default runner's job slots for hours.
 
 `tally-platform` is the platform check of the canonical tally `tally/v1` ([ADR-0071](docs/adr/0071-canonical-tally-computation.md) point 9, [ballot types §1.6](docs/protocols/ballot-types.md#16-tally-platforms)). It recomputes the reference digests of [`test-vectors/tally-v1.json`](test-vectors/tally-v1.json) on the default runner, a VM with the x86-64-v2-AES CPU model (the job checks the CPU flags) and fails on any difference: `cargo test -p protocol --release --features server,test-keys --test ballot_tally tally_v1_stages_match_the_reference_digests`. It is FHE-heavy, so it runs only when `Cargo.lock`, `rust-toolchain.toml`, `vendor/` (the patched pulp, [vendor/README.md](vendor/README.md)), the tally's code in `protocol` or the vectors change, and by hand; run it by hand before each release. On a difference the test prints the digests it computed in the file's layout. The digests in the file come only from this job's log, never from a developer machine; a new TFHE-rs version or parameter set is a new computation version, not a refresh of the digests.
 
