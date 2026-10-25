@@ -44,6 +44,8 @@ workspace = true
 [dependencies]
 axum = "0.8.9"
 dotenvy = "0.15.7"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
 sqlx = {version = "0.9.0", features = [
     "runtime-tokio",
     "tls-rustls",
@@ -51,7 +53,16 @@ sqlx = {version = "0.9.0", features = [
     "uuid",
     "macros"
 ] }
-tokio = { version = "1.53.2", features = ["macros", "rt-multi-thread"] }
+thiserror = "2.0.21"
+tokio = { version = "1.53.2", features = ["macros", "rt-multi-thread", "signal", "time"] }
+tower-http = { version = "0.7.1", features = ["trace"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 utoipa = { version = "6.0.0", features = ["axum_extras"] }
 utoipa-swagger-ui = { version = "10.0.1", features = ["axum"] }
+uuid = { version = "1.29.0", features = ["v7"] }
+
+[dev-dependencies]
+http-body-util = "0.1.5"
+tower = "0.5.3"
 

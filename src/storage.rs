@@ -1,7 +1,9 @@
+//! PostgreSQL access: the connection pool and the embedded migrations. Repositories of the Core DB
+//! (`db/Design.md`) are added here as the modules that use them are implemented.
+
 use sqlx::PgPool;
 use sqlx::migrate::{Migrate, Migrator};
 use sqlx::postgres::PgPoolOptions;
-use std::env;
 
 /// sqlx's default bookkeeping table, which `MIGRATOR` uses (it is never renamed).
 const TABLE: &str = "_sqlx_migrations";
@@ -9,18 +11,12 @@ const TABLE: &str = "_sqlx_migrations";
 /// Migrations embedded at compile time from `db/migrations/` (`db/Design.md` §6).
 static MIGRATOR: Migrator = sqlx::migrate!("db/migrations");
 
-pub async fn create_pool() -> Result<PgPool, sqlx::Error> {
-    let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set");
-
+/// Opens the connection pool to `database_url` (`DATABASE_URL`).
+pub async fn create_pool(database_url: &str) -> Result<PgPool, sqlx::Error> {
     PgPoolOptions::new()
         .max_connections(10)
-        .connect(&database_url)
+        .connect(database_url)
         .await
-}
-
-/// Whether `RUN_MIGRATIONS` asks for migrations at start-up (`true`; default `false`).
-pub fn run_migrations_requested() -> bool {
-    env::var("RUN_MIGRATIONS").is_ok_and(|v| v == "true")
 }
 
 /// Applies the pending embedded migrations and returns how many were applied.

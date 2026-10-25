@@ -18,5 +18,5 @@ RUN useradd --system --no-create-home --uid 10001 rayshomar
 COPY --from=builder /rayshomar-core /usr/local/bin/rayshomar-core
 USER rayshomar
 EXPOSE 4591
-# DATABASE_URL (and RUN_MIGRATIONS) are given at run time.
+# The configuration (DATABASE_URL, CORE_INSTANCE_ID, BACKUP_RETENTION_DAYS, ...) is given at run time.
 CMD ["rayshomar-core"]

@@ -2,7 +2,7 @@
 
 How to build and run Core-API. **Design:** [Design.md](Design.md). **Endpoint reference:** Swagger UI at `/docs` of a running instance.
 
-> The code is a **skeleton**: start-up, the PostgreSQL pool, the router with Swagger UI and `GET /health`. The legacy prototype was removed; see [Design.md §12](Design.md#12-legacy-prototype-in-src).
+> The code is a **skeleton**: start-up, the PostgreSQL pool, typed configuration, the `/v1` router with `GET /v1/health` and `GET /v1/ready`, Swagger UI, JSON errors and request logs. The legacy prototype was removed; see [Design.md §12](Design.md#12-legacy-prototype-in-src).
 
 ## Requirements
 - [rustup](https://rustup.rs/); the toolchain is pinned in `rust-toolchain.toml`
@@ -12,14 +12,19 @@ How to build and run Core-API. **Design:** [Design.md](Design.md). **Endpoint re
 | Variable | Required | Meaning |
 |---|---|---|
 | `DATABASE_URL` | yes | e.g. `postgresql://parsa:parsa@127.0.0.1:5432/crypto_db`; may be put in a `.env` file (loaded with `dotenvy`) |
-| `RUN_MIGRATIONS` | no | `true` applies the pending sqlx migrations of `db/migrations/` at start-up and logs how many ran; default `false` (run them with `sqlx migrate run` instead, see [db/README.md](../db/README.md#2-schema)) |
+| `RUN_MIGRATIONS` | no | `true` applies the pending sqlx migrations of `db/migrations/` at start-up and logs how many ran; `false` (default) does not (run them with `sqlx migrate run` instead, see [db/README.md](../db/README.md#2-schema)) |
+| `BIND_ADDR` | no | Listen address; default `0.0.0.0:4591` |
+| `CORE_INSTANCE_ID` | yes | `bytes32` ID of this deployment: `0x` and 64 lowercase hex digits ([data formats §5](../docs/protocols/data-formats.md#5-api-and-identifier-conventions)) |
+| `BACKUP_RETENTION_DAYS` | yes | 0 to 30 ([ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)) |
+| `RUST_LOG` | no | `tracing` filter; default `info` |
+| `LOG_FORMAT` | no | **Proposed.** `json` (default) or `pretty` |
 
-The listen address is currently fixed to `0.0.0.0:4591`. The target configuration is listed in [Design.md §10](Design.md#10-configuration-proposed).
+All variables are checked at start-up and every problem is reported together; no value is echoed. Logs carry a request ID (the `x-request-id` response header) and the matched route, never the URI, query string, headers or client IP. The target configuration is listed in [Design.md §10](Design.md#10-configuration-proposed).
 
 ## Build, run, test
 ```bash
 cargo build                 # once sqlx::query! is used, it needs DATABASE_URL or SQLX_OFFLINE=true (committed .sqlx/ data) at build time
-cargo run                   # → http://localhost:4591/docs, http://localhost:4591/health
+cargo run                   # → http://localhost:4591/docs, /v1/health, /v1/ready
 cargo test --workspace      # needs DATABASE_URL (role with CREATEDB): the migration test creates a throw-away database
 cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings
 ```
@@ -34,6 +39,6 @@ docker build --secret id=cargo_config,src=$HOME/.cargo/config.toml -t rayshomar-
 
 # PostgreSQL + Core-API for local development
 cp .env.example .env          # dev-only values, .env is git-ignored
-docker compose up --build     # applies the migrations (RUN_MIGRATIONS=true); http://localhost:4591/health, /docs
+docker compose up --build     # applies the migrations (RUN_MIGRATIONS=true); http://localhost:4591/v1/health, /docs
 ```
 `db/docker-compose.yml` remains the database-only stack with pgAdmin.
