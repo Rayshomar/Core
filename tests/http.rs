@@ -1,7 +1,7 @@
 //! HTTP-level tests of the foundations: operations routes, JSON errors and request logs.
 
 use std::io;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use axum::Router;
 use axum::body::Body;
@@ -202,9 +202,29 @@ impl<'a> MakeWriter<'a> for Captured {
 }
 
 impl Captured {
-    fn text(&self) -> String {
-        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    /// The log lines written inside the request with this ID.
+    fn lines_of(&self, request_id: &str) -> Vec<Value> {
+        let text = String::from_utf8(self.0.lock().unwrap().clone()).unwrap();
+        text.lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .filter(|l| l["span"]["request_id"] == request_id)
+            .collect()
     }
+}
+
+/// One global subscriber for the whole test binary: scoped subscribers race over the callsite
+/// cache when tests run in parallel and leave a span disabled. Tests pick their lines by request ID.
+fn init_logs() -> &'static Captured {
+    static LOGS: OnceLock<Captured> = OnceLock::new();
+    LOGS.get_or_init(|| {
+        let logs = Captured::default();
+        let subscriber = tracing_subscriber::fmt()
+            .json()
+            .with_writer(logs.clone())
+            .finish();
+        tracing::subscriber::set_global_default(subscriber).unwrap();
+        logs
+    })
 }
 
 fn request_id(res: &Response<Body>) -> String {
@@ -213,12 +233,7 @@ fn request_id(res: &Response<Body>) -> String {
 
 #[tokio::test]
 async fn request_log_has_the_route_template_and_the_id_but_not_the_values() {
-    let logs = Captured::default();
-    let subscriber = tracing_subscriber::fmt()
-        .json()
-        .with_writer(logs.clone())
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    let logs = init_logs();
 
     let req = Request::builder()
         .uri("/v1/things/4242?n=7&token=query-secret")
@@ -233,15 +248,18 @@ async fn request_log_has_the_route_template_and_the_id_but_not_the_values() {
     assert_ne!(id, "client-chosen");
     assert_eq!(Uuid::parse_str(&id).unwrap().get_version_num(), 7);
 
-    let text = logs.text();
-    let line: Value = text
-        .lines()
-        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+    let lines = logs.lines_of(&id);
+    let text = lines
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let line = lines
+        .iter()
         .find(|l| l["fields"]["message"] == "request finished")
         .expect("no `request finished` line");
     let span = &line["span"];
     assert_eq!(span["route"], "/v1/things/{id}");
-    assert_eq!(span["request_id"], id);
     assert_eq!(span["method"], "GET");
     assert_eq!(span["status"], 200);
     assert!(span["latency_ms"].is_u64());
@@ -267,12 +285,7 @@ async fn request_log_has_the_route_template_and_the_id_but_not_the_values() {
 
 #[tokio::test]
 async fn internal_errors_are_logged_with_the_request_id_and_not_returned() {
-    let logs = Captured::default();
-    let subscriber = tracing_subscriber::fmt()
-        .json()
-        .with_writer(logs.clone())
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    let logs = init_logs();
 
     let res = send(&extractor_app(), "GET", "/v1/boom").await;
     assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
@@ -283,17 +296,15 @@ async fn internal_errors_are_logged_with_the_request_id_and_not_returned() {
         json!({"error": "internal", "message": "internal server error"})
     );
 
-    let line: Value = logs
-        .text()
-        .lines()
-        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+    let lines = logs.lines_of(&id);
+    let line = lines
+        .iter()
         .find(|l| l["level"] == "ERROR")
-        .expect("no error line");
+        .expect("no error line with the request ID");
     assert!(
         line["fields"]["error"]
             .as_str()
             .unwrap()
             .contains("hunter2")
     );
-    assert_eq!(line["span"]["request_id"], id);
 }
