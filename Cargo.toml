@@ -42,6 +42,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+alloy-primitives = "1.7.3"
 axum = "0.8.9"
 dotenvy = "0.15.7"
 serde = { version = "1.0.229", features = ["derive"] }
@@ -61,8 +62,11 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 utoipa = { version = "6.0.0", features = ["axum_extras"] }
 utoipa-swagger-ui = { version = "10.0.1", features = ["axum"] }
 uuid = { version = "1.29.0", features = ["v7"] }
+zeroize = "1.8.2"
 
 [dev-dependencies]
 http-body-util = "0.1.5"
+# `recover` and `eth_signed_message_hash` check the operator signer (no TFHE: default features off).
+protocol = { path = "protocol", default-features = false }
 tower = "0.5.3"
 

@@ -14,6 +14,7 @@ use sqlx::PgPool;
 use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 
+use crate::auth::MainApiAuth;
 use crate::config::Config;
 use crate::error::{ApiError, ErrorBody};
 
@@ -26,6 +27,14 @@ pub struct AppState {
     pub db: PgPool,
     /// The validated configuration.
     pub config: Arc<Config>,
+}
+
+impl AppState {
+    /// The state with the Main API tokens, which [`router`] puts on the Main API sub-router.
+    pub fn new(db: PgPool, config: Arc<Config>, main_api: MainApiAuth) -> Self {
+        let _ = (db, config, main_api);
+        todo!("#33")
+    }
 }
 
 #[derive(OpenApi)]
