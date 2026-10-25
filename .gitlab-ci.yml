@@ -1,6 +1,8 @@
 # Pipeline for MRs, main and branches without an open MR. Reproduce each job locally: CONTRIBUTING.md, section "CI".
 # Owner-set CI/CD variables (all optional): RUST_IMAGE, FOUNDRY_IMAGE, POSTGRES_IMAGE, PYTHON_IMAGE,
 # CARGO_CONFIG_TOML (file type, the package-mirror config); see CONTRIBUTING.md.
+# A job that takes an hour or more (fhe-test-long) starts on its own only on main, after a merge that
+# changed the code it tests; in an MR or a branch pipeline it is started by hand, so those stay short.
 
 # MR pipelines, plus branch pipelines (main, and issue branches whose tasks are
 # committed before their MR exists); no duplicate branch pipeline for an MR's source branch.
@@ -19,7 +21,6 @@ variables:
   PYTHON_IMAGE: python:3.13-slim
   # GitLab caches only paths inside the project dir.
   CARGO_HOME: $CI_PROJECT_DIR/.cargo
-  XDG_DATA_HOME: $CI_PROJECT_DIR/.cache/xdg-data # svm (solc) lives in $XDG_DATA_HOME/svm
   SQLX_OFFLINE: "true" # jobs with a database set it to "false"
   CARGO_TERM_COLOR: always
   # Line tables keep file:line in backtraces; with full debug info every test executable that links
@@ -85,23 +86,27 @@ test:
     - cargo test --workspace
     - cargo clean --workspace
 
-# The FHE-heavy tests of protocol (keys, proofs, expansion), optimised, outside the `test` job.
-# The one that takes an hour is in fhe-test-long.
+# The FHE-heavy tests of protocol (keys, proofs, expansion), optimised, outside the `test` job:
+# every test target but ballot_tally (in fhe-test-long), plus the unit and doc tests.
 fhe-test:
   extends: .rust
   script:
-    - cargo test -p protocol --release --features server,test-keys -- --exact --skip valid_with_more_than_255_candidates
+    - targets=$(for f in protocol/tests/*.rs; do t=$(basename "$f" .rs); [ "$t" = ballot_tally ] || printf -- '--test %s ' "$t"; done)
+    - cargo test -p protocol --release --features server,test-keys --lib $targets
+    - cargo test -p protocol --release --features server,test-keys --doc
     - cargo clean --workspace --release
 
-# The protocol test that takes an hour on the runner's CPU: `Valid` at 256 candidates (ballot_tally),
-# six evaluations of 255 sequential FheUint16 additions, ~10 min each (measured on 2026-10-25). Only
-# the runner tagged long-run takes it, so it never holds one of the default runner's job slots for an
-# hour. It runs when the code it tests, the dependencies or this file change, and by hand.
+# ballot_tally, the homomorphic side of single_choice/v1 and the canonical tally tally/v1: about an
+# hour on the runner's CPU, most of it `Valid` at 256 candidates (six evaluations of 255 sequential
+# FheUint16 additions, ~10 min each, measured on 2026-10-25). Only the runner tagged long-run takes
+# it, so it never holds one of the default runner's job slots. It starts on its own on main after a
+# merge that changed the code it tests; in an MR or a branch pipeline only by hand.
 fhe-test-long:
   extends: .rust
   tags: [long-run]
   rules:
-    - changes:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
         - Cargo.toml
         - Cargo.lock
         - .gitlab-ci.yml
@@ -117,7 +122,7 @@ fhe-test-long:
       allow_failure: true
   timeout: 3h
   script:
-    - cargo test -p protocol --release --features server,test-keys --test ballot_tally -- --exact valid_with_more_than_255_candidates
+    - cargo test -p protocol --release --features server,test-keys --test ballot_tally
     - cargo clean --workspace --release
 
 # Raw bincode banned from workspace code ([DF-04], deny.toml). cargo-deny is installed once into
@@ -178,13 +183,13 @@ wasm32:
     - cargo check --target wasm32-unknown-unknown -p protocol -p signing -p dkg -p encryption -p decryption
     - cargo clean --workspace --target wasm32-unknown-unknown
 
+# forge downloads the solc of contracts/foundry.toml from binaries.soliditylang.org into ~/.svm,
+# outside the project dir, so it cannot be cached. A runner that cannot reach that host sets
+# FOUNDRY_IMAGE to an image with solc built in (contracts/ci.Dockerfile).
 foundry:
   image:
     name: $FOUNDRY_IMAGE
     entrypoint: [""]
-  cache:
-    - key: foundry-svm
-      paths: [.cache/xdg-data/svm]
   script:
     - cd contracts
     - forge fmt --check
