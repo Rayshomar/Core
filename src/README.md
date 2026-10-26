@@ -2,7 +2,7 @@
 
 How to build and run Core-API. **Design:** [Design.md](Design.md). **Endpoint reference:** Swagger UI at `/docs` of a running instance.
 
-> The code is a **skeleton**: start-up, the PostgreSQL pool, typed configuration, the `/v1` router with `GET /v1/health` and `GET /v1/ready`, Swagger UI, JSON errors and request logs. The legacy prototype was removed; see [Design.md §12](Design.md#12-legacy-prototype-in-src).
+> Core-API is **partly built**: start-up, the PostgreSQL pool, typed configuration, the `/v1` router with `GET /v1/health` and `GET /v1/ready`, Swagger UI, JSON errors, request logs, Main API Bearer authentication and the `dev` secret backend. Status: [Design.md](Design.md). The legacy prototype was removed; see [Design.md §12](Design.md#12-legacy-prototype-in-src).
 
 ## Requirements
 - [rustup](https://rustup.rs/); the toolchain is pinned in `rust-toolchain.toml`
@@ -16,15 +16,15 @@ How to build and run Core-API. **Design:** [Design.md](Design.md). **Endpoint re
 | `BIND_ADDR` | no | Listen address; default `0.0.0.0:4591` |
 | `CORE_INSTANCE_ID` | yes | `bytes32` ID of this deployment: `0x` and 64 lowercase hex digits ([data formats §5](../docs/protocols/data-formats.md#5-api-and-identifier-conventions)) |
 | `BACKUP_RETENTION_DAYS` | yes | 0 to 30 ([ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)) |
-| `MAIN_API_TOKENS` | one of the two | **Proposed.** Accepted Main API Bearer tokens, comma-separated `label:token` (rules: rustdoc of `auth::main_api`) |
-| `MAIN_API_TOKENS_FILE` | one of the two | **Proposed.** File with one `label:token` per line; `kill -HUP` reloads it |
-| `SECRET_BACKEND` | yes | **Proposed.** `dev` (keys in variables or files, development only) until Vault/KMS adapters exist |
-| `OPERATOR_KEY_REF` | no | **Proposed.** `env:<VAR>` or `file:<path>` of the operator key (`0x` and 64 lowercase hex digits) |
-| `KEK_REF` | no | **Proposed.** `env:<VAR>` or `file:<path>` of the KEK of Core's share; same format |
+| `MAIN_API_TOKENS` | one of the two | Accepted Main API Bearer tokens, comma-separated `label:token` (rules: [Design.md §8](Design.md#8-keys-and-secrets), rustdoc of `auth::main_api`) |
+| `MAIN_API_TOKENS_FILE` | one of the two | File with one `label:token` per line; `kill -HUP <pid>` reloads it; a failed reload keeps the current tokens |
+| `SECRET_BACKEND` | yes | `dev` (keys in variables or files, development only) until Vault/KMS adapters exist |
+| `OPERATOR_KEY_REF` | no (default: none) | `env:<VAR>` or `file:<path>` of the operator key (`0x` and 64 lowercase hex digits) |
+| `KEK_REF` | no (default: none) | `env:<VAR>` or `file:<path>` of the KEK of Core's share; same format |
 | `RUST_LOG` | no | `tracing` filter; default `info` |
-| `LOG_FORMAT` | no | **Proposed.** `json` (default) or `pretty` |
+| `LOG_FORMAT` | no | `json` (default) or `pretty` |
 
-All variables are checked at start-up and every problem is reported together; no value is echoed. The configured secrets are loaded once at start-up (an invalid one stops it) and `/v1/ready` checks each. Logs carry a request ID (the `x-request-id` response header) and the matched route, never the URI, query string, headers or client IP. The target configuration is listed in [Design.md §10](Design.md#10-configuration-proposed).
+All variables are checked at start-up and every problem is reported together; no value is echoed. The configured secrets are loaded once at start-up (an invalid one stops it) and `/v1/ready` checks each. Logs carry a request ID (the `x-request-id` response header) and the matched route, never the URI, query string, headers or client IP. The full configuration, built and planned, is in [Design.md §10](Design.md#10-configuration).
 
 ## Build, run, test
 ```bash

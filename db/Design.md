@@ -301,7 +301,7 @@ References to the public keys and Core's own encrypted share.
 | `hash` | bytea(32) | no | Hash recorded on the BBSC (for the share: hash of its ciphertext) |
 | `ref` | jsonb (BlobRef) | yes | Public objects' location |
 | `data` | bytea | yes | Cached public object, or the **envelope-encrypted** share |
-| `kek_id` | text | yes | Which key-encryption key sealed the share |
+| `kek_id` | text | yes | Which key-encryption key sealed the share (its derivation and the wrap format: [src/Design.md §8](../src/Design.md#8-keys-and-secrets)) |
 | `destroyed_at` | timestamptz | yes | When the share was crypto-shredded |
 | `created_at` | timestamptz | no | |
 
