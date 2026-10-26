@@ -118,7 +118,6 @@ fn assert_no_key_text(text: &str, key: &str) {
 /// Key references are `env:<VAR>` or `file:<path>`; anything else is refused (BA-07 point 3,
 /// Proposed key-reference rule).
 #[test]
-#[ignore = "pending #33"]
 fn key_refs_are_env_or_file() {
     assert_eq!(
         key_ref("env:OPERATOR_KEY"),
@@ -148,7 +147,6 @@ fn key_refs_are_env_or_file() {
 /// optional key references, and every invalid variable is named (BA-07 point 3, Proposed
 /// configuration rule).
 #[test]
-#[ignore = "pending #33"]
 fn secret_config_reads_the_backend_and_the_refs() {
     let c = SecretConfig::from_lookup(lookup(&[
         ("SECRET_BACKEND", "dev"),
@@ -183,7 +181,6 @@ fn secret_config_reads_the_backend_and_the_refs() {
 /// The signer's address is the key's Ethereum address (BA-07 point 3: one signer interface for
 /// the operator keys).
 #[tokio::test]
-#[ignore = "pending #33"]
 async fn signer_address_matches_the_key() {
     let signer = signer_from(ANVIL_KEY_0).await.unwrap();
     assert_eq!(
@@ -203,7 +200,6 @@ async fn signer_address_matches_the_key() {
 /// `r‖s‖v`, v 27 or 28), and the signature recovers to the signer (BA-07 point 3, Proposed
 /// signature rule).
 #[tokio::test]
-#[ignore = "pending #33"]
 async fn sign_hash_equals_the_foundry_vectors() {
     let signer = signer_from(&vector_key("secp256k1")).await.unwrap();
     for name in ["valid_v27", "valid_v28"] {
@@ -219,7 +215,6 @@ async fn sign_hash_equals_the_foundry_vectors() {
 /// exactly as Foundry does, and the signature recovers to the signer through that hash (BA-07
 /// point 3, Proposed signature rule).
 #[tokio::test]
-#[ignore = "pending #33"]
 async fn sign_eip191_equals_the_foundry_vector() {
     let signer = signer_from(&vector_key("eoa")).await.unwrap();
     let c = vector_case("eip191", "valid");
@@ -237,7 +232,6 @@ async fn sign_eip191_equals_the_foundry_vector() {
 /// Every signature has s ≤ n/2 and v ∈ {27, 28}, is deterministic, and recovers to the signer
 /// (Proposed signature rule).
 #[tokio::test]
-#[ignore = "pending #33"]
 async fn signatures_are_low_s_deterministic_and_recover() {
     let half_n = U256::from_str(HALF_N).unwrap();
     let signer = signer_from(ANVIL_KEY_0).await.unwrap();
@@ -269,7 +263,6 @@ async fn signatures_are_low_s_deterministic_and_recover() {
 /// trailing newline; anything else, key 0 and keys ≥ n are refused, and no error shows the key
 /// text (BA-07 point 3, `src/Design.md` §8 "Secrets … never appear in logs"; Proposed key rule).
 #[tokio::test]
-#[ignore = "pending #33"]
 async fn invalid_operator_keys_are_refused_without_echoing_them() {
     let body = ANVIL_KEY_0.trim_start_matches("0x");
     let n_plus_one = format!("0x{}", "f".repeat(64));
@@ -326,7 +319,6 @@ async fn invalid_operator_keys_are_refused_without_echoing_them() {
 /// The KEK's text follows the same format; invalid ones are refused without echoing them
 /// (BA-07 point 3, Proposed key rule).
 #[tokio::test]
-#[ignore = "pending #33"]
 async fn invalid_keks_are_refused_without_echoing_them() {
     let body = KEK.trim_start_matches("0x");
     for key in [
@@ -353,7 +345,6 @@ async fn invalid_keks_are_refused_without_echoing_them() {
 /// ‖ 16-byte tag`, and two wraps of one plaintext differ (fresh nonces) (BA-07 point 2–3,
 /// Proposed wrap format).
 #[tokio::test]
-#[ignore = "pending #33"]
 async fn wrap_round_trips_with_fresh_nonces() {
     let kek = kek_from(KEK).await.unwrap();
     for plaintext in [&b""[..], b"x", &[7u8; 1000]] {
@@ -371,7 +362,6 @@ async fn wrap_round_trips_with_fresh_nonces() {
 /// `unwrap` reads the XChaCha20-Poly1305 vector of draft-irtf-cfrg-xchacha-03 §A.3.1 behind the
 /// version byte and the nonce (ADR-0066 point 5's AEAD, Proposed wrap format).
 #[tokio::test]
-#[ignore = "pending #33"]
 async fn unwrap_reads_the_xchacha_vector() {
     let plaintext = b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
     let aad = hex::decode("50515253c0c1c2c3c4c5c6c7").unwrap();
@@ -393,7 +383,6 @@ async fn unwrap_reads_the_xchacha_vector() {
 /// ciphertext or the tag, on truncated, extended or empty input, and on an unknown version
 /// (BA-07 point 2–3, Proposed wrap format).
 #[tokio::test]
-#[ignore = "pending #33"]
 async fn unwrap_refuses_any_change() {
     let kek = kek_from(KEK).await.unwrap();
     let other = kek_from(OTHER_KEK).await.unwrap();
@@ -430,7 +419,6 @@ async fn unwrap_refuses_any_change() {
 /// `kek_id` is `dev:` and 16 hex digits of SHA-256("rayshomar/kek-id/v1" ‖ KEK): stable for one
 /// KEK, different for another, never the KEK's own hex (Proposed `kek_id` rule).
 #[tokio::test]
-#[ignore = "pending #33"]
 async fn kek_id_is_stable_distinct_and_not_the_key() {
     // SHA-256 computed with Python's hashlib.
     let id = kek_from(KEK).await.unwrap().kek_id();
@@ -445,7 +433,6 @@ async fn kek_id_is_stable_distinct_and_not_the_key() {
 /// `Debug` of the backend, a signer and a KEK shows no key text (`src/Design.md` §8 "Secrets …
 /// never appear in logs").
 #[tokio::test]
-#[ignore = "pending #33"]
 async fn debug_is_redacted() {
     let backend = DevBackend::from_lookup(lookup(&[("KEY", ANVIL_KEY_0), ("KEK", KEK)]));
     let signer = backend.signer(&key_ref("env:KEY")).await.unwrap();

@@ -168,6 +168,11 @@ pub struct ConfigError {
 }
 
 impl ConfigError {
+    /// The error of `problems`, each `VARIABLE: reason` (for the other start-up readers).
+    pub(crate) fn new(problems: Vec<String>) -> Self {
+        Self { problems }
+    }
+
     /// The problems, each `VARIABLE: reason`.
     pub fn problems(&self) -> &[String] {
         &self.problems

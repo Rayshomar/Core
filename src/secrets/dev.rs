@@ -11,23 +11,70 @@
 use std::fmt;
 use std::sync::Arc;
 
+use alloy_primitives::{Address, B256, eip191_hash_message, hex};
+use chacha20poly1305::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
+use chacha20poly1305::{XChaCha20Poly1305, XNonce};
+use k256::ecdsa::SigningKey;
+use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
+
 use super::{BoxFuture, Kek, KeyRef, OperatorSigner, SecretBackend, SecretError};
+
+/// The version byte that starts every wrapped secret.
+const WRAP_VERSION: u8 = 0x01;
+const NONCE_LEN: usize = 24;
+const TAG_LEN: usize = 16;
+/// The domain of `kek_id`.
+const KEK_ID_DOMAIN: &[u8] = b"rayshomar/kek-id/v1";
+
+/// Reads an environment variable.
+type Lookup = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 /// Loads keys from the environment (`env:`) or from files (`file:`). `Debug` shows no key.
 pub struct DevBackend {
-    _todo: (),
+    lookup: Lookup,
 }
 
 impl DevBackend {
     /// Reads `env:` references from the process environment.
     pub fn from_env() -> Self {
-        todo!("#33")
+        Self::from_lookup(|name| std::env::var(name).ok())
     }
 
     /// Reads `env:` references through `lookup`; [`DevBackend::from_env`] without global state.
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String> + Send + Sync + 'static) -> Self {
-        let _ = lookup;
-        todo!("#33")
+        Self {
+            lookup: Box::new(lookup),
+        }
+    }
+
+    /// The 32 key bytes `key` refers to: `0x` and 64 lowercase hex digits, a file allowing one
+    /// trailing newline.
+    fn key_bytes(&self, key: &KeyRef) -> Result<Zeroizing<[u8; 32]>, SecretError> {
+        let unavailable = || SecretError::Unavailable(key.to_string());
+        let mut text = Zeroizing::new(match key {
+            KeyRef::Env(name) => (self.lookup)(name).ok_or_else(unavailable)?,
+            KeyRef::File(path) => std::fs::read_to_string(path).map_err(|_| unavailable())?,
+        });
+        if matches!(key, KeyRef::File(_)) && text.ends_with('\n') {
+            text.pop();
+        }
+        let digits = text
+            .strip_prefix("0x")
+            .ok_or(SecretError::InvalidKey("must start with `0x`"))?;
+        if digits.len() != 64
+            || !digits
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        {
+            return Err(SecretError::InvalidKey(
+                "must be `0x` and 64 lowercase hex digits",
+            ));
+        }
+        let mut bytes = Zeroizing::new([0u8; 32]);
+        hex::decode_to_slice(digits, bytes.as_mut_slice())
+            .map_err(|_| SecretError::InvalidKey("must be `0x` and 64 lowercase hex digits"))?;
+        Ok(bytes)
     }
 }
 
@@ -36,34 +83,135 @@ impl SecretBackend for DevBackend {
         &'a self,
         key: &'a KeyRef,
     ) -> BoxFuture<'a, Result<Arc<dyn OperatorSigner>, SecretError>> {
-        let _ = key;
-        todo!("#33")
+        Box::pin(async move {
+            let bytes = self.key_bytes(key)?;
+            // Refuses 0 and keys ≥ n; `SigningKey` zeroizes its scalar on drop.
+            let key = SigningKey::from_slice(bytes.as_slice())
+                .map_err(|_| SecretError::InvalidKey("not a secp256k1 private key (0 < k < n)"))?;
+            let point = key.verifying_key().to_encoded_point(false);
+            let address = Address::from_raw_public_key(&point.as_bytes()[1..]);
+            Ok(Arc::new(DevSigner { key, address }) as Arc<dyn OperatorSigner>)
+        })
     }
 
     fn kek<'a>(&'a self, key: &'a KeyRef) -> BoxFuture<'a, Result<Arc<dyn Kek>, SecretError>> {
-        let _ = key;
-        todo!("#33")
+        Box::pin(async move {
+            let key = self.key_bytes(key)?;
+            let digest = Sha256::new()
+                .chain_update(KEK_ID_DOMAIN)
+                .chain_update(key.as_slice())
+                .finalize();
+            let id = format!("dev:{}", hex::encode(&digest[..8]));
+            Ok(Arc::new(DevKek { key, id }) as Arc<dyn Kek>)
+        })
     }
 }
 
 impl fmt::Debug for DevBackend {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let _ = f;
-        todo!("#33")
+        f.debug_struct("DevBackend").finish_non_exhaustive()
+    }
+}
+
+/// A secp256k1 operator key held in memory.
+struct DevSigner {
+    key: SigningKey,
+    address: Address,
+}
+
+impl OperatorSigner for DevSigner {
+    fn address(&self) -> Address {
+        self.address
+    }
+
+    fn sign_hash(&self, hash: B256) -> Result<[u8; 65], SecretError> {
+        // RFC 6979 nonces; k256 normalizes s to the lower half and adjusts the recovery ID.
+        let (sig, recid) = self
+            .key
+            .sign_prehash_recoverable(hash.as_slice())
+            .map_err(|_| SecretError::Backend("signing failed".into()))?;
+        // An x-reduced R (probability ~2⁻¹²⁸) has no Ethereum `v`.
+        if recid.is_x_reduced() {
+            return Err(SecretError::Backend("signing failed".into()));
+        }
+        let mut out = [0u8; 65];
+        out[..64].copy_from_slice(&sig.to_bytes());
+        out[64] = 27 + u8::from(recid.is_y_odd());
+        Ok(out)
+    }
+
+    fn sign_eip191(&self, hash: B256) -> Result<[u8; 65], SecretError> {
+        self.sign_hash(eip191_hash_message(hash))
+    }
+}
+
+impl fmt::Debug for DevSigner {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DevSigner")
+            .field("address", &self.address)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A KEK held in memory, zeroized on drop.
+struct DevKek {
+    key: Zeroizing<[u8; 32]>,
+    id: String,
+}
+
+impl Kek for DevKek {
+    fn kek_id(&self) -> String {
+        self.id.clone()
+    }
+
+    fn wrap(&self, plaintext: &[u8], aad: &[u8]) -> Result<Vec<u8>, SecretError> {
+        let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
+        Ok(wrap_with_nonce(&self.key, &nonce.into(), plaintext, aad))
+    }
+
+    fn unwrap(&self, wrapped: &[u8], aad: &[u8]) -> Result<Zeroizing<Vec<u8>>, SecretError> {
+        let Some((&WRAP_VERSION, rest)) = wrapped.split_first() else {
+            return Err(SecretError::Unwrap);
+        };
+        if rest.len() < NONCE_LEN + TAG_LEN {
+            return Err(SecretError::Unwrap);
+        }
+        let (nonce, sealed) = rest.split_at(NONCE_LEN);
+        // The cipher zeroizes its key copy on drop.
+        XChaCha20Poly1305::new(self.key.as_ref().into())
+            .decrypt(XNonce::from_slice(nonce), Payload { msg: sealed, aad })
+            .map(Zeroizing::new)
+            .map_err(|_| SecretError::Unwrap)
+    }
+}
+
+impl fmt::Debug for DevKek {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DevKek")
+            .field("kek_id", &self.id)
+            .finish_non_exhaustive()
     }
 }
 
 /// The wrap format with a given nonce, so the format can be pinned to a vector; `wrap` draws the
 /// nonce from the OS RNG. Never call it with a nonce that is not fresh.
-#[allow(dead_code)] // shortcut: only the vector test calls it until #33's `wrap` does
 pub(crate) fn wrap_with_nonce(
     kek: &[u8; 32],
     nonce: &[u8; 24],
     plaintext: &[u8],
     aad: &[u8],
 ) -> Vec<u8> {
-    let _ = (kek, nonce, plaintext, aad);
-    todo!("#33")
+    let sealed = XChaCha20Poly1305::new(kek.into())
+        .encrypt(
+            nonce.into(),
+            Payload {
+                msg: plaintext,
+                aad,
+            },
+        )
+        // XChaCha20 only fails beyond 256 GiB of plaintext, far above any wrapped secret.
+        .expect("XChaCha20-Poly1305 seals any plaintext below 256 GiB");
+    [&[WRAP_VERSION][..], nonce, &sealed].concat()
 }
 
 #[cfg(test)]
@@ -93,7 +241,6 @@ mod tests {
     /// Wrap format (Proposed, `src/Design.md` §8 / BA-07 point 3): `0x01 ‖ nonce ‖ ciphertext ‖
     /// tag`, equal to the draft-irtf-cfrg-xchacha §A.3.1 vector with its key, nonce and AAD.
     #[test]
-    #[ignore = "pending #33"]
     fn wrap_with_nonce_is_the_xchacha_vector_after_version_and_nonce() {
         use xchacha_a_3_1::*;
         let wrapped = wrap_with_nonce(&key(), &nonce(), PLAINTEXT, &AAD);

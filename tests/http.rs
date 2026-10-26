@@ -9,6 +9,7 @@ use axum::extract::DefaultBodyLimit;
 use axum::http::{Request, Response, StatusCode};
 use axum::routing::{get, post};
 use http_body_util::BodyExt;
+use rayshomar_core::auth::MainApiAuth;
 use rayshomar_core::config::Config;
 use rayshomar_core::error::{ApiError, ApiJson, ApiPath, ApiQuery};
 use rayshomar_core::http::{AppState, observe, record_attempt_id, router};
@@ -29,10 +30,11 @@ fn state(db: PgPool) -> AppState {
         _ => None,
     })
     .unwrap();
-    AppState {
-        db,
-        config: Arc::new(config),
-    }
+    let main_api = MainApiAuth::from_lookup(|name| {
+        (name == "MAIN_API_TOKENS").then(|| format!("test:{}", "t".repeat(32)))
+    })
+    .unwrap();
+    AppState::new(db, Arc::new(config), main_api)
 }
 
 /// A pool that never connects: nothing listens on port 1.

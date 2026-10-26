@@ -148,7 +148,9 @@ Secrets, plaintext keys and external IDs never appear in logs.
 | `RUN_MIGRATIONS` | `true` runs the embedded sqlx migrations (`db/migrations/`) at start-up; default `false` ([db/Design.md §6](../db/Design.md#6-migrations)) |
 | `BIND_ADDR` | Listen address (the skeleton hard-codes `0.0.0.0:4591`) |
 | `CORE_INSTANCE_ID` | Unique ID of this deployment ([data formats §5](../docs/protocols/data-formats.md#5-api-and-identifier-conventions)) |
-| `MAIN_API_TOKENS` | Accepted Bearer tokens (or a reference to them) |
+| `MAIN_API_TOKENS` | Accepted Bearer tokens, or `MAIN_API_TOKENS_FILE` (reloaded on SIGHUP) |
+| `SECRET_BACKEND` | Which secret backend holds the operator keys and the KEK ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)); `dev` until the Vault/KMS adapters |
+| `OPERATOR_KEY_REF` | Where the operator key lives, until `CHAINS` carries one per chain |
 | `CHAINS` | Per chain: RPC/NaaS URLs, bundler URLs, EntryPoint, confirmations, operator key reference; public or permissioned; forced-inclusion delay ([BA-10](../docs/adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)) |
 | `BACKUP_RETENTION_DAYS` | *B*: how long DB backups are kept, at most 30 ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle), [ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)) |
 | `KEK_REF` | Where the key-encryption key for Core's share lives |

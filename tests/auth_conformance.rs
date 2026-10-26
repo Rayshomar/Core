@@ -116,7 +116,6 @@ fn assert_refused(err: &ConfigError, case: &str) {
 /// handler as `MainApiCaller` (§8 "Rotatable"; Proposed label rule). The scheme `Bearer` is
 /// matched case-insensitively (Proposed).
 #[tokio::test]
-#[ignore = "pending #33"]
 async fn each_configured_token_passes_with_its_label() {
     let auth = inline(&format!("interface:{TOKEN_A},interface-next:{TOKEN_B}")).unwrap();
     let app = app(&auth);
@@ -132,7 +131,6 @@ async fn each_configured_token_passes_with_its_label() {
 /// Every refused request is a 401 with one identical body and `WWW-Authenticate: Bearer`, so the
 /// answer does not say why (Proposed middleware rule; §4 "the Main API uses a Bearer token").
 #[tokio::test]
-#[ignore = "pending #33"]
 async fn every_failure_is_the_same_401() {
     let auth = inline(&format!("interface:{TOKEN_A},next:{TOKEN_B}")).unwrap();
     let app = app(&auth);
@@ -173,7 +171,6 @@ async fn every_failure_is_the_same_401() {
 /// the deployment level (§4), and the Bearer layer sits on the Main API sub-router only
 /// (Proposed).
 #[tokio::test]
-#[ignore = "pending #33"]
 async fn operations_routes_and_docs_need_no_token() {
     let config = Config::from_lookup(lookup(&[
         ("DATABASE_URL", "postgresql://u:p@127.0.0.1:1/db"),
@@ -207,7 +204,6 @@ async fn operations_routes_and_docs_need_no_token() {
 /// Rotation: tokens A and B pass; once A is removed from the file, `reload()` refuses A and keeps
 /// B (§8 "Rotatable"; Proposed reload rule). The file format skips comments and blank lines.
 #[tokio::test]
-#[ignore = "pending #33"]
 async fn reload_rotates_the_file_source() {
     let path = temp_file(&format!(
         "# Main API tokens\n\ninterface:{TOKEN_A}\n# the next one\ninterface-next:{TOKEN_B}\n"
@@ -226,7 +222,6 @@ async fn reload_rotates_the_file_source() {
 /// A reload that fails (invalid content, an empty set, a missing file) returns an error and keeps
 /// the current set (Proposed reload rule).
 #[tokio::test]
-#[ignore = "pending #33"]
 async fn a_failed_reload_keeps_the_current_set() {
     let path = temp_file(&format!("a:{TOKEN_A}\nb:{TOKEN_B}\n"));
     let auth = from_file(&path).unwrap();
@@ -249,7 +244,6 @@ async fn a_failed_reload_keeps_the_current_set() {
 /// Exactly one of `MAIN_API_TOKENS` and `MAIN_API_TOKENS_FILE` is set; a missing file is an error
 /// (Proposed token-source rule).
 #[test]
-#[ignore = "pending #33"]
 fn exactly_one_token_source() {
     let entry = format!("interface:{TOKEN_A}");
     let path = temp_file(&format!("{entry}\n"));
@@ -276,7 +270,6 @@ fn exactly_one_token_source() {
 
 /// A token is 32 to 256 bytes (Proposed token rule).
 #[test]
-#[ignore = "pending #33"]
 fn token_length_is_32_to_256_bytes() {
     for len in [32, 256] {
         inline(&format!("a:{}", "t".repeat(len))).unwrap();
@@ -291,7 +284,6 @@ fn token_length_is_32_to_256_bytes() {
 
 /// A token's bytes are 0x21–0x7E except `,` and `:` (Proposed token rule), in either source.
 #[test]
-#[ignore = "pending #33"]
 fn token_bytes_are_visible_ascii_without_comma_or_colon() {
     let base = "t".repeat(40);
     inline(&format!("a:{base}!~\"#")).unwrap();
@@ -308,7 +300,6 @@ fn token_bytes_are_visible_ascii_without_comma_or_colon() {
 
 /// A label is `[a-z0-9_-]{1,32}` and unique (Proposed label rule).
 #[test]
-#[ignore = "pending #33"]
 fn labels_are_short_lowercase_and_unique() {
     let long = "l".repeat(32);
     for label in ["a", "z9_-x", long.as_str()] {
@@ -327,7 +318,6 @@ fn labels_are_short_lowercase_and_unique() {
 
 /// Tokens are unique, and an empty set refuses start-up (Proposed token rules).
 #[test]
-#[ignore = "pending #33"]
 fn duplicate_tokens_and_an_empty_set_are_refused() {
     assert_refused(
         &inline(&format!("a:{TOKEN_A},b:{TOKEN_A}")).unwrap_err(),
@@ -341,7 +331,6 @@ fn duplicate_tokens_and_an_empty_set_are_refused() {
 /// No error text or `Debug` output contains a token (§8 "Secrets … never appear in logs";
 /// Proposed rule).
 #[test]
-#[ignore = "pending #33"]
 fn errors_and_debug_never_contain_a_token() {
     const SENTINEL: &str = "SENTINEL";
     let ok = format!("{SENTINEL}-0123456789abcdef0123456789abcdef");
@@ -406,7 +395,6 @@ fn init_logs() -> &'static Captured {
 /// No log line, at any level, of an accepted or a refused request, of loading or of reloading,
 /// contains a token (§8 "Secrets … never appear in logs"; Proposed rule).
 #[tokio::test]
-#[ignore = "pending #33"]
 async fn logs_never_contain_a_token() {
     let logs = init_logs();
     let good = "LOGSENTINEL-good-0123456789abcdef0123456789";

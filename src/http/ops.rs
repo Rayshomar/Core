@@ -43,7 +43,8 @@ pub async fn health() -> Json<Health> {
     Json(Health { status: "ok" })
 }
 
-/// Readiness: the dependencies answer. Checks so far: `database` (`SELECT 1`).
+/// Readiness: the dependencies answer. Checks so far: `database` (`SELECT 1`), and per configured
+/// secret `operator_key` and `kek` (the secret backend still serves the key loaded at start-up).
 ///
 /// A failing check returns 503 with the failing checks in the message, never the cause.
 #[utoipa::path(
@@ -68,7 +69,15 @@ pub async fn ready(State(state): State<AppState>) -> Result<Json<Readiness>, Api
             "failed"
         }
     };
-    let checks = BTreeMap::from([("database".to_owned(), database.to_owned())]);
+    let mut checks = BTreeMap::from([("database".to_owned(), database.to_owned())]);
+    if let Some(secrets) = &state.secrets {
+        for (name, ok) in secrets.check().await {
+            if !ok {
+                tracing::warn!(check = name, "readiness: secret check failed");
+            }
+            checks.insert(name.to_owned(), if ok { "ok" } else { "failed" }.to_owned());
+        }
+    }
 
     let failed: Vec<&str> = checks
         .iter()

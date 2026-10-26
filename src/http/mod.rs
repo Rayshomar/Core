@@ -11,12 +11,14 @@ use std::sync::Arc;
 use axum::Router;
 use axum::routing::get;
 use sqlx::PgPool;
-use utoipa::OpenApi;
+use utoipa::openapi::security::{Http, HttpAuthScheme, SecurityScheme};
+use utoipa::{Modify, OpenApi};
 use utoipa_swagger_ui::SwaggerUi;
 
 use crate::auth::MainApiAuth;
 use crate::config::Config;
 use crate::error::{ApiError, ErrorBody};
+use crate::secrets::Secrets;
 
 pub use trace::{observe, record_attempt_id};
 
@@ -27,13 +29,44 @@ pub struct AppState {
     pub db: PgPool,
     /// The validated configuration.
     pub config: Arc<Config>,
+    /// The Main API tokens.
+    pub main_api: MainApiAuth,
+    /// The configured secrets, once loaded ([`AppState::with_secrets`]); `/v1/ready` checks each.
+    pub secrets: Option<Secrets>,
 }
 
 impl AppState {
     /// The state with the Main API tokens, which [`router`] puts on the Main API sub-router.
     pub fn new(db: PgPool, config: Arc<Config>, main_api: MainApiAuth) -> Self {
-        let _ = (db, config, main_api);
-        todo!("#33")
+        Self {
+            db,
+            config,
+            main_api,
+            secrets: None,
+        }
+    }
+
+    /// The state with the secrets loaded at start-up.
+    pub fn with_secrets(self, secrets: Secrets) -> Self {
+        Self {
+            secrets: Some(secrets),
+            ..self
+        }
+    }
+}
+
+/// Declares the `bearer` security scheme that Main API endpoints name in `security(...)`.
+struct BearerScheme;
+
+impl Modify for BearerScheme {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        openapi
+            .components
+            .get_or_insert_with(Default::default)
+            .add_security_scheme(
+                "bearer",
+                SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)),
+            );
     }
 }
 
@@ -41,6 +74,7 @@ impl AppState {
 #[openapi(
     paths(ops::health, ops::ready),
     components(schemas(ErrorBody)),
+    modifiers(&BearerScheme),
     tags(
         (name = "Operations", description = "Health, readiness and metrics for operators")
     ),
@@ -53,12 +87,16 @@ impl AppState {
 struct ApiDoc;
 
 /// Builds the router with every route under `/v1`, Swagger UI at `/docs`, JSON 404 and 405
-/// responses, and the request tracing of [`observe`].
+/// responses, and the request tracing of [`observe`]. The Main API routes sit on a sub-router
+/// behind the Bearer check; the operations routes and `/docs` stay open (§4).
 pub fn router(state: AppState) -> Router {
+    // Later tasks add the Main API endpoints here.
+    let main_api = state.main_api.protect(Router::<AppState>::new());
     let router = Router::new()
         .merge(SwaggerUi::new("/docs").url("/api-docs/openapi.json", ApiDoc::openapi()))
         .route("/v1/health", get(ops::health))
         .route("/v1/ready", get(ops::ready))
+        .merge(main_api)
         .fallback(|| async { ApiError::NotFound("route not found".into()) })
         .method_not_allowed_fallback(|| async { ApiError::MethodNotAllowed })
         .with_state(state);

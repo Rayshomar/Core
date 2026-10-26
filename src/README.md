@@ -16,10 +16,15 @@ How to build and run Core-API. **Design:** [Design.md](Design.md). **Endpoint re
 | `BIND_ADDR` | no | Listen address; default `0.0.0.0:4591` |
 | `CORE_INSTANCE_ID` | yes | `bytes32` ID of this deployment: `0x` and 64 lowercase hex digits ([data formats §5](../docs/protocols/data-formats.md#5-api-and-identifier-conventions)) |
 | `BACKUP_RETENTION_DAYS` | yes | 0 to 30 ([ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)) |
+| `MAIN_API_TOKENS` | one of the two | **Proposed.** Accepted Main API Bearer tokens, comma-separated `label:token` (rules: rustdoc of `auth::main_api`) |
+| `MAIN_API_TOKENS_FILE` | one of the two | **Proposed.** File with one `label:token` per line; `kill -HUP` reloads it |
+| `SECRET_BACKEND` | yes | **Proposed.** `dev` (keys in variables or files, development only) until Vault/KMS adapters exist |
+| `OPERATOR_KEY_REF` | no | **Proposed.** `env:<VAR>` or `file:<path>` of the operator key (`0x` and 64 lowercase hex digits) |
+| `KEK_REF` | no | **Proposed.** `env:<VAR>` or `file:<path>` of the KEK of Core's share; same format |
 | `RUST_LOG` | no | `tracing` filter; default `info` |
 | `LOG_FORMAT` | no | **Proposed.** `json` (default) or `pretty` |
 
-All variables are checked at start-up and every problem is reported together; no value is echoed. Logs carry a request ID (the `x-request-id` response header) and the matched route, never the URI, query string, headers or client IP. The target configuration is listed in [Design.md §10](Design.md#10-configuration-proposed).
+All variables are checked at start-up and every problem is reported together; no value is echoed. The configured secrets are loaded once at start-up (an invalid one stops it) and `/v1/ready` checks each. Logs carry a request ID (the `x-request-id` response header) and the matched route, never the URI, query string, headers or client IP. The target configuration is listed in [Design.md §10](Design.md#10-configuration-proposed).
 
 ## Build, run, test
 ```bash
