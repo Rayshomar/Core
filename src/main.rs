@@ -1,41 +1,40 @@
-//! Core-API: orchestrates Rayshomar elections (see `src/Design.md`).
-//!
-//! This is the skeleton: it loads `.env`, opens the PostgreSQL pool, optionally
-//! runs the migrations (`RUN_MIGRATIONS`) and serves the router from [`routes`]. The election modules of
-//! `src/Design.md` §3 are added here as they are implemented.
+//! Core-API binary: loads `.env`, reads the configuration, starts logging and runs the server.
 
-mod db;
-mod routes;
+use std::process::ExitCode;
 
-use dotenvy::dotenv;
+use rayshomar_core::auth::MainApiAuth;
+use rayshomar_core::config::Config;
+use rayshomar_core::secrets::SecretConfig;
 
 #[tokio::main]
-async fn main() {
-    dotenv().ok();
+async fn main() -> ExitCode {
+    dotenvy::dotenv().ok();
 
-    println!("Connecting to database...");
-    let dbpool = db::create_pool()
-        .await
-        .expect("Failed to connect to database");
-    println!("Database connection established");
+    // Logging is set up from the configuration, so a configuration error goes to stderr.
+    let env = |name: &str| std::env::var(name).ok();
+    let (config, main_api, secrets) = match (
+        Config::from_env(),
+        MainApiAuth::from_lookup(env),
+        SecretConfig::from_lookup(env),
+    ) {
+        (Ok(config), Ok(main_api), Ok(secrets)) => (config, main_api, secrets),
+        (config, main_api, secrets) => {
+            for e in [config.err(), main_api.err(), secrets.err()]
+                .into_iter()
+                .flatten()
+            {
+                eprintln!("{e}");
+            }
+            return ExitCode::FAILURE;
+        }
+    };
+    rayshomar_core::logging::init(&config);
 
-    if db::run_migrations_requested() {
-        let applied = db::run_migrations(&dbpool)
-            .await
-            .expect("Failed to run migrations");
-        println!("Migrations applied: {applied}");
-    } else {
-        println!("RUN_MIGRATIONS is not true: skipping migrations");
+    match rayshomar_core::run(config, main_api, secrets).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            tracing::error!(error = %e, "Core-API stopped with an error");
+            ExitCode::FAILURE
+        }
     }
-
-    let app = routes::create_router(dbpool);
-
-    println!("Starting server on 0.0.0.0:4591");
-    let listener = tokio::net::TcpListener::bind("0.0.0.0:4591")
-        .await
-        .expect("Failed to bind to address");
-
-    axum::serve(listener, app)
-        .await
-        .expect("Failed to start server");
 }

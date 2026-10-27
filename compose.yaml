@@ -19,6 +19,14 @@ services:
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
       RUN_MIGRATIONS: "true"
+      CORE_INSTANCE_ID: ${CORE_INSTANCE_ID:?copy .env.example to .env}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:?copy .env.example to .env}
+      MAIN_API_TOKENS: ${MAIN_API_TOKENS:?copy .env.example to .env}
+      SECRET_BACKEND: ${SECRET_BACKEND:?copy .env.example to .env}
+      OPERATOR_KEY_REF: ${OPERATOR_KEY_REF:?copy .env.example to .env}
+      OPERATOR_KEY: ${OPERATOR_KEY:?copy .env.example to .env}
+      KEK_REF: ${KEK_REF:?copy .env.example to .env}
+      KEK: ${KEK:?copy .env.example to .env}
     ports:
       - "4591:4591"
     depends_on:

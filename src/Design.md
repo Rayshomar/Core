@@ -1,6 +1,6 @@
 # Core-API — Design
 
-> **Status:** 📐 Designed. `src/` holds only a skeleton (§12). · **Scope:** the Core-API service: its role, internal structure and relationships · **Last updated:** 2026-10-22
+> **Status:** 🚧 Partly implemented: typed configuration, errors, request logs, the `/v1` router with `GET /v1/health` and `GET /v1/ready`, Main API Bearer authentication and the `dev` secret backend are built (§3, §8, §10, §11); the rest is 📐 Designed. · **Scope:** the Core-API service: its role, internal structure and relationships · **Last updated:** 2026-10-26
 >
 > Read [docs/overview.md](../docs/overview.md) first. Endpoint-level reference is the Swagger UI served at `/docs` (generated from utoipa annotations). This document does not repeat it.
 
@@ -55,10 +55,11 @@ flowchart TB
 
 | Module | Responsibility |
 |---|---|
-| `http` | axum router, request validation, error mapping, utoipa/Swagger at `/docs`; endpoints versioned under `/v1` ([ADR-0064](../docs/adr/0064-development-conventions-and-toolchain.md)) |
-| `auth` | Main API Bearer tokens; issuing and checking short-lived voter API keys ([ballot submission §2.3](../docs/protocols/ballot-submission.md#23-bundler-api-keys)); one-time registration tokens ([BA-18](../docs/adr/Base_Architecture.md#ba-18-registration-and-eligibility)) |
+| `http` 🚧 | axum router, request validation, error mapping, utoipa/Swagger at `/docs`; endpoints versioned under `/v1` ([ADR-0064](../docs/adr/0064-development-conventions-and-toolchain.md)) |
+| `auth` 🚧 | Main API Bearer tokens (built, §8); issuing and checking short-lived voter API keys ([ballot submission §2.3](../docs/protocols/ballot-submission.md#23-bundler-api-keys)); one-time registration tokens ([BA-18](../docs/adr/Base_Architecture.md#ba-18-registration-and-eligibility)) |
 | `elections` | Elections, attempts, configuration validation (*t ≥ 2*, ballot type, target), transition guards, audit trail |
 | `registry` | Participants by external ID, credential registration with PoP checks, freezing, Merkle tree and proofs ([eligibility](../docs/protocols/eligibility.md)) |
+| `secrets` 🚧 | The secret backend interface shared by `keys` and `chain`: `SecretBackend` gives operator signers and KEKs, whichever store holds them; the `dev` backend (§8). Vault, cloud KMS and HSM adapters: #69 |
 | `keys` | DKG sessions as coordinator; running Core's own party; envelope-encrypted storage (KEK in a pluggable secret backend, [BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)) and destruction of Core's DSK share; EK/EvK/CRS references ([key generation](../docs/protocols/key-generation.md)) |
 | `crypto` | TFHE operations through the shared `protocol` crate: safe deserialization, proof verification, sanitization and tally, partial decryption (own share), `verify_partial`, `combine`, result decoding |
 | `bulletin` | The `BulletinBoard` abstraction with `EvmBoard` and `DbBoard` implementations ([BA-10](../docs/adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)) |
@@ -78,9 +79,9 @@ flowchart TB
 | Key holders | Key-holder agents ([BA-08](../docs/adr/Base_Architecture.md#ba-08-native-key-holder-agent)); Main API (status only) | DKG and decryption session status, message index, deadlines |
 | Election data | Main API, verifiers, auditors | Cached on-chain data: configuration (including the permissioned-chain label), counts, verification progress, results, verification reports; the attempt archive ([BA-11](../docs/adr/Base_Architecture.md#ba-11-data-storage-and-availability)); in no-chain mode the board log with its signatures ([ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)); the effective mapping retention ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)) |
 | WASM | Main API | Module list, versions, digests, downloads |
-| Operations | Operators | Health, readiness, metrics |
+| Operations | Operators | `GET /v1/health` (the process is up) and `GET /v1/ready` (the DB and each configured secret answer) are built; metrics are 📐 |
 
-Authentication: the Main API uses a Bearer token. The bundler endpoint uses the voter's time-limited API key. Operations endpoints are restricted at the deployment level.
+Authentication: the Main API uses a Bearer token; its endpoints declare the `bearer` security scheme in the OpenAPI document. The bundler endpoint uses the voter's time-limited API key. Operations endpoints are restricted at the deployment level.
 
 ## 5. Life-cycle orchestration
 
@@ -125,10 +126,25 @@ Every transition runs as **one DB transaction**: it validates the guard, changes
 |---|---|---|
 | Operator keys (per chain) | Pluggable secret backend: env/file in development; Vault, cloud KMS or HSM in production ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)) | Used only by the outbox sender |
 | Core's DSK share | Envelope-encrypted in `key_material`, in a separate DB schema that backup jobs exclude ([ADR-0066](../docs/adr/0066-cryptographic-building-blocks.md)); KEK in the same pluggable backend | Never included in DB backups; destroyed at the attempt's terminal state ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)) |
-| Main API tokens | Configuration / secret store | Rotatable |
+| Main API tokens | Environment or file (`MAIN_API_TOKENS`, `MAIN_API_TOKENS_FILE`); only SHA-256 digests are kept in memory | Several valid at once; rotation below |
 | Voter API keys, registration tokens | Only their hash is stored | Short-lived, scoped; tokens usable once |
 
 Secrets, plaintext keys and external IDs never appear in logs.
+
+**Secret backend** 🚧 (the interface and the `dev` backend; reference: rustdoc of `secrets`). `SecretBackend` has two calls: `signer(key_ref)` returns an `OperatorSigner` and `kek(key_ref)` returns a `Kek`. `Debug` output and errors of all three never carry secret material.
+- `SECRET_BACKEND` is required and is `dev` until the Vault/KMS adapters (#69). The `dev` backend reads keys from environment variables or files, for development and tests only, and Core logs a warning at start-up.
+- A key reference is `env:<VAR>` or `file:<path>`. The secret is `0x` and 64 lowercase hex digits (a file may end with one newline); a secp256k1 key of 0 or at least the curve order is refused. Core loads each configured secret once at start-up, so a bad one stops it, and `GET /v1/ready` checks each again.
+- Operator signature: 65 bytes `r‖s‖v`, `v` 27 or 28, low `s`, deterministic nonce (RFC 6979). `sign_eip191` signs the `eth_signed_message_hash` of the digest, as board entries need ([data formats §6](../docs/protocols/data-formats.md#6-no-chain-board-entries)).
+- Wrap format of a KEK: `0x01 ‖ nonce (24 bytes, OS RNG) ‖ XChaCha20-Poly1305(KEK, nonce, aad, plaintext)` ([ADR-0066](../docs/adr/0066-cryptographic-building-blocks.md)). The first byte versions the format; the associated data binds the wrap to its context, so changing it fails the unwrap. Unwrapped secrets are zeroized on drop.
+- `kek_id` is the public name of a KEK, stored next to what it wraps (`key_material.kek_id`, [db/Design.md §4.10](../db/Design.md#410-key_material-mirror-for-public-keys-core-owned-for-the-share)). In the `dev` backend it is `dev:` and the first 16 hex digits of SHA-256(`"rayshomar/kek-id/v1"` ‖ KEK).
+
+**Main API tokens** 🚧. Tokens come from exactly one of `MAIN_API_TOKENS` (comma-separated `label:token`) and `MAIN_API_TOKENS_FILE` (one `label:token` per line; blank lines and lines starting with `#` are skipped); an empty set refuses start-up.
+- Token format: a label of `[a-z0-9_-]{1,32}`; a token of 32 to 256 bytes in 0x21–0x7E except `,` and `:`. Labels and tokens are unique.
+- Rotation: several tokens are valid at once, so add the new token, move the caller, then remove the old one. With a file, `kill -HUP` re-reads it; a failed reload keeps the current set.
+- The Bearer check is a layer on the Main API sub-router under `/v1`; `/v1/health`, `/v1/ready` and `/docs` stay open (restricted at the deployment level, §4). Every failure is one `401` with a fixed body and `WWW-Authenticate: Bearer`. The caller's label reaches handlers for audit records; the token never does.
+
+> [!NOTE]
+> **Proposed** (built by #122/#123, not yet confirmed by the owner): the token format and limits, the `dev` key text format, the wrap format and the `kek_id` derivation above. Per-chain operator keys come with `CHAINS` (#53).
 
 **Backups.** DB backups never contain Core's DSK share ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)). Backups that contain the identity mapping are kept for at most the backup retention period *B*, so an election's effective mapping retention is `mapping_retention_days` + *B*. Core-API reports it to the Interface ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)). *B* is at most 30 days ([ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)).
 
@@ -140,24 +156,29 @@ Secrets, plaintext keys and external IDs never appear in logs.
 - The tally's bytes must not depend on the machine ([ADR-0071](../docs/adr/0071-canonical-tally-computation.md)). TFHE-rs picks its carry-propagation algorithm from `rayon::current_num_threads()`, so every tally operation runs in a one-thread rayon pool, with one such pool per core; no rayon reduction runs over ciphertexts. Builds that compute the tally pin the FFT plan and use scalar kernels, about 3–5× slower than AVX2 ([tally-determinism report §8](../docs/reviews/2026-10-20-tally-determinism.md#8-timings-feas-04)).
 - Core-API is shipped on the **x86-64-v2-AES** CPU model, the only platform on which the tally is expected to match today ([ballot types §1.6](../docs/protocols/ballot-types.md#16-tally-platforms), [BT-17]). Hosting it elsewhere, for example with the host's CPU passed through, makes the self-test fail and blocks `postTally`.
 
-## 10. Configuration (Proposed)
+## 10. Configuration
+
+Variables marked ✅ are built ([README](README.md#configuration)); the rest is **Proposed** and kept with the issue that implements it. Anything invalid is reported at start-up, all problems together, without echoing a value.
 
 | Variable | Meaning |
 |---|---|
-| `DATABASE_URL` | PostgreSQL connection |
-| `RUN_MIGRATIONS` | `true` runs the embedded sqlx migrations (`db/migrations/`) at start-up; default `false` ([db/Design.md §6](../db/Design.md#6-migrations)) |
-| `BIND_ADDR` | Listen address (the skeleton hard-codes `0.0.0.0:4591`) |
-| `CORE_INSTANCE_ID` | Unique ID of this deployment ([data formats §5](../docs/protocols/data-formats.md#5-api-and-identifier-conventions)) |
-| `MAIN_API_TOKENS` | Accepted Bearer tokens (or a reference to them) |
-| `CHAINS` | Per chain: RPC/NaaS URLs, bundler URLs, EntryPoint, confirmations, operator key reference; public or permissioned; forced-inclusion delay ([BA-10](../docs/adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)) |
-| `BACKUP_RETENTION_DAYS` | *B*: how long DB backups are kept, at most 30 ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle), [ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)) |
-| `KEK_REF` | Where the key-encryption key for Core's share lives |
+| `DATABASE_URL` ✅ | PostgreSQL connection |
+| `RUN_MIGRATIONS` ✅ | `true` runs the embedded sqlx migrations (`db/migrations/`) at start-up; default `false` ([db/Design.md §6](../db/Design.md#6-migrations)) |
+| `BIND_ADDR` ✅ | Listen address; default `0.0.0.0:4591` |
+| `CORE_INSTANCE_ID` ✅ | Unique ID of this deployment ([data formats §5](../docs/protocols/data-formats.md#5-api-and-identifier-conventions)) |
+| `MAIN_API_TOKENS` ✅ / `MAIN_API_TOKENS_FILE` ✅ | Accepted Bearer tokens, inline or from a file (reloaded on SIGHUP); exactly one of the two (§8) |
+| `SECRET_BACKEND` ✅ | Which secret backend holds the operator keys and the KEK ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)); `dev` until the Vault/KMS adapters |
+| `OPERATOR_KEY_REF` ✅ | Where the operator key lives, until `CHAINS` carries one per chain (#53) |
+| `CHAINS` (#53) | Per chain: RPC/NaaS URLs, bundler URLs, EntryPoint, confirmations, operator key reference; public or permissioned; forced-inclusion delay ([BA-10](../docs/adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)) |
+| `BACKUP_RETENTION_DAYS` ✅ | *B*: how long DB backups are kept, at most 30 ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle), [ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)) |
+| `KEK_REF` ✅ | Where the key-encryption key for Core's share lives (`env:` / `file:`, §8) |
 | `DA_ENDPOINTS` | Off-chain storage endpoints |
 | `WASM_DIST_DIR` | Directory of built module artifacts |
-| `RUST_LOG` | Log level |
+| `RUST_LOG` ✅ | `tracing` filter; default `info` |
+| `LOG_FORMAT` ✅ | `json` (default) or `pretty` |
 
 ## 11. Observability
-- Structured logs (`tracing`, [ADR-0064](../docs/adr/0064-development-conventions-and-toolchain.md)) with request and attempt IDs. The bundler endpoint does not log client IP addresses, and request logs are kept for at most 7 days ([BA-27](../docs/adr/Base_Architecture.md#ba-27-accepted-v1-limitations), [ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)).
+- Structured logs (`tracing`, [ADR-0064](../docs/adr/0064-development-conventions-and-toolchain.md)) with request and attempt IDs ✅. Every response carries a request ID in `x-request-id`. Request logs hold the method, the matched route template (`/v1/things/{id}`), the status and the latency, never the URI, query string, headers, bodies or client IP, because paths will carry external IDs ([P1](../docs/overview.md#10-design-principles)). The bundler endpoint does not log client IP addresses, and request logs are kept for at most 7 days ([BA-27](../docs/adr/Base_Architecture.md#ba-27-accepted-v1-limitations), [ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)).
 - Metrics (Prometheus, [ADR-0064](../docs/adr/0064-development-conventions-and-toolchain.md)): queue depths, verification throughput, outbox status, indexer lag.
 - The `state_transition` table is the audit trail of every transition and its actor.
 
@@ -165,7 +186,7 @@ Secrets, plaintext keys and external IDs never appear in logs.
 
 The earlier code was a **server-side-FHE** prototype: Core generated and stored the full `ClientKey` and decrypted per-ballot checks. That contradicts [P3](../docs/overview.md#10-design-principles), so it was removed on 2026-10-15, together with its integration test (`tests/`) and schema (`db/init.sql`). The last version is on `main` at commit [`14725b4`](https://gitlab.raygostaran.ir/rayshomar/core/-/blob/14725b46c66a0440b9406e5e0d4d32434e212ec2/src).
 
-What stayed in `src/` is the skeleton: [main.rs](main.rs) (start-up), [db.rs](db.rs) (PostgreSQL pool) and [routes.rs](routes.rs) (axum router, utoipa `OpenApi` with Swagger UI at `/docs`, a fallback, and `GET /health` as a placeholder for the Operations group of §4 and an example of the inline-documentation pattern).
+What stayed in `src/` was a skeleton (start-up, the PostgreSQL pool, an axum router with Swagger UI and `GET /health`); #121–#123 replaced it with the foundations of §3 (`config`, `error`, `logging`, `http`, `auth`, `secrets`, `storage`).
 
 Still worth reusing from the removed code:
 
@@ -182,7 +203,7 @@ Still worth reusing from the removed code:
 | `decrypt_sum` | Replaced by threshold decryption |
 | Raw `bincode` (de)serialization | Replaced by safe serialization ([data formats §2](../docs/protocols/data-formats.md#2-tfhe-objects)) |
 | Fixed `ENCRYPTION_METADATA` | Replaced by per-ballot metadata binding |
-| `AppResult = Result<T, (StatusCode, String)>` | Replaced by a typed error enum mapped to HTTP responses ([ADR-0064](../docs/adr/0064-development-conventions-and-toolchain.md)) |
+| `AppResult = Result<T, (StatusCode, String)>` | ✅ Replaced by `ApiError`, a typed error enum mapped to JSON HTTP responses ([ADR-0064](../docs/adr/0064-development-conventions-and-toolchain.md)) |
 
 ## 13. Open questions
 Deferred to implementation:

@@ -194,7 +194,7 @@ Decided in [ADR-0066](../adr/0066-cryptographic-building-blocks.md).
 
 X25519 is not post-quantum ([security model §5.1](../security-model.md#51-post-quantum-status-of-published-data), T33).
 
-**Sealed secrets.** One versioned envelope holds every secret that a participant's device keeps at rest: the browser's `SealedSecret` ([wasm/Design.md §3](../../wasm/Design.md#3-shared-types-and-conventions)), the CLI keystore and DSK share backups ([key generation §6](key-generation.md#6-storing-dsk-shares)). Core-API's own share is envelope-encrypted under a KEK instead ([BA-07](../adr/Base_Architecture.md#ba-07-core-api-key-share)).
+**Sealed secrets.** One versioned envelope holds every secret that a participant's device keeps at rest: the browser's `SealedSecret` ([wasm/Design.md §3](../../wasm/Design.md#3-shared-types-and-conventions)), the CLI keystore and DSK share backups ([key generation §6](key-generation.md#6-storing-dsk-shares)). Core-API's own share is envelope-encrypted under a KEK instead ([BA-07](../adr/Base_Architecture.md#ba-07-core-api-key-share)); the KEK wrap format and `kek_id` are in [Core-API §8](../../src/Design.md#8-keys-and-secrets).
 
 - **[DF-09]** The envelope MUST carry a header with its version, its kind and the Argon2id parameters, and MUST encrypt with XChaCha20-Poly1305 under a key derived from the passphrase with Argon2id.
 
