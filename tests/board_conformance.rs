@@ -732,6 +732,45 @@ async fn messages_without_the_party_signature_are_refused(pool: PgPool) {
     }
 }
 
+/// [DF-21] [DF-13] A kind-3 (EOA) party is no DKG submitter: a message naming its leaf, with its
+/// EIP-191 (`personal_sign`) signature over `keccak256(payload)`, is refused and nothing appended.
+#[sqlx::test(migrations = "db/migrations")]
+async fn kind_3_parties_cannot_submit_dkg_messages(pool: PgPool) {
+    let f = Fixture::new().await;
+    let (board, _) = db_board(&pool, &f).await;
+    let address = f.k1_other.address();
+    let eoa = Party {
+        leaf: leaf(Role::Authority, CredentialKind::Eoa, address.as_slice(), 1),
+        kind: CredentialKind::Eoa.into(),
+        credential: address.to_vec().into(),
+    };
+    board
+        .initialize(
+            f.config(),
+            vec![eoa.clone(), f.core_party()],
+            2,
+            eligibility(),
+        )
+        .await
+        .unwrap();
+    let before = head(&board).await;
+
+    let m = message(&board, 0, eoa.leaf, BROADCAST);
+    let hash = keccak256(m.abi_encode());
+    let signature: Bytes = f
+        .k1_other
+        .sign_hash(eth_signed_message_hash(hash))
+        .unwrap()
+        .to_vec()
+        .into();
+    assert_eip191_by(hash, &signature, address);
+    let result = board
+        .post_dkg_message(m, Submitter::Party { signature })
+        .await;
+    let invalid = |e: &BoardError| matches!(e, BoardError::InvalidSignature);
+    assert_refused_on_db(&board, result, invalid, &before, "kind-3 party").await;
+}
+
 /// [DF-13] A DKG message for another attempt's `session_id`, validly signed by a party, is refused
 /// and nothing appended.
 #[sqlx::test(migrations = "db/migrations")]
