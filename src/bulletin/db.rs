@@ -13,8 +13,12 @@
 //! - The configuration entry always has `testElection = true` ([DF-15]).
 //! - Event streams read the log by `seq`; an append wakes the streams of the same `DbBoard` (and
 //!   its clones) at once, and every stream also re-reads the log each [`POLL`].
+//! - A DKG message is a duplicate when the log has one with the same `(round, leaf, to)`, read
+//!   from the payload bytes ([`DKG_KEY`]), never from the signature ([DF-22]).
+//! - A served page ([`DbBoard::page`]) holds entries up to the head read first, so the head and
+//!   the entries agree under concurrent appends.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -44,6 +48,10 @@ const POLL: Duration = Duration::from_secs(1);
 
 /// How many entries an event stream reads at once.
 const PAGE: i64 = 256;
+
+/// Where `abi.encode(DkgMessage)` holds `round`, `leaf` and `to`: after the tuple's offset word and
+/// `sessionId`, one 32-byte word each.
+const DKG_KEY: std::ops::Range<usize> = 64..160;
 
 /// The stored `kind` of each entry kind (Proposed).
 const KINDS: [(BoardEntryKind, &str); 9] = [
@@ -94,10 +102,88 @@ struct State {
     parties: Vec<Party>,
     /// `seq` and `entry_hash` of the last entry.
     head: Option<(u64, B256)>,
+    /// The [`DKG_KEY`] bytes of every DKG message.
+    dkg_keys: HashSet<Vec<u8>>,
+}
+
+/// `seq` and `entry_hash` of the last entry of `attempt`'s log.
+async fn head(conn: &mut PgConnection, attempt: Uuid) -> BoardResult<Option<(u64, B256)>> {
+    let head: Option<(i64, Vec<u8>)> = sqlx::query_as(
+        "SELECT seq, entry_hash FROM board_entry WHERE attempt_id = $1
+         ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(attempt)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(internal)?;
+    head.map(|(seq, hash)| {
+        Ok((
+            u64::try_from(seq).map_err(internal)?,
+            B256::try_from(&hash[..]).map_err(internal)?,
+        ))
+    })
+    .transpose()
+}
+
+/// At most `limit` entries of `attempt`'s log from `from_seq` on (all with `None`).
+async fn entries(
+    pool: &PgPool,
+    attempt: Uuid,
+    from_seq: u64,
+    limit: Option<i64>,
+) -> BoardResult<Vec<BoardEntry>> {
+    type Row = (
+        i64,
+        Vec<u8>,
+        String,
+        Vec<u8>,
+        i64,
+        Vec<u8>,
+        Vec<u8>,
+        Option<Vec<u8>>,
+    );
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT seq, prev_hash, kind, payload, extract(epoch FROM created_at)::bigint,
+                entry_hash, signature, submitter_signature
+         FROM board_entry WHERE attempt_id = $1 AND seq >= $2 ORDER BY seq LIMIT $3",
+    )
+    .bind(attempt)
+    .bind(i64::try_from(from_seq).unwrap_or(i64::MAX))
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .map_err(internal)?;
+    rows.into_iter()
+        .map(|(seq, prev, kind, payload, ts, hash, sig, submitter)| {
+            Ok(BoardEntry {
+                seq: u64::try_from(seq).map_err(internal)?,
+                prev_hash: B256::try_from(&prev[..]).map_err(internal)?,
+                kind: kind_code(&kind).ok_or_else(|| internal("unknown board entry kind"))?,
+                payload: payload.into(),
+                timestamp: u64::try_from(ts).map_err(internal)?,
+                entry_hash: B256::try_from(&hash[..]).map_err(internal)?,
+                signature: sig.into(),
+                submitter_signature: submitter.map(Bytes::from),
+            })
+        })
+        .collect()
+}
+
+/// A page of an attempt's served log ([DF-14]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogPage {
+    /// `coreOperator` of the configuration entry, which signs every entry; `None` while the log
+    /// is empty.
+    pub operator: Option<Address>,
+    /// `seq` and `entry_hash` of the last entry; `None` while the log is empty.
+    pub head: Option<(u64, B256)>,
+    /// The entries, in order, none after `head`.
+    pub entries: Vec<BoardEntry>,
 }
 
 impl State {
-    /// Reads the state of `attempt`'s log: its configuration and transitions, and its head.
+    /// Reads the state of `attempt`'s log: its configuration and transitions, its DKG message
+    /// keys and its head.
     async fn read(conn: &mut PgConnection, attempt: Uuid) -> BoardResult<Self> {
         let rows: Vec<(String, Vec<u8>)> = sqlx::query_as(
             "SELECT kind, payload FROM board_entry
@@ -107,12 +193,14 @@ impl State {
         .fetch_all(&mut *conn)
         .await
         .map_err(internal)?;
-        let head: Option<(i64, Vec<u8>)> = sqlx::query_as(
-            "SELECT seq, entry_hash FROM board_entry WHERE attempt_id = $1
-             ORDER BY seq DESC LIMIT 1",
+        let dkg_keys: Vec<(Vec<u8>,)> = sqlx::query_as(
+            "SELECT substring(payload FROM $2 FOR $3) FROM board_entry
+             WHERE attempt_id = $1 AND kind = 'dkg_message'",
         )
         .bind(attempt)
-        .fetch_optional(&mut *conn)
+        .bind(DKG_KEY.start as i32 + 1)
+        .bind(DKG_KEY.len() as i32)
+        .fetch_all(&mut *conn)
         .await
         .map_err(internal)?;
 
@@ -120,14 +208,8 @@ impl State {
             phase: Phase::Uninitialized,
             keys_published: false,
             parties: Vec::new(),
-            head: head
-                .map(|(seq, hash)| {
-                    Ok::<_, BoardError>((
-                        u64::try_from(seq).map_err(internal)?,
-                        B256::try_from(&hash[..]).map_err(internal)?,
-                    ))
-                })
-                .transpose()?,
+            head: head(conn, attempt).await?,
+            dkg_keys: dkg_keys.into_iter().map(|(k,)| k).collect(),
         };
         for (kind, payload) in rows {
             if kind == kind_name(BoardEntryKind::Configuration) {
@@ -176,46 +258,40 @@ impl DbBoard {
 
     /// The attempt's log from `from_seq` on, in order, with both signatures ([DF-14]).
     pub async fn log(&self, from_seq: u64) -> BoardResult<Vec<BoardEntry>> {
-        self.entries(from_seq, None).await
+        entries(&self.pool, self.id(), from_seq, None).await
     }
 
-    /// At most `limit` entries from `from_seq` on (all with `None`).
-    async fn entries(&self, from_seq: u64, limit: Option<i64>) -> BoardResult<Vec<BoardEntry>> {
-        type Row = (
-            i64,
-            Vec<u8>,
-            String,
-            Vec<u8>,
-            i64,
-            Vec<u8>,
-            Vec<u8>,
-            Option<Vec<u8>>,
-        );
-        let rows: Vec<Row> = sqlx::query_as(
-            "SELECT seq, prev_hash, kind, payload, extract(epoch FROM created_at)::bigint,
-                    entry_hash, signature, submitter_signature
-             FROM board_entry WHERE attempt_id = $1 AND seq >= $2 ORDER BY seq LIMIT $3",
-        )
-        .bind(self.id())
-        .bind(i64::try_from(from_seq).unwrap_or(i64::MAX))
-        .bind(limit)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(internal)?;
-        rows.into_iter()
-            .map(|(seq, prev, kind, payload, ts, hash, sig, submitter)| {
-                Ok(BoardEntry {
-                    seq: u64::try_from(seq).map_err(internal)?,
-                    prev_hash: B256::try_from(&prev[..]).map_err(internal)?,
-                    kind: kind_code(&kind).ok_or_else(|| internal("unknown board entry kind"))?,
-                    payload: payload.into(),
-                    timestamp: u64::try_from(ts).map_err(internal)?,
-                    entry_hash: B256::try_from(&hash[..]).map_err(internal)?,
-                    signature: sig.into(),
-                    submitter_signature: submitter.map(Bytes::from),
-                })
-            })
-            .collect()
+    /// At most `limit` entries of `attempt`'s log from `from_seq` on, with its operator and head
+    /// ([DF-14]); reads only, so it needs no signer.
+    pub async fn page(
+        pool: &PgPool,
+        attempt: AttemptId,
+        from_seq: u64,
+        limit: u32,
+    ) -> BoardResult<LogPage> {
+        let attempt = Uuid::from(attempt);
+        let mut conn = pool.acquire().await.map_err(internal)?;
+        let head = head(&mut conn, attempt).await?;
+        let Some((last, _)) = head else {
+            return Ok(LogPage {
+                operator: None,
+                head,
+                entries: Vec::new(),
+            });
+        };
+        let operator = match entries(pool, attempt, 0, Some(1)).await?.first() {
+            Some(e) => Some(Configuration::abi_decode(&e.payload).map_err(internal)?),
+            None => None,
+        }
+        .map(|c| c.config.coreOperator);
+        // Nothing after the head read above, so the page and the head agree.
+        let limit = i64::from(limit)
+            .min(i64::try_from(last.saturating_add(1).saturating_sub(from_seq)).map_err(internal)?);
+        Ok(LogPage {
+            operator,
+            head,
+            entries: entries(pool, attempt, from_seq, Some(limit)).await?,
+        })
     }
 
     /// Appends one entry if `guard` accepts the log's state: one transaction, serialized per
@@ -384,21 +460,24 @@ impl BulletinBoard for DbBoard {
                 }
                 match submitter {
                     // Core-API's own message: leaf zero, and only through this path ([SM-32]).
-                    Submitter::Operator if message.leaf.is_zero() => Ok(()),
-                    Submitter::Operator => Err(BoardError::NotAParty),
+                    Submitter::Operator if message.leaf.is_zero() => {}
+                    Submitter::Operator => return Err(BoardError::NotAParty),
                     Submitter::Party { signature } => {
                         let party = s
                             .parties
                             .iter()
                             .find(|p| !message.leaf.is_zero() && p.leaf == message.leaf)
                             .ok_or(BoardError::NotAParty)?;
-                        if verify_submitter(party, &checked, &signature) {
-                            Ok(())
-                        } else {
-                            Err(BoardError::InvalidSignature)
+                        if !verify_submitter(party, &checked, &signature) {
+                            return Err(BoardError::InvalidSignature);
                         }
                     }
                 }
+                // Checked after the sender, so only a party learns what the log holds.
+                if s.dkg_keys.contains(&checked[DKG_KEY]) {
+                    return Err(BoardError::Duplicate);
+                }
+                Ok(())
             },
         ))
     }
@@ -490,7 +569,7 @@ impl BulletinBoard for DbBoard {
                     }
                     // Marked seen before the read, so an append after it still wakes the wait.
                     woken.borrow_and_update();
-                    match self.entries(next, Some(PAGE)).await {
+                    match entries(&self.pool, self.id(), next, Some(PAGE)).await {
                         Ok(entries) => {
                             wait = entries.is_empty();
                             if let Some(last) = entries.last() {

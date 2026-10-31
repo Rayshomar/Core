@@ -111,6 +111,8 @@ async fn swagger_ui_and_openapi_document_are_served() {
     assert!(doc["paths"]["/v1/health"].is_object());
     assert!(doc["paths"]["/v1/ready"].is_object());
     assert!(doc["components"]["schemas"]["ErrorBody"].is_object());
+    let board = &doc["paths"]["/v1/attempts/{attempt_id}/board"]["get"];
+    assert_eq!(board["security"][0]["bearer"], json!([]));
     assert!(send(&app, "GET", "/docs/").await.status().is_success());
 }
 

@@ -1,4 +1,4 @@
-//! Conformance tests, pending #35: the `BulletinBoard` interface and the no-chain board's
+//! Conformance tests: the `BulletinBoard` interface and the no-chain board's
 //! hash-chained, signed log (`src/Design.md` §7, data formats §6, ADR-0067 point 1, BA-10), with
 //! the Proposed rules of `rayshomar_core::bulletin` and `protocol::board`.
 //!
@@ -615,7 +615,6 @@ async fn verify_log_rejects_any_change(pool: PgPool) {
 /// its signature over `keccak256(payload)`, kept byte for byte, and its payload as submitted;
 /// Core's own message (leaf zero) needs none.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #35"]
 async fn party_messages_are_appended_with_their_signature(pool: PgPool) {
     let f = Fixture::new().await;
     let (board, attempt) = db_board(&pool, &f).await;
@@ -655,7 +654,6 @@ async fn party_messages_are_appended_with_their_signature(pool: PgPool) {
 /// the party list: an unknown leaf, a voter's leaf, Core's own leaf from outside (even with the
 /// operator's signature), or the operator naming an authority's leaf.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #35"]
 async fn messages_from_outside_the_party_list_are_refused(pool: PgPool) {
     let f = Fixture::new().await;
     let (board, _) = db_board(&pool, &f).await;
@@ -695,7 +693,6 @@ async fn messages_from_outside_the_party_list_are_refused(pool: PgPool) {
 /// valid signature by that party over `keccak256(payload)`: another party's or a non-party's
 /// signature, a signature over another payload (`session_id`, round or `to`), or none.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #35"]
 async fn messages_without_the_party_signature_are_refused(pool: PgPool) {
     let f = Fixture::new().await;
     let (board, _) = db_board(&pool, &f).await;
@@ -738,7 +735,6 @@ async fn messages_without_the_party_signature_are_refused(pool: PgPool) {
 /// [DF-13] A DKG message for another attempt's `session_id`, validly signed by a party, is refused
 /// and nothing appended.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #35"]
 async fn messages_of_another_session_are_refused(pool: PgPool) {
     let f = Fixture::new().await;
     let (board, _) = db_board(&pool, &f).await;
@@ -755,7 +751,6 @@ async fn messages_of_another_session_are_refused(pool: PgPool) {
 /// [SM-32] Membership is checked against the party list of the board's own configuration entry:
 /// an authority of another board is refused.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #35"]
 async fn membership_is_the_boards_own_party_list(pool: PgPool) {
     let f = Fixture::new().await;
     let (board, _) = db_board(&pool, &f).await;
@@ -797,7 +792,6 @@ async fn membership_is_the_boards_own_party_list(pool: PgPool) {
 /// [DF-14] The log reads back in order, from any `seq`, with the operator and submitter
 /// signatures as stored, and `verify_log` passes on it.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #35"]
 async fn log_reads_back_from_any_seq(pool: PgPool) {
     let f = Fixture::new().await;
     let (board, attempt) = db_board(&pool, &f).await;

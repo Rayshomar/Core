@@ -28,7 +28,7 @@ use protocol::encoding::{B256, BlobRef, ElectionConfig, Party};
 use crate::error::ApiError;
 use crate::secrets::BoxFuture;
 
-pub use db::DbBoard;
+pub use db::{DbBoard, LogPage};
 
 /// A board's result type.
 pub type BoardResult<T> = Result<T, BoardError>;
@@ -62,7 +62,8 @@ pub trait BulletinBoard: Send + Sync + fmt::Debug {
 
     /// Appends a DKG message ([SM-32], [DF-13]): Core's own (leaf zero) as [`Submitter::Operator`],
     /// an authority's with its SSK signature over `keccak256(payload)` by the party-list leaf it
-    /// names, for this attempt's `session_id`.
+    /// names, for this attempt's `session_id`. A second message with the same `(round, leaf, to)`
+    /// is refused with [`BoardError::Duplicate`] ([DF-22]).
     fn post_dkg_message(
         &self,
         message: DkgMessage,
@@ -189,6 +190,10 @@ pub enum BoardError {
     /// The payload does not belong to this board (e.g. another attempt's `session_id`).
     #[error("invalid payload: {0}")]
     InvalidPayload(&'static str),
+    /// The log already has a DKG message with this payload's `(round, leaf, to)` ([DF-22]: told
+    /// by the payload, never by the signature bytes).
+    #[error("duplicate DKG message")]
+    Duplicate,
     /// The store, the chain or the signer failed. The source is logged, never returned.
     #[error("board error")]
     Internal(#[source] Box<dyn std::error::Error + Send + Sync>),
@@ -197,7 +202,7 @@ pub enum BoardError {
 impl From<BoardError> for ApiError {
     fn from(e: BoardError) -> Self {
         match e {
-            BoardError::WrongPhase(_) => Self::Conflict(e.to_string()),
+            BoardError::WrongPhase(_) | BoardError::Duplicate => Self::Conflict(e.to_string()),
             BoardError::NotAParty | BoardError::InvalidSignature => Self::Forbidden(e.to_string()),
             BoardError::InvalidPayload(_) => Self::BadRequest(e.to_string()),
             BoardError::NotImplemented | BoardError::Internal(_) => Self::internal(e),

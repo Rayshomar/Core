@@ -21,8 +21,8 @@
 //! `tally/v1` (`ballot::tally::tally_v1`, ADR-0071, [BT-06], [BT-15]) under `server`, which also
 //! pins the FFT plan; seeded keys and ballots for its reference digests under `test-keys`.
 //!
-//! Declared, **Proposed**, pending #35: the board entry payloads and `verify_log` ([`board`],
-//! data formats §6, [DF-13], [DF-14], [DF-15]).
+//! **Proposed** (until data formats §6 fixes them): the board entry payloads and `verify_log`
+//! ([`board`], data formats §6, [DF-13], [DF-14], [DF-15]).
 
 use std::fmt;
 
