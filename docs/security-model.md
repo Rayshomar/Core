@@ -102,7 +102,7 @@ Requirements that follow:
 - **[SM-29]** Clients MUST keep the submission receipt ([BA-26](adr/Base_Architecture.md#ba-26-client-obligations-and-portability)).
 - **[SM-30]** Clients MUST show the submission receipt to the voter ([BA-26](adr/Base_Architecture.md#ba-26-client-obligations-and-portability)).
 - **[SM-31]** Core-API MUST accept a registration or a replacement only with a proof of possession made for the current attempt ([BA-18](adr/Base_Architecture.md#ba-18-registration-and-eligibility)).
-- **[SM-32]** The BBSC MUST accept authority calls only with a leaf from its party list ([BA-13](adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)).
+- **[SM-32]** The BBSC MUST accept authority calls only with a leaf from its party list ([BA-13](adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)). 🚧 `DbBoard` checks DKG messages against its configuration entry's party list ([data formats §6](protocols/data-formats.md#6-no-chain-board-entries)); partials (#38) and the BBSC (#26) remain.
 - **[SM-33]** The BBSC MUST record at most one partial decryption per party ([BA-13](adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)).
 - **[SM-34]** The BBSC MUST count partials by party ([BA-13](adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)).
 - **[SM-35]** The BBSC MUST refuse ballots from party-list leaves ([BA-13](adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)).

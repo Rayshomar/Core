@@ -208,9 +208,13 @@ pub enum LogError {
 
 /// Whether `sig` is `party`'s signature over `keccak256(payload)` in the encoding of its credential
 /// kind ([DF-13], [DF-21]): the rules of [`verify_pop`], with the payload hash as the message.
+/// Only kinds 1 and 2 sign DKG messages; a kind-3 (EOA) credential is for proofs of possession and
+/// replacement only ([DF-21], [EL-02]).
 pub fn verify_submitter(party: &Party, payload: &[u8], sig: &[u8]) -> bool {
-    CredentialKind::try_from(party.kind)
-        .is_ok_and(|kind| verify_pop(kind, &party.credential, keccak256(payload), sig))
+    CredentialKind::try_from(party.kind).is_ok_and(|kind| {
+        matches!(kind, CredentialKind::P256 | CredentialKind::Secp256k1)
+            && verify_pop(kind, &party.credential, keccak256(payload), sig)
+    })
 }
 
 /// Checks a served board log from its first entry ([DF-14]): consecutive `seq` from 0, each
@@ -311,6 +315,37 @@ mod tests {
             signature: sign(key, entry_hash),
             submitter_signature: None,
         }
+    }
+
+    /// [DF-21] A kind-3 (EOA) party's EIP-191 signature is not a submitter signature; the same
+    /// key as a kind-2 party signing the raw digest is.
+    #[test]
+    fn verify_submitter_refuses_kind_3() {
+        let key = SigningKey::from_slice(&[2; 32]).unwrap();
+        let address = Address::from_raw_public_key(
+            &key.verifying_key().to_encoded_point(false).as_bytes()[1..],
+        );
+        let payload = b"payload";
+        let hash = keccak256(payload);
+        let party = |kind: CredentialKind| Party {
+            leaf: B256::repeat_byte(1),
+            kind: kind.into(),
+            credential: address.to_vec().into(),
+        };
+        let eip191 = sign(&key, hash);
+        assert!(!verify_submitter(
+            &party(CredentialKind::Eoa),
+            payload,
+            &eip191
+        ));
+        let (raw, id) = key.sign_prehash_recoverable(hash.as_slice()).unwrap();
+        let mut raw = raw.to_bytes().to_vec();
+        raw.push(27 + id.to_byte());
+        assert!(verify_submitter(
+            &party(CredentialKind::Secp256k1),
+            payload,
+            &raw
+        ));
     }
 
     /// [DF-14] A configuration and Core's own entries verify; another operator, a changed byte or a
