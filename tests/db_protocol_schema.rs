@@ -1,4 +1,4 @@
-//! Schema tests of the protocol tables of the Core DB (`db/Design.md` §4.9, §4.11, §4.15-§4.17,
+//! Schema tests of the protocol tables of the Core DB (`db/Design.md` §4.9-§4.11, §4.15-§4.17,
 //! §4.19): the uniques and primary keys that allow one value per slot, and the append-only
 //! `board_entry` (ADR-0067 point 4). Comments and byte lengths of these tables are checked with
 //! the others in `tests/db_schema.rs`.
@@ -8,7 +8,7 @@
 
 mod common;
 
-use common::{UNIQUE, assert_sqlstate, attempt};
+use common::{CHECK, UNIQUE, assert_sqlstate, attempt};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -95,6 +95,43 @@ async fn wasm_artifact(pool: &PgPool, file: &str) -> Result<(), sqlx::Error> {
     .execute(pool)
     .await
     .map(|_| ())
+}
+
+async fn key_material(
+    pool: &PgPool,
+    attempt: Uuid,
+    kind: &str,
+    party: Option<i16>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO key_material (id, attempt_id, kind, party_index, hash)
+         VALUES ($1, $2, $3::text::key_kind, $4, $5)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(attempt)
+    .bind(kind)
+    .bind(party)
+    .bind(vec![8_u8; 32])
+    .execute(pool)
+    .await
+    .map(|_| ())
+}
+
+/// db/Design.md §4.10: `party_index` is set exactly for `vk`; one EK, EvK and CRS per attempt and
+/// one VK per party.
+#[sqlx::test(migrations = "db/migrations")]
+async fn key_material_is_unique_per_kind_and_party(pool: PgPool) {
+    let attempt = attempt(&pool).await;
+    assert_sqlstate(key_material(&pool, attempt, "vk", None).await, CHECK);
+    assert_sqlstate(key_material(&pool, attempt, "ek", Some(1)).await, CHECK);
+
+    for kind in ["ek", "evk", "crs"] {
+        key_material(&pool, attempt, kind, None).await.unwrap();
+        assert_sqlstate(key_material(&pool, attempt, kind, None).await, UNIQUE);
+    }
+    key_material(&pool, attempt, "vk", Some(1)).await.unwrap();
+    key_material(&pool, attempt, "vk", Some(2)).await.unwrap();
+    assert_sqlstate(key_material(&pool, attempt, "vk", Some(1)).await, UNIQUE);
 }
 
 /// db/Design.md §4.9: one DKG session per attempt.

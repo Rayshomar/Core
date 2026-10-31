@@ -116,7 +116,6 @@ async fn insert_share(
 /// types and nullability, and `attempt_id` references `public.election_attempt` without a
 /// cascading or nulling delete action.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #34"]
 async fn core_secret_holds_dsk_share_with_the_pinned_columns(pool: PgPool) {
     assert_secret_schema_exists(&pool).await;
     let columns: Vec<(String, String, String)> = sqlx::query_as(
@@ -161,7 +160,6 @@ async fn core_secret_holds_dsk_share_with_the_pinned_columns(pool: PgPool) {
 /// [SM-07] `public.key_material` cannot hold the share: `key_kind`'s labels are exactly `ek`,
 /// `evk`, `crs`, `vk`, and inserting kind `core_dsk_share` fails.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #34"]
 async fn key_material_has_no_share_kind(pool: PgPool) {
     let labels: Vec<String> = sqlx::query_scalar(
         "SELECT e.enumlabel::text FROM pg_enum e
@@ -194,7 +192,6 @@ async fn key_material_has_no_share_kind(pool: PgPool) {
 /// `election_attempt` for `dsk_share`'s own foreign key belong to that constraint, so they count
 /// as inside the schema.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #34"]
 async fn nothing_outside_core_secret_depends_on_it(pool: PgPool) {
     assert_secret_schema_exists(&pool).await;
     // The schema each side of a pg_depend row belongs to; an unknown catalog gives NULL, which
@@ -273,7 +270,6 @@ async fn nothing_outside_core_secret_depends_on_it(pool: PgPool) {
 /// [SM-02] [SM-07] A second share row for the same attempt fails: Core-API holds at most one share
 /// per attempt.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #34"]
 async fn second_share_for_an_attempt_fails(pool: PgPool) {
     let attempt = attempt(&pool).await;
     insert_share(&pool, attempt, 32, Some(b"sealed"), false)
@@ -287,7 +283,6 @@ async fn second_share_for_an_attempt_fails(pool: PgPool) {
 
 /// [SM-07] The share's `hash` is exactly 32 bytes: 31 and 33 bytes fail, 32 is accepted.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #34"]
 async fn share_hash_is_32_bytes(pool: PgPool) {
     let attempt = attempt(&pool).await;
     for len in [31, 33] {
@@ -304,7 +299,6 @@ async fn share_hash_is_32_bytes(pool: PgPool) {
 /// [SM-07] `data` is NULL exactly when `destroyed_at` is set: a live row without data and a
 /// destroyed row with data fail; a destroyed row (`data` NULL, `destroyed_at` set) is accepted.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #34"]
 async fn share_data_is_null_exactly_when_destroyed(pool: PgPool) {
     let attempt = attempt(&pool).await;
     assert_sqlstate(insert_share(&pool, attempt, 32, None, false).await, CHECK);
@@ -318,7 +312,6 @@ async fn share_data_is_null_exactly_when_destroyed(pool: PgPool) {
 /// [SM-07] Deleting an attempt that still has a share row fails: the share is never removed by a
 /// silent cascade.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #34"]
 async fn deleting_an_attempt_with_a_share_fails(pool: PgPool) {
     let attempt = attempt(&pool).await;
     insert_share(&pool, attempt, 32, Some(b"sealed"), false)

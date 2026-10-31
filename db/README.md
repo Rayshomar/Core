@@ -2,7 +2,7 @@
 
 How to run the development database and manage its schema. **Design:** [Design.md](Design.md) explains every table and column.
 
-> The schema is built by sqlx migrations in `db/migrations/`, which hold every table of [Design.md](Design.md) §4 except `key_material` and Core's share (§4.10, their own task). The legacy `init.sql` was removed with the prototype ([Design.md §7](Design.md#7-legacy-schema)). Schema tests: `tests/db_schema.rs` and `tests/db_protocol_schema.rs`, with the shared helpers in `tests/common/`.
+> The schema is built by sqlx migrations in `db/migrations/`, which hold every table of [Design.md](Design.md) §4; Core's DSK share is in its own schema `core_secret` (§5). The legacy `init.sql` was removed with the prototype ([Design.md §7](Design.md#7-legacy-schema)). Schema tests: `tests/db_schema.rs`, `tests/db_protocol_schema.rs` and `tests/db_secret_schema_conformance.rs`, with the shared helpers in `tests/common/`.
 
 ## 1. Start the local stack
 
@@ -69,8 +69,22 @@ FROM pg_catalog.pg_statio_user_tables
 ORDER BY pg_total_relation_size(relid) DESC;
 ```
 
-Backup and restore:
+Backup and restore (without Core's DSK share, §5):
 ```bash
-pg_dump -h 127.0.0.1 -p 5432 -U parsa -d crypto_db > crypto_db.sql
+pg_dump -h 127.0.0.1 -p 5432 -U parsa -d crypto_db --exclude-schema=core_secret > crypto_db.sql
 psql    -h 127.0.0.1 -p 5432 -U parsa -d crypto_db < crypto_db.sql
 ```
+
+## 5. Backups
+
+Core's DSK share never enters a DB backup ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share), [SM-07](../docs/security-model.md#3-security-properties)). It is the only content of schema `core_secret` ([Design.md §4.10](Design.md#410-key_material-mirror-and-core_secretdsk_share-core-owned)), and no object outside that schema depends on it, so a dump without the schema restores ([ADR-0066](../docs/adr/0066-cryptographic-building-blocks.md) point 4).
+
+- **Logical backups** exclude the schema: `pg_dump --exclude-schema=core_secret` (any format).
+- `pg_dumpall` cannot exclude a schema: dump the roles with `pg_dumpall --globals-only` and each database with `pg_dump --exclude-schema=core_secret`.
+- Managed services: use their logical export with the same exclusion (or run `pg_dump` against them). Their automated backups and snapshots are physical (below).
+- A restored database has no schema `core_secret`, and the next migration run does not create it, since the restored `_sqlx_migrations` lists its migration as applied. Before Core-API runs a DKG on that database, run the `core_secret` statements of `db/migrations/20261031000006_key_material_core_secret.up.sql`. The shares of running attempts are not in the backup, so a restore loses them.
+- **Physical backups** (`pg_basebackup`, file-system copies), **WAL archives** (point-in-time recovery), **disk or volume snapshots** and **replicas** copy every schema, so they contain the share (envelope-encrypted, [Core-API §8](../src/Design.md#8-keys-and-secrets)).
+- ❓ Whether such physical copies may be used for a Core-API that holds live shares (not decided).
+- Retention: every backup is kept for at most *B*, at most 30 days ([ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)).
+
+Backup jobs of a deployment are operational and not part of this repository.

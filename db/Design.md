@@ -1,6 +1,6 @@
 # Core DB — Design
 
-> **Status:** 🚧 Partly implemented: every table except `key_material` (§4.10) is built as a migration; `key_material` and Core's share are 📐 Designed. The legacy prototype schema was removed (§7). · **Scope:** Core-API's PostgreSQL schema, the life cycle of its rows, retention and migrations · **Last updated:** 2026-10-31
+> **Status:** ✅ Implemented (2026-10-31): every table of §4 is built as a migration, Core's DSK share in its own schema `core_secret` (§4.10). Writing, wrapping and destroying the share are Core-API's (`keys` module, not built yet). The legacy prototype schema was removed (§7). · **Scope:** Core-API's PostgreSQL schema, the life cycle of its rows, retention and migrations · **Last updated:** 2026-10-31
 >
 > Read [docs/overview.md](../docs/overview.md) first. Once migrations exist they become the reference: every table and column carries a SQL `COMMENT ON` matching this document, and this document is updated in the same merge request as the migration.
 
@@ -44,6 +44,7 @@ erDiagram
     election_attempt ||--o| dkg_session : "keys via"
     dkg_session ||--o{ dkg_message : exchanges
     election_attempt ||--o{ key_material : holds
+    election_attempt ||--o| dsk_share : "Core's share (core_secret)"
     election_attempt ||--o| tally : "sums into"
     election_attempt ||--o{ partial_decryption : "decrypted by"
     election_attempt ||--o| result : publishes
@@ -70,7 +71,7 @@ Also: `ballot.participant_id → participant`. `indexer_cursor` and `wasm_artifa
 | `ballot_source` | `core_bundler`, `external` |
 | `ballot_status` | `staged`, `submitted`, `on_chain`, `verified`, `rejected`, `skipped`, `failed` ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)) |
 | `dkg_status` | `open`, `completed`, `aborted` |
-| `key_kind` | `ek`, `evk`, `crs`, `vk`, `core_dsk_share` |
+| `key_kind` | `ek`, `evk`, `crs`, `vk` (Core's DSK share is not a kind: it lives in `core_secret.dsk_share`, §4.10) |
 | `partial_status` | `posted`, `valid`, `invalid` |
 | `registration_mode` | `interface_or_token`, `token_only` ([BA-18](../docs/adr/Base_Architecture.md#ba-18-registration-and-eligibility)) |
 | `registration_channel` | `interface`, `token` |
@@ -289,26 +290,40 @@ DKG sessions and their transcript ([key generation](../docs/protocols/key-genera
 
 Unique: `(session_id, round, from_party, to_party)`. **Life cycle:** Starting only.
 
-### 4.10 `key_material` (mirror for public keys; Core-owned for the share)
-References to the public keys and Core's own encrypted share.
+### 4.10 `key_material` (mirror) and `core_secret.dsk_share` (Core-owned)
+`key_material` references the public keys. Core's own encrypted share is a row of `core_secret.dsk_share`, in a schema of its own ([ADR-0066](../docs/adr/0066-cryptographic-building-blocks.md) point 4).
+
+`key_material`:
 
 | Column | Type | Null | Meaning |
 |---|---|---|---|
 | `id` | uuid | no | Primary key |
 | `attempt_id` | uuid → election_attempt | no | Attempt |
-| `kind` | key_kind | no | EK, EvK, CRS, $\mathrm{VK}_k$, or Core's DSK share |
-| `party_index` | smallint | yes | For `vk` and `core_dsk_share` |
-| `hash` | bytea(32) | no | Hash recorded on the BBSC (for the share: hash of its ciphertext) |
-| `ref` | jsonb (BlobRef) | yes | Public objects' location |
-| `data` | bytea | yes | Cached public object, or the **envelope-encrypted** share |
-| `kek_id` | text | yes | Which key-encryption key sealed the share (its derivation and the wrap format: [src/Design.md §8](../src/Design.md#8-keys-and-secrets)) |
+| `kind` | key_kind | no | EK, EvK, CRS or $\mathrm{VK}_k$ |
+| `party_index` | smallint | yes | Set exactly for `vk` |
+| `hash` | bytea(32) | no | Hash recorded on the BBSC |
+| `ref` | jsonb (BlobRef) | yes | The public object's location |
+| `data` | bytea | yes | Cached public object |
+| `created_at` | timestamptz | no | |
+
+Unique: `(attempt_id, kind, party_index)`, a NULL `party_index` counting as one value: one EK, EvK and CRS per attempt, one VK per party.
+
+`core_secret.dsk_share`:
+
+| Column | Type | Null | Meaning |
+|---|---|---|---|
+| `attempt_id` | uuid → election_attempt | no | Primary key: at most one share per attempt ([SM-02](../docs/security-model.md#3-security-properties)). Deleting the attempt fails while the row exists (no cascade) |
+| `party_index` | smallint | no | Core-API's key-holder index (party $n$) |
+| `hash` | bytea(32) | no | Hash of the share's ciphertext |
+| `data` | bytea | yes | The **envelope-encrypted** share; NULL exactly when `destroyed_at` is set |
+| `kek_id` | text | no | Which key-encryption key sealed the share (its derivation and the wrap format: [src/Design.md §8](../src/Design.md#8-keys-and-secrets)) |
 | `destroyed_at` | timestamptz | yes | When the share was crypto-shredded |
 | `created_at` | timestamptz | no | |
 
 **Life cycle:**
-- Written at the end of the DKG (Starting).
-- `core_dsk_share` rows are never included in DB backups ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)). They live in a separate schema (for example `core_secret`) that backup jobs exclude; [db/README.md](README.md) documents the backup configuration ([ADR-0066](../docs/adr/0066-cryptographic-building-blocks.md)).
-- The `core_dsk_share` row's `data` is set to NULL and `destroyed_at` is set when the attempt reaches Finished, Cancelled or Failed.
+- Both are written at the end of the DKG (Starting).
+- Core's DSK share is never included in DB backups ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share), [SM-07](../docs/security-model.md#3-security-properties)). Schema `core_secret` holds only the share, and no object outside it depends on it, so a logical backup that excludes the schema dumps and restores; [db/README.md §5](README.md#5-backups) documents the backup configuration.
+- The share's `data` is set to NULL and `destroyed_at` is set when the attempt reaches Finished, Cancelled or Failed.
 - Cached public objects (`data` for EK/EvK/CRS) may be purged at any time and re-fetched by `ref`.
 
 ### 4.11 `tally`, `partial_decryption`, `result` (mirror)
@@ -472,7 +487,7 @@ Verifier attestations of the cipher tally and of the result ([BA-22](../docs/adr
 | State | Created | Updated | Deleted / destroyed |
 |---|---|---|---|
 | Ready | organization, deployer, election, election_attempt, participant, registration_token | participant credentials, election config | participants removed by the Interface; credentials cleared on a reset |
-| Starting | eligibility, contract, attempt_contract, dkg_session, dkg_message, key_material, chain_tx | election_attempt (root, BBSC, pins, versions, statistics, excluded authorities) | — |
+| Starting | eligibility, contract, attempt_contract, dkg_session, dkg_message, key_material, core_secret.dsk_share, chain_tx | election_attempt (root, BBSC, pins, versions, statistics, excluded authorities) | — |
 | InProgress | ballot, api_key, chain_tx | ballot status | — |
 | Stopped | chain_tx | ballot status | — |
 | Finishing | tally, tally_attestation (tally and result), partial_decryption, result, chain_tx | partial status | — |
@@ -485,7 +500,7 @@ Every transition also appends to `state_transition`.
 - Public data (everything mirrored from chain) MAY be purged and re-indexed at any time.
 - Core-owned audit data (`state_transition`, `chain_tx`, `board_entry`) is kept.
 - The `external_id ↔ credential` mapping in `participant` is erased after the election's `mapping_retention_days` ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle), [security model T13](../docs/security-model.md#4-threats-and-mitigations)).
-- **Backups:** `core_dsk_share` rows are never backed up: they live in a schema that backup jobs exclude (§4.10). Backups are kept for at most the backup retention period *B*, at most 30 days ([ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)), so the mapping is fully gone `mapping_retention_days` + *B* after Finished ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)).
+- **Backups:** Core's DSK share is never backed up: it lives in schema `core_secret`, which logical backups exclude (§4.10); physical backups, WAL archives, snapshots and replicas copy it ([db/README.md §5](README.md#5-backups)). Backups are kept for at most the backup retention period *B*, at most 30 days ([ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)), so the mapping is fully gone `mapping_retention_days` + *B* after Finished ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)).
 
 ## 6. Migrations
 - Migrations live in `db/migrations/` and are managed with **sqlx** (`sqlx migrate add -r <name>` creates reversible up/down files; `sqlx migrate run` applies them). Core-API MAY also run them at startup with `sqlx::migrate!`.

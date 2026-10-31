@@ -1,6 +1,7 @@
-//! Schema tests of the Core DB in `public` (`db/Design.md` §3 and §4, all tables except
-//! `key_material`): comments, fixed-length columns, CHECKs, uniques and reversibility. The
-//! protocol tables' own constraints are in `tests/db_protocol_schema.rs`.
+//! Schema tests of the Core DB (`db/Design.md` §3 and §4): comments, fixed-length columns,
+//! CHECKs, uniques and reversibility. The protocol tables' own constraints are in
+//! `tests/db_protocol_schema.rs`; Core's DSK share in `core_secret` is in
+//! `tests/db_secret_schema_conformance.rs`.
 //!
 //! Needs `DATABASE_URL` (a PostgreSQL where the role may `CREATE DATABASE`): `sqlx::test` creates
 //! a throw-away database per test and applies `db/migrations/` to it.
@@ -17,7 +18,7 @@ use sqlx::migrate::Migrator;
 static MIGRATOR: Migrator = sqlx::migrate!("db/migrations");
 
 /// Tables built by the migrations (`db/Design.md` §4).
-const TABLES: [&str; 22] = [
+const TABLES: [&str; 24] = [
     "organization",
     "deployer",
     "election",
@@ -33,6 +34,8 @@ const TABLES: [&str; 22] = [
     "indexer_cursor",
     "dkg_session",
     "dkg_message",
+    "key_material",
+    "core_secret.dsk_share",
     "tally",
     "partial_decryption",
     "result",
@@ -43,7 +46,7 @@ const TABLES: [&str; 22] = [
 ];
 
 /// Every fixed-length `bytea` column: table, column, required length in bytes.
-const FIXED_LENGTH: [(&str, &str, usize); 33] = [
+const FIXED_LENGTH: [(&str, &str, usize); 34] = [
     ("deployer", "address", 20),
     ("election_attempt", "bbsc_address", 20),
     ("election_attempt", "eligibility_root", 32),
@@ -66,6 +69,7 @@ const FIXED_LENGTH: [(&str, &str, usize); 33] = [
     ("dkg_session", "transcript_hash", 32),
     ("dkg_message", "payload_hash", 32),
     ("dkg_message", "tx_hash", 32),
+    ("key_material", "hash", 32),
     ("tally", "counted_list_hash", 32),
     ("tally", "cipher_tally_hash", 32),
     ("partial_decryption", "share_hash", 32),
@@ -79,24 +83,29 @@ const FIXED_LENGTH: [(&str, &str, usize); 33] = [
     ("wasm_artifact", "sha256", 32),
 ];
 
-/// `bytea` columns of variable length (credentials and signatures, ballot and call data).
-const VARIABLE_LENGTH: [(&str, &str); 8] = [
+/// `bytea` columns of variable length (credentials and signatures, ballot and call data, cached
+/// public keys).
+const VARIABLE_LENGTH: [(&str, &str); 9] = [
     ("participant", "credential"),
     ("participant", "pop"),
     ("participant", "replacement_auth"),
     ("ballot", "payload"),
     ("chain_tx", "calldata"),
+    ("key_material", "data"),
     ("board_entry", "payload"),
     ("board_entry", "signature"),
     ("board_entry", "submitter_signature"),
 ];
 
-/// db/Design.md §6: every table and every column of `public` carries a `COMMENT ON`.
+/// db/Design.md §6: schema `core_secret`, and every table and every column of `public` and
+/// `core_secret`, carry a `COMMENT ON`. Tables outside `public` are named with their schema.
 #[sqlx::test(migrations = "db/migrations")]
 async fn every_table_and_column_has_a_comment(pool: PgPool) {
     let tables: Vec<String> = sqlx::query_scalar(
-        "SELECT relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-         WHERE n.nspname = 'public' AND c.relkind = 'r' AND relname <> '_sqlx_migrations'",
+        "SELECT (CASE WHEN n.nspname = 'public' THEN '' ELSE n.nspname || '.' END || relname)::text
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname IN ('public', 'core_secret') AND c.relkind = 'r'
+           AND relname <> '_sqlx_migrations'",
     )
     .fetch_all(&pool)
     .await
@@ -104,9 +113,22 @@ async fn every_table_and_column_has_a_comment(pool: PgPool) {
     for table in TABLES {
         assert!(tables.iter().any(|t| t == table), "table {table} missing");
     }
+    let schema_comment: Option<String> = sqlx::query_scalar(
+        "SELECT obj_description(oid, 'pg_namespace') FROM pg_namespace
+         WHERE nspname = 'core_secret'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(
+        schema_comment.is_some(),
+        "schema core_secret has no comment"
+    );
     let uncommented_tables: Vec<String> = sqlx::query_scalar(
-        "SELECT relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-         WHERE n.nspname = 'public' AND c.relkind = 'r' AND relname <> '_sqlx_migrations'
+        "SELECT (n.nspname || '.' || relname)::text
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname IN ('public', 'core_secret') AND c.relkind = 'r'
+           AND relname <> '_sqlx_migrations'
            AND obj_description(c.oid, 'pg_class') IS NULL",
     )
     .fetch_all(&pool)
@@ -114,11 +136,12 @@ async fn every_table_and_column_has_a_comment(pool: PgPool) {
     .unwrap();
     assert!(uncommented_tables.is_empty(), "{uncommented_tables:?}");
     let uncommented_columns: Vec<String> = sqlx::query_scalar(
-        "SELECT (c.relname || '.' || a.attname)::text
+        "SELECT (n.nspname || '.' || c.relname || '.' || a.attname)::text
          FROM pg_attribute a
          JOIN pg_class c ON c.oid = a.attrelid
          JOIN pg_namespace n ON n.oid = c.relnamespace
-         WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname <> '_sqlx_migrations'
+         WHERE n.nspname IN ('public', 'core_secret') AND c.relkind = 'r'
+           AND c.relname <> '_sqlx_migrations'
            AND a.attnum > 0 AND NOT a.attisdropped
            AND col_description(c.oid, a.attnum) IS NULL",
     )
@@ -403,7 +426,8 @@ async fn participant_weight_is_not_negative(pool: PgPool) {
     assert_sqlstate(result, CHECK);
 }
 
-/// All migrations revert to version 0 (leaving no table or enum of `public`) and re-apply.
+/// All migrations revert to version 0 (leaving no table or enum of `public` and no schema
+/// `core_secret`) and re-apply.
 #[sqlx::test(migrations = false)]
 async fn migrations_revert_to_zero_and_reapply(pool: PgPool) {
     async fn objects(pool: &PgPool) -> Vec<String> {
@@ -412,7 +436,9 @@ async fn migrations_revert_to_zero_and_reapply(pool: PgPool) {
              WHERE n.nspname = 'public' AND c.relkind IN ('r', 'v', 'S') AND c.relname <> '_sqlx_migrations'
              UNION ALL
              SELECT t.typname::text FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
-             WHERE n.nspname = 'public' AND t.typtype = 'e'",
+             WHERE n.nspname = 'public' AND t.typtype = 'e'
+             UNION ALL
+             SELECT nspname::text FROM pg_namespace WHERE nspname = 'core_secret'",
         )
         .fetch_all(pool)
         .await
