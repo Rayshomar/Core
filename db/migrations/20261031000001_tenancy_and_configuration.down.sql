@@ -1,0 +1,11 @@
+ALTER TABLE election DROP COLUMN current_attempt_id;
+DROP TABLE election_attempt;
+DROP TABLE election;
+DROP TABLE deployer;
+DROP TABLE organization;
+DROP TYPE registration_mode;
+DROP TYPE attempt_state;
+DROP TYPE storage_strategy;
+DROP TYPE revote_policy;
+DROP TYPE deployment_target;
+DROP TYPE deployer_scope;

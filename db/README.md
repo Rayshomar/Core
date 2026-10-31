@@ -2,7 +2,7 @@
 
 How to run the development database and manage its schema. **Design:** [Design.md](Design.md) explains every table and column.
 
-> There is no schema yet: the legacy `init.sql` was removed with the prototype ([Design.md §7](Design.md#7-legacy-schema)). The target schema in [Design.md](Design.md) will arrive as sqlx migrations in `db/migrations/`, which exists but holds no migration yet.
+> The schema is built by sqlx migrations in `db/migrations/`, which hold the tables of [Design.md](Design.md) §4.1–§4.8, §4.12–§4.14 and §4.18 (tenancy, configuration, participants, eligibility, tokens, outbox, contracts, ballots, indexer). The other tables arrive with their feature slices. The legacy `init.sql` was removed with the prototype ([Design.md §7](Design.md#7-legacy-schema)). Schema tests: `tests/db_schema.rs`, with the shared helpers in `tests/common/`.
 
 ## 1. Start the local stack
 
