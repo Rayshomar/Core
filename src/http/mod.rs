@@ -3,6 +3,7 @@
 //! Every handler carries a `#[utoipa::path]` annotation and is listed in [`ApiDoc`], so its
 //! reference documentation appears in Swagger UI at `/docs` (reference lives in code, BA-01).
 
+mod board;
 mod ops;
 mod trace;
 
@@ -72,11 +73,12 @@ impl Modify for BearerScheme {
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(ops::health, ops::ready),
+    paths(ops::health, ops::ready, board::log),
     components(schemas(ErrorBody)),
     modifiers(&BearerScheme),
     tags(
-        (name = "Operations", description = "Health, readiness and metrics for operators")
+        (name = "Operations", description = "Health, readiness and metrics for operators"),
+        (name = "Election data", description = "Cached on-chain data and, in no-chain mode, the board log")
     ),
     info(
         title = "Rayshomar Core-API",
@@ -91,7 +93,9 @@ struct ApiDoc;
 /// behind the Bearer check; the operations routes and `/docs` stay open (§4).
 pub fn router(state: AppState) -> Router {
     // Later tasks add the Main API endpoints here.
-    let main_api = state.main_api.protect(Router::<AppState>::new());
+    let main_api = state.main_api.protect(
+        Router::<AppState>::new().route("/v1/attempts/{attempt_id}/board", get(board::log)),
+    );
     let router = Router::new()
         .merge(SwaggerUi::new("/docs").url("/api-docs/openapi.json", ApiDoc::openapi()))
         .route("/v1/health", get(ops::health))

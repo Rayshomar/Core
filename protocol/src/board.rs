@@ -1,0 +1,418 @@
+//! Payloads of the board entries and the check of a served no-chain log (`docs/protocols/
+//! data-formats.md` §6, ADR-0067, ADR-0069 point 5).
+//!
+//! **Proposed** (until data formats §6 and the BBSC interface of #125 fix them, #35):
+//! - The payload of an entry is `abi.encode(value)` of one struct below (`SolValue::abi_encode`),
+//!   the data of a BBSC event with that struct as its only field: [`Configuration`] for kind 1,
+//!   [`DkgMessage`] for kind 4, [`Transition`] for kind 9.
+//! - The configuration entry carries the `ElectionConfig`, the party list (Core-API last, as party
+//!   *n*), *t*, the [`Eligibility`] group and `testElection` ([DF-15]). Only the first three are
+//!   covered by `config_hash` ([DF-07]), so `testElection` and the eligibility group sit outside
+//!   `ElectionConfig` and the encoding vectors do not change.
+//! - A DKG message names its sender's party-list leaf (zero for Core-API), `to` is a party index or
+//!   [`BROADCAST`], and its data is a BlobRef plus the bytes themselves under `calldata` or
+//!   `storage` (empty under `offchain`). An authority signs `keccak256(payload)` with its SSK in the
+//!   encoding of its credential kind ([DF-21]: kind 1 P-256, kind 2 secp256k1 over the hash
+//!   itself), and Core stores that signature in the entry ([DF-13]).
+//! - `publishKeys` has no entry kind of its own (ADR-0069 point 5): it is a kind-9 [`Transition`]
+//!   with action [`TransitionAction::PublishKeys`] whose `data` is `abi.encode(PublishedKeys)`.
+//!   An abort's `data` is `abi.encode(BlobRef blame)`; the other actions have empty `data`.
+
+use alloy_primitives::{Address, B256, Bytes, keccak256};
+use alloy_sol_types::SolValue;
+
+use crate::encoding::{BoardEntryKind, CredentialKind, Party, board_entry_hash};
+use crate::signature::{eth_signed_message_hash, recover, verify_pop};
+
+#[allow(missing_docs)] // the documentation is the module's and the field comments
+mod sol_types {
+    use crate::encoding::{BlobRef, ElectionConfig, Party};
+
+    alloy_sol_types::sol! {
+        /// The eligibility group of a board, set with its configuration and not covered by
+        /// `config_hash` (contracts/Design.md §2.1, eligibility §3).
+        #[derive(Debug, Default, PartialEq, Eq, Hash)]
+        struct Eligibility {
+            /// Root of the eligibility tree.
+            bytes32 root;
+            /// The published leaf list.
+            BlobRef leafList;
+            /// The published registration statistics ([EL-14]).
+            BlobRef registrationStats;
+            /// Number of voter leaves.
+            uint32 voterCount;
+            /// Number of authority leaves.
+            uint32 authorityCount;
+        }
+
+        /// Payload of the configuration entry (kind 1), the board's first entry.
+        #[derive(Debug, Default, PartialEq, Eq, Hash)]
+        struct Configuration {
+            /// The configuration group.
+            ElectionConfig config;
+            /// The ordered party list, Core-API last.
+            Party[] parties;
+            /// The threshold *t*.
+            uint8 t;
+            /// The eligibility group.
+            Eligibility eligibility;
+            /// Whether this is a test election: always true on the no-chain board ([DF-15]).
+            bool testElection;
+        }
+
+        /// Payload of a DKG message entry (kind 4).
+        #[derive(Debug, Default, PartialEq, Eq, Hash)]
+        struct DkgMessage {
+            /// The attempt's `session_id` ([DF-17]).
+            bytes32 sessionId;
+            /// DKG round, from 0.
+            uint16 round;
+            /// The sender's party-list leaf; zero for Core-API.
+            bytes32 leaf;
+            /// Recipient party index, or `BROADCAST`.
+            uint16 to;
+            /// Reference to the message bytes.
+            BlobRef data;
+            /// The message bytes under `calldata` or `storage`; empty under `offchain`.
+            bytes payload;
+        }
+
+        /// The keys `publishKeys` records: the `data` of a `PublishKeys` transition.
+        #[derive(Debug, Default, PartialEq, Eq, Hash)]
+        struct PublishedKeys {
+            /// Encryption key.
+            BlobRef ek;
+            /// Evaluation key.
+            BlobRef evk;
+            /// Common reference string.
+            BlobRef crs;
+            /// The verification key of each party, in party-list order.
+            BlobRef[] vks;
+            /// Hash of the DKG transcript.
+            bytes32 transcriptHash;
+        }
+
+        /// Payload of a transition entry (kind 9).
+        #[derive(Debug, Default, PartialEq, Eq, Hash)]
+        struct Transition {
+            /// A `TransitionAction` code.
+            uint8 action;
+            /// Reason of an abort, a cancel or a failure; empty otherwise.
+            string reason;
+            /// Action data: `abi.encode(PublishedKeys)`, `abi.encode(BlobRef blame)` or empty.
+            bytes data;
+        }
+    }
+}
+pub use sol_types::{Configuration, DkgMessage, Eligibility, PublishedKeys, Transition};
+
+/// The `to` of a DKG message sent to every party.
+pub const BROADCAST: u16 = u16::MAX;
+
+/// Action code of a [`Transition`] entry. **Proposed** codes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum TransitionAction {
+    /// `publishKeys`: the keys are recorded; the phase stays `Locked`.
+    PublishKeys = 1,
+    /// `unlock()`: `Locked → Open`.
+    Unlock = 2,
+    /// `stop()`: `Open → Closed`, before the end time.
+    Stop = 3,
+    /// `close()`: `Open → Closed`, at the end time.
+    Close = 4,
+    /// `cancel()`: `Locked` or `Open → Cancelled`.
+    Cancel = 5,
+    /// `abort(reason)`: `Locked → Failed`, the DKG cannot complete.
+    Abort = 6,
+    /// `fail(reason)`: `→ Failed` under the conditions of contracts/Design.md §2.2.
+    Fail = 7,
+}
+
+impl TryFrom<u8> for TransitionAction {
+    type Error = crate::Error;
+
+    fn try_from(code: u8) -> Result<Self, crate::Error> {
+        Ok(match code {
+            1 => Self::PublishKeys,
+            2 => Self::Unlock,
+            3 => Self::Stop,
+            4 => Self::Close,
+            5 => Self::Cancel,
+            6 => Self::Abort,
+            7 => Self::Fail,
+            _ => return Err(crate::Error::UnknownCode(code)),
+        })
+    }
+}
+
+impl From<TransitionAction> for u8 {
+    fn from(action: TransitionAction) -> u8 {
+        action as u8
+    }
+}
+
+/// One entry of a served no-chain board log, with both signatures (data formats §6, [DF-14]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BoardEntry {
+    /// Position in the attempt's log, from 0.
+    pub seq: u64,
+    /// `entry_hash` of entry `seq − 1`; zero for the first.
+    pub prev_hash: B256,
+    /// A [`BoardEntryKind`](crate::encoding::BoardEntryKind) code.
+    pub kind: u8,
+    /// `abi.encode` of the entry's payload struct.
+    pub payload: Bytes,
+    /// Core's clock, whole Unix seconds.
+    pub timestamp: u64,
+    /// [`board_entry_hash`](crate::encoding::board_entry_hash) of the fields above.
+    pub entry_hash: B256,
+    /// Core's operator signature over `entry_hash` (EIP-191, `r‖s‖v`).
+    pub signature: Bytes,
+    /// The submitter's signature over `keccak256(payload)` ([DF-13]); `None` for Core's own entries.
+    pub submitter_signature: Option<Bytes>,
+}
+
+/// Why a served log fails [`verify_log`]; `seq` is the first entry found wrong.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogError {
+    /// The log is empty, or its first entry is not a configuration entry.
+    NoConfiguration,
+    /// `seq` is not the entry's position, or `prev_hash` not the previous `entry_hash`.
+    Chain {
+        /// The entry.
+        seq: u64,
+    },
+    /// `entry_hash` is not the hash of the entry's fields.
+    EntryHash {
+        /// The entry.
+        seq: u64,
+    },
+    /// The operator signature does not recover to the operator.
+    OperatorSignature {
+        /// The entry.
+        seq: u64,
+    },
+    /// The payload does not decode for its kind, or its kind is unknown.
+    Payload {
+        /// The entry.
+        seq: u64,
+    },
+    /// A DKG message's submitter signature is missing or not by the party its leaf names, or one
+    /// of Core's own entries carries one.
+    SubmitterSignature {
+        /// The entry.
+        seq: u64,
+    },
+}
+
+/// Whether `sig` is `party`'s signature over `keccak256(payload)` in the encoding of its credential
+/// kind ([DF-13], [DF-21]): the rules of [`verify_pop`], with the payload hash as the message.
+/// Only kinds 1 and 2 sign DKG messages; a kind-3 (EOA) credential is for proofs of possession and
+/// replacement only ([DF-21], [EL-02]).
+pub fn verify_submitter(party: &Party, payload: &[u8], sig: &[u8]) -> bool {
+    CredentialKind::try_from(party.kind).is_ok_and(|kind| {
+        matches!(kind, CredentialKind::P256 | CredentialKind::Secp256k1)
+            && verify_pop(kind, &party.credential, keccak256(payload), sig)
+    })
+}
+
+/// Checks a served board log from its first entry ([DF-14]): consecutive `seq` from 0, each
+/// `prev_hash` the previous `entry_hash` (zero first), each `entry_hash` the hash of its fields,
+/// each operator signature recovering to `operator`, entry 0 a configuration, and each DKG
+/// message's submitter signature valid for the party-list leaf it names ([DF-13]).
+///
+/// Only the kinds of this slice (configuration, DKG message, transition) are accepted; the others
+/// get their rules with #38.
+pub fn verify_log(entries: &[BoardEntry], operator: Address) -> Result<(), LogError> {
+    let Some(first) = entries.first() else {
+        return Err(LogError::NoConfiguration);
+    };
+    if first.kind != u8::from(BoardEntryKind::Configuration) {
+        return Err(LogError::NoConfiguration);
+    }
+    let mut prev = B256::ZERO;
+    let mut parties: Vec<Party> = Vec::new();
+    for (i, e) in entries.iter().enumerate() {
+        let seq = i as u64;
+        if e.seq != seq || e.prev_hash != prev {
+            return Err(LogError::Chain { seq });
+        }
+        if e.entry_hash != board_entry_hash(e.seq, e.prev_hash, e.kind, &e.payload, e.timestamp) {
+            return Err(LogError::EntryHash { seq });
+        }
+        if recover(eth_signed_message_hash(e.entry_hash), &e.signature) != Some(operator) {
+            return Err(LogError::OperatorSignature { seq });
+        }
+        let payload = LogError::Payload { seq };
+        let submitter = LogError::SubmitterSignature { seq };
+        match BoardEntryKind::try_from(e.kind) {
+            Ok(BoardEntryKind::Configuration) if seq == 0 => {
+                parties = Configuration::abi_decode(&e.payload)
+                    .map_err(|_| payload)?
+                    .parties;
+                if e.submitter_signature.is_some() {
+                    return Err(submitter);
+                }
+            }
+            Ok(BoardEntryKind::DkgMessage) => {
+                let m = DkgMessage::abi_decode(&e.payload).map_err(|_| payload)?;
+                let valid = match (&e.submitter_signature, m.leaf.is_zero()) {
+                    (None, own) => own,
+                    (Some(sig), false) => parties
+                        .iter()
+                        .find(|p| p.leaf == m.leaf)
+                        .is_some_and(|p| verify_submitter(p, &e.payload, sig)),
+                    (Some(_), true) => false,
+                };
+                if !valid {
+                    return Err(submitter);
+                }
+            }
+            Ok(BoardEntryKind::Transition) => {
+                Transition::abi_decode(&e.payload).map_err(|_| payload)?;
+                if e.submitter_signature.is_some() {
+                    return Err(submitter);
+                }
+            }
+            _ => return Err(payload),
+        }
+        prev = e.entry_hash;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use k256::ecdsa::SigningKey;
+
+    use super::*;
+
+    fn sign(key: &SigningKey, hash: B256) -> Bytes {
+        let (sig, id) = key
+            .sign_prehash_recoverable(eth_signed_message_hash(hash).as_slice())
+            .unwrap();
+        let mut bytes = sig.to_bytes().to_vec();
+        bytes.push(27 + id.to_byte());
+        bytes.into()
+    }
+
+    fn entry(
+        key: &SigningKey,
+        seq: u64,
+        prev_hash: B256,
+        kind: BoardEntryKind,
+        payload: Vec<u8>,
+    ) -> BoardEntry {
+        let entry_hash = board_entry_hash(seq, prev_hash, kind.into(), &payload, 1_900_000_000);
+        BoardEntry {
+            seq,
+            prev_hash,
+            kind: kind.into(),
+            payload: payload.into(),
+            timestamp: 1_900_000_000,
+            entry_hash,
+            signature: sign(key, entry_hash),
+            submitter_signature: None,
+        }
+    }
+
+    /// [DF-21] A kind-3 (EOA) party's EIP-191 signature is not a submitter signature; the same
+    /// key as a kind-2 party signing the raw digest is.
+    #[test]
+    fn verify_submitter_refuses_kind_3() {
+        let key = SigningKey::from_slice(&[2; 32]).unwrap();
+        let address = Address::from_raw_public_key(
+            &key.verifying_key().to_encoded_point(false).as_bytes()[1..],
+        );
+        let payload = b"payload";
+        let hash = keccak256(payload);
+        let party = |kind: CredentialKind| Party {
+            leaf: B256::repeat_byte(1),
+            kind: kind.into(),
+            credential: address.to_vec().into(),
+        };
+        let eip191 = sign(&key, hash);
+        assert!(!verify_submitter(
+            &party(CredentialKind::Eoa),
+            payload,
+            &eip191
+        ));
+        let (raw, id) = key.sign_prehash_recoverable(hash.as_slice()).unwrap();
+        let mut raw = raw.to_bytes().to_vec();
+        raw.push(27 + id.to_byte());
+        assert!(verify_submitter(
+            &party(CredentialKind::Secp256k1),
+            payload,
+            &raw
+        ));
+    }
+
+    /// [DF-14] A configuration and Core's own entries verify; another operator, a changed byte or a
+    /// submitter signature on Core's own entry do not.
+    #[test]
+    fn verify_log_checks_chain_and_signatures() {
+        let key = SigningKey::from_slice(&[1; 32]).unwrap();
+        let operator = Address::from_raw_public_key(
+            &key.verifying_key().to_encoded_point(false).as_bytes()[1..],
+        );
+        let config = entry(
+            &key,
+            0,
+            B256::ZERO,
+            BoardEntryKind::Configuration,
+            Configuration::default().abi_encode(),
+        );
+        let own = DkgMessage {
+            to: BROADCAST,
+            ..Default::default()
+        };
+        let dkg = entry(
+            &key,
+            1,
+            config.entry_hash,
+            BoardEntryKind::DkgMessage,
+            own.abi_encode(),
+        );
+        let unlock = Transition {
+            action: TransitionAction::Unlock.into(),
+            ..Default::default()
+        };
+        let last = entry(
+            &key,
+            2,
+            dkg.entry_hash,
+            BoardEntryKind::Transition,
+            unlock.abi_encode(),
+        );
+        let log = vec![config, dkg, last];
+        assert_eq!(verify_log(&log, operator), Ok(()));
+        assert_eq!(
+            verify_log(&log[1..], operator),
+            Err(LogError::NoConfiguration)
+        );
+        assert_eq!(
+            verify_log(&log, Address::ZERO),
+            Err(LogError::OperatorSignature { seq: 0 })
+        );
+
+        let mut changed = log.clone();
+        changed[1].timestamp += 1;
+        assert_eq!(
+            verify_log(&changed, operator),
+            Err(LogError::EntryHash { seq: 1 })
+        );
+        let mut changed = log.clone();
+        changed[1].submitter_signature = Some(changed[1].signature.clone());
+        assert_eq!(
+            verify_log(&changed, operator),
+            Err(LogError::SubmitterSignature { seq: 1 })
+        );
+        let mut changed = log;
+        changed.swap(1, 2);
+        assert_eq!(
+            verify_log(&changed, operator),
+            Err(LogError::Chain { seq: 1 })
+        );
+    }
+}
