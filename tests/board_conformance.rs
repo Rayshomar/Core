@@ -415,7 +415,6 @@ async fn assert_refused_on_db(
 /// then the previous `entry_hash`, `entry_hash` the `board_entry_hash` of the stored fields, and the
 /// timestamp whole Unix seconds that round-trip through `created_at`.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #35"]
 async fn log_is_a_gapless_hash_chain(pool: PgPool) {
     let f = Fixture::new().await;
     let (board, attempt) = db_board(&pool, &f).await;
@@ -447,7 +446,6 @@ async fn log_is_a_gapless_hash_chain(pool: PgPool) {
 
 /// Concurrent appends to one attempt still give one gapless chain (data formats §6, [DF-17]).
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #35"]
 async fn concurrent_appends_give_one_chain(pool: PgPool) {
     let f = Fixture::new().await;
     let (board, attempt) = db_board(&pool, &f).await;
@@ -481,7 +479,6 @@ async fn concurrent_appends_give_one_chain(pool: PgPool) {
 /// Every entry carries the operator's EIP-191 signature over its `entry_hash` (data formats §6);
 /// Core's own entries have no submitter signature, an authority's DKG message has one ([DF-13]).
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #35"]
 async fn entries_are_signed_by_the_operator(pool: PgPool) {
     let f = Fixture::new().await;
     let (board, attempt) = db_board(&pool, &f).await;
@@ -502,7 +499,6 @@ async fn entries_are_signed_by_the_operator(pool: PgPool) {
 /// Every append returns a receipt whose `seq`, `entry_hash` and `head_hash` match the log, signed
 /// by the operator over `entry_hash` (data formats §6).
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #35"]
 async fn receipts_match_the_log(pool: PgPool) {
     let f = Fixture::new().await;
     let (board, _) = db_board(&pool, &f).await;
@@ -554,7 +550,6 @@ fn flip(bytes: &[u8]) -> Bytes {
 /// `verify_log` accepts a served log and rejects one changed byte in any field of any entry, a
 /// removed or reordered entry, and another operator (data formats §6, [DF-14]).
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #35"]
 async fn verify_log_rejects_any_change(pool: PgPool) {
     let f = Fixture::new().await;
     let (board, _) = db_board(&pool, &f).await;
@@ -837,7 +832,6 @@ async fn log_reads_back_from_any_seq(pool: PgPool) {
 /// [DF-15] The configuration entry of every no-chain board is its first entry and decodes with
 /// `testElection = true`, next to the configuration, party list, *t* and eligibility group given.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #35"]
 async fn configuration_entry_marks_a_test_election(pool: PgPool) {
     let f = Fixture::new().await;
     for parties in [f.parties(), vec![f.k1_party(), f.core_party()]] {
@@ -1038,7 +1032,6 @@ async fn generic_phase_guards_terminal<B: BulletinBoard>(f: &Fixture, make: impl
 
 /// The phase guards on the no-chain board, through `Closed` (contracts/Design.md §2.2–2.3).
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #35"]
 async fn db_board_phase_guards_forward(pool: PgPool) {
     let f = Fixture::new().await;
     generic_phase_guards_forward(&f, async || db_board(&pool, &f).await.0).await;
@@ -1046,7 +1039,6 @@ async fn db_board_phase_guards_forward(pool: PgPool) {
 
 /// The terminal transitions on the no-chain board (contracts/Design.md §2.2–2.3).
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #35"]
 async fn db_board_phase_guards_terminal(pool: PgPool) {
     let f = Fixture::new().await;
     generic_phase_guards_terminal(&f, async || db_board(&pool, &f).await.0).await;
@@ -1054,7 +1046,6 @@ async fn db_board_phase_guards_terminal(pool: PgPool) {
 
 /// A refused call leaves the no-chain log unchanged, in every phase (contracts/Design.md §2.3).
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #35"]
 async fn refused_calls_append_nothing_to_the_log(pool: PgPool) {
     let f = Fixture::new().await;
     let (board, _) = db_board(&pool, &f).await;
@@ -1186,7 +1177,6 @@ async fn generic_events_resume<B: BulletinBoard>(f: &Fixture, make: impl AsyncFn
 
 /// The event stream of the no-chain board.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #35"]
 async fn db_board_events_resume(pool: PgPool) {
     let f = Fixture::new().await;
     generic_events_resume(&f, async || db_board(&pool, &f).await.0).await;

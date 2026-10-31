@@ -18,7 +18,11 @@
 //!   with action [`TransitionAction::PublishKeys`] whose `data` is `abi.encode(PublishedKeys)`.
 //!   An abort's `data` is `abi.encode(BlobRef blame)`; the other actions have empty `data`.
 
-use alloy_primitives::{Address, B256, Bytes};
+use alloy_primitives::{Address, B256, Bytes, keccak256};
+use alloy_sol_types::SolValue;
+
+use crate::encoding::{BoardEntryKind, CredentialKind, Party, board_entry_hash};
+use crate::signature::{eth_signed_message_hash, recover, verify_pop};
 
 #[allow(missing_docs)] // the documentation is the module's and the field comments
 mod sol_types {
@@ -125,6 +129,23 @@ pub enum TransitionAction {
     Fail = 7,
 }
 
+impl TryFrom<u8> for TransitionAction {
+    type Error = crate::Error;
+
+    fn try_from(code: u8) -> Result<Self, crate::Error> {
+        Ok(match code {
+            1 => Self::PublishKeys,
+            2 => Self::Unlock,
+            3 => Self::Stop,
+            4 => Self::Close,
+            5 => Self::Cancel,
+            6 => Self::Abort,
+            7 => Self::Fail,
+            _ => return Err(crate::Error::UnknownCode(code)),
+        })
+    }
+}
+
 impl From<TransitionAction> for u8 {
     fn from(action: TransitionAction) -> u8 {
         action as u8
@@ -185,11 +206,178 @@ pub enum LogError {
     },
 }
 
+/// Whether `sig` is `party`'s signature over `keccak256(payload)` in the encoding of its credential
+/// kind ([DF-13], [DF-21]): the rules of [`verify_pop`], with the payload hash as the message.
+pub fn verify_submitter(party: &Party, payload: &[u8], sig: &[u8]) -> bool {
+    CredentialKind::try_from(party.kind)
+        .is_ok_and(|kind| verify_pop(kind, &party.credential, keccak256(payload), sig))
+}
+
 /// Checks a served board log from its first entry ([DF-14]): consecutive `seq` from 0, each
 /// `prev_hash` the previous `entry_hash` (zero first), each `entry_hash` the hash of its fields,
 /// each operator signature recovering to `operator`, entry 0 a configuration, and each DKG
 /// message's submitter signature valid for the party-list leaf it names ([DF-13]).
+///
+/// Only the kinds of this slice (configuration, DKG message, transition) are accepted; the others
+/// get their rules with #38.
 pub fn verify_log(entries: &[BoardEntry], operator: Address) -> Result<(), LogError> {
-    let _ = (entries, operator);
-    todo!("#35")
+    let Some(first) = entries.first() else {
+        return Err(LogError::NoConfiguration);
+    };
+    if first.kind != u8::from(BoardEntryKind::Configuration) {
+        return Err(LogError::NoConfiguration);
+    }
+    let mut prev = B256::ZERO;
+    let mut parties: Vec<Party> = Vec::new();
+    for (i, e) in entries.iter().enumerate() {
+        let seq = i as u64;
+        if e.seq != seq || e.prev_hash != prev {
+            return Err(LogError::Chain { seq });
+        }
+        if e.entry_hash != board_entry_hash(e.seq, e.prev_hash, e.kind, &e.payload, e.timestamp) {
+            return Err(LogError::EntryHash { seq });
+        }
+        if recover(eth_signed_message_hash(e.entry_hash), &e.signature) != Some(operator) {
+            return Err(LogError::OperatorSignature { seq });
+        }
+        let payload = LogError::Payload { seq };
+        let submitter = LogError::SubmitterSignature { seq };
+        match BoardEntryKind::try_from(e.kind) {
+            Ok(BoardEntryKind::Configuration) if seq == 0 => {
+                parties = Configuration::abi_decode(&e.payload)
+                    .map_err(|_| payload)?
+                    .parties;
+                if e.submitter_signature.is_some() {
+                    return Err(submitter);
+                }
+            }
+            Ok(BoardEntryKind::DkgMessage) => {
+                let m = DkgMessage::abi_decode(&e.payload).map_err(|_| payload)?;
+                let valid = match (&e.submitter_signature, m.leaf.is_zero()) {
+                    (None, own) => own,
+                    (Some(sig), false) => parties
+                        .iter()
+                        .find(|p| p.leaf == m.leaf)
+                        .is_some_and(|p| verify_submitter(p, &e.payload, sig)),
+                    (Some(_), true) => false,
+                };
+                if !valid {
+                    return Err(submitter);
+                }
+            }
+            Ok(BoardEntryKind::Transition) => {
+                Transition::abi_decode(&e.payload).map_err(|_| payload)?;
+                if e.submitter_signature.is_some() {
+                    return Err(submitter);
+                }
+            }
+            _ => return Err(payload),
+        }
+        prev = e.entry_hash;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use k256::ecdsa::SigningKey;
+
+    use super::*;
+
+    fn sign(key: &SigningKey, hash: B256) -> Bytes {
+        let (sig, id) = key
+            .sign_prehash_recoverable(eth_signed_message_hash(hash).as_slice())
+            .unwrap();
+        let mut bytes = sig.to_bytes().to_vec();
+        bytes.push(27 + id.to_byte());
+        bytes.into()
+    }
+
+    fn entry(
+        key: &SigningKey,
+        seq: u64,
+        prev_hash: B256,
+        kind: BoardEntryKind,
+        payload: Vec<u8>,
+    ) -> BoardEntry {
+        let entry_hash = board_entry_hash(seq, prev_hash, kind.into(), &payload, 1_900_000_000);
+        BoardEntry {
+            seq,
+            prev_hash,
+            kind: kind.into(),
+            payload: payload.into(),
+            timestamp: 1_900_000_000,
+            entry_hash,
+            signature: sign(key, entry_hash),
+            submitter_signature: None,
+        }
+    }
+
+    /// [DF-14] A configuration and Core's own entries verify; another operator, a changed byte or a
+    /// submitter signature on Core's own entry do not.
+    #[test]
+    fn verify_log_checks_chain_and_signatures() {
+        let key = SigningKey::from_slice(&[1; 32]).unwrap();
+        let operator = Address::from_raw_public_key(
+            &key.verifying_key().to_encoded_point(false).as_bytes()[1..],
+        );
+        let config = entry(
+            &key,
+            0,
+            B256::ZERO,
+            BoardEntryKind::Configuration,
+            Configuration::default().abi_encode(),
+        );
+        let own = DkgMessage {
+            to: BROADCAST,
+            ..Default::default()
+        };
+        let dkg = entry(
+            &key,
+            1,
+            config.entry_hash,
+            BoardEntryKind::DkgMessage,
+            own.abi_encode(),
+        );
+        let unlock = Transition {
+            action: TransitionAction::Unlock.into(),
+            ..Default::default()
+        };
+        let last = entry(
+            &key,
+            2,
+            dkg.entry_hash,
+            BoardEntryKind::Transition,
+            unlock.abi_encode(),
+        );
+        let log = vec![config, dkg, last];
+        assert_eq!(verify_log(&log, operator), Ok(()));
+        assert_eq!(
+            verify_log(&log[1..], operator),
+            Err(LogError::NoConfiguration)
+        );
+        assert_eq!(
+            verify_log(&log, Address::ZERO),
+            Err(LogError::OperatorSignature { seq: 0 })
+        );
+
+        let mut changed = log.clone();
+        changed[1].timestamp += 1;
+        assert_eq!(
+            verify_log(&changed, operator),
+            Err(LogError::EntryHash { seq: 1 })
+        );
+        let mut changed = log.clone();
+        changed[1].submitter_signature = Some(changed[1].signature.clone());
+        assert_eq!(
+            verify_log(&changed, operator),
+            Err(LogError::SubmitterSignature { seq: 1 })
+        );
+        let mut changed = log;
+        changed.swap(1, 2);
+        assert_eq!(
+            verify_log(&changed, operator),
+            Err(LogError::Chain { seq: 1 })
+        );
+    }
 }
