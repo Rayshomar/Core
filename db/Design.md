@@ -1,6 +1,6 @@
 # Core DB — Design
 
-> **Status:** 🚧 Partly implemented: the tables of §4.1–§4.8, §4.12–§4.14 and §4.18 are built as migrations; the rest (§4.9–§4.11, §4.15–§4.17, §4.19) is 📐 Designed. The legacy prototype schema was removed (§7). · **Scope:** Core-API's PostgreSQL schema, the life cycle of its rows, retention and migrations · **Last updated:** 2026-10-16
+> **Status:** 🚧 Partly implemented: every table except `key_material` (§4.10) is built as a migration; `key_material` and Core's share are 📐 Designed. The legacy prototype schema was removed (§7). · **Scope:** Core-API's PostgreSQL schema, the life cycle of its rows, retention and migrations · **Last updated:** 2026-10-31
 >
 > Read [docs/overview.md](../docs/overview.md) first. Once migrations exist they become the reference: every table and column carries a SQL `COMMENT ON` matching this document, and this document is updated in the same merge request as the migration.
 

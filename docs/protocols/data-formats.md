@@ -159,7 +159,7 @@ Off-chain objects stay available beyond Core-API's own pinning ([BA-11](../adr/B
 
 ## 6. No-chain board entries
 
-> **Status:** 🚧 Partly implemented: the entry hash and the kind codes are in [`protocol::encoding`](../../protocol/src/encoding.rs). Remaining: the log, its signatures and receipts in Core-API and the Core DB ([DF-13]–[DF-15]).
+> **Status:** 🚧 Partly implemented: the entry hash and the kind codes are in [`protocol::encoding`](../../protocol/src/encoding.rs). The `board_entry` table exists, append-only by trigger ([db/Design.md §4.16](../../db/Design.md#416-board_entry-core-owned-no-chain-mode-only), [ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md) point 4). Remaining: the log, its signatures and receipts in Core-API ([DF-13]–[DF-15]).
 
 In no-chain mode, which is for development and tests only ([BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)), the bulletin board is an append-only, hash-chained log in the Core DB ([BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)):
 

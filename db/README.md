@@ -2,7 +2,7 @@
 
 How to run the development database and manage its schema. **Design:** [Design.md](Design.md) explains every table and column.
 
-> The schema is built by sqlx migrations in `db/migrations/`, which hold the tables of [Design.md](Design.md) §4.1–§4.8, §4.12–§4.14 and §4.18 (tenancy, configuration, participants, eligibility, tokens, outbox, contracts, ballots, indexer). The other tables arrive with their feature slices. The legacy `init.sql` was removed with the prototype ([Design.md §7](Design.md#7-legacy-schema)). Schema tests: `tests/db_schema.rs`, with the shared helpers in `tests/common/`.
+> The schema is built by sqlx migrations in `db/migrations/`, which hold every table of [Design.md](Design.md) §4 except `key_material` and Core's share (§4.10, their own task). The legacy `init.sql` was removed with the prototype ([Design.md §7](Design.md#7-legacy-schema)). Schema tests: `tests/db_schema.rs` and `tests/db_protocol_schema.rs`, with the shared helpers in `tests/common/`.
 
 ## 1. Start the local stack
 
@@ -39,6 +39,8 @@ cargo sqlx prepare --workspace --check    # fails if .sqlx/ is stale (CI)
 SQLX_OFFLINE=true cargo build --workspace # build without a database
 ```
 `.sqlx/` holds only a `.gitkeep` while no query uses `query!` (`prepare` then prints "no queries found" and `--check` passes).
+
+**Roles (Proposed).** `board_entry` is append-only ([ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md) point 4): a trigger rejects `UPDATE`, `DELETE` and `TRUNCATE`, and the migration revokes them from `PUBLIC`. The migrating role owns the table, so the revoke binds only a separate runtime role. Recommended split: one owner role runs the migrations; Core-API connects as a role that has `SELECT, INSERT` only on `board_entry`. Even the owner cannot change a row without first dropping the trigger.
 
 Every migration adds `COMMENT ON` statements and updates [Design.md](Design.md) in the same merge request.
 

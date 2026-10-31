@@ -102,6 +102,23 @@ pub async fn election(pool: &PgPool, org: Uuid) -> Uuid {
         .unwrap()
 }
 
+/// Inserts a valid no-chain election with attempt 1 in `ready` and returns the attempt's ID.
+pub async fn attempt(pool: &PgPool) -> Uuid {
+    let org = organization(pool).await;
+    let election = election(pool, org).await;
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO election_attempt (id, election_id, attempt_no, state)
+         VALUES ($1, $2, 1, 'ready')",
+    )
+    .bind(id)
+    .bind(election)
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
 /// Inserts a participant of `election`; `credential` gives the kind and bytes of its credential,
 /// if any. Returns the database result so tests can assert on rejections.
 pub async fn try_participant(

@@ -1,5 +1,6 @@
-//! Schema tests of the first half of the Core DB (`db/Design.md` §3 and §4.1-§4.8, §4.12-§4.14,
-//! §4.18): comments, fixed-length columns, CHECKs, uniques and reversibility.
+//! Schema tests of the Core DB in `public` (`db/Design.md` §3 and §4, all tables except
+//! `key_material`): comments, fixed-length columns, CHECKs, uniques and reversibility. The
+//! protocol tables' own constraints are in `tests/db_protocol_schema.rs`.
 //!
 //! Needs `DATABASE_URL` (a PostgreSQL where the role may `CREATE DATABASE`): `sqlx::test` creates
 //! a throw-away database per test and applies `db/migrations/` to it.
@@ -15,8 +16,8 @@ use sqlx::migrate::Migrator;
 
 static MIGRATOR: Migrator = sqlx::migrate!("db/migrations");
 
-/// Tables built by the migrations of this task (`db/Design.md` §4).
-const TABLES: [&str; 13] = [
+/// Tables built by the migrations (`db/Design.md` §4).
+const TABLES: [&str; 22] = [
     "organization",
     "deployer",
     "election",
@@ -30,10 +31,19 @@ const TABLES: [&str; 13] = [
     "attempt_contract",
     "ballot",
     "indexer_cursor",
+    "dkg_session",
+    "dkg_message",
+    "tally",
+    "partial_decryption",
+    "result",
+    "tally_attestation",
+    "board_entry",
+    "state_transition",
+    "wasm_artifact",
 ];
 
 /// Every fixed-length `bytea` column: table, column, required length in bytes.
-const FIXED_LENGTH: [(&str, &str, usize); 18] = [
+const FIXED_LENGTH: [(&str, &str, usize); 33] = [
     ("deployer", "address", 20),
     ("election_attempt", "bbsc_address", 20),
     ("election_attempt", "eligibility_root", 32),
@@ -52,15 +62,33 @@ const FIXED_LENGTH: [(&str, &str, usize); 18] = [
     ("ballot", "tx_hash", 32),
     ("indexer_cursor", "contract_address", 20),
     ("indexer_cursor", "last_block_hash", 32),
+    ("dkg_session", "session_id", 32),
+    ("dkg_session", "transcript_hash", 32),
+    ("dkg_message", "payload_hash", 32),
+    ("dkg_message", "tx_hash", 32),
+    ("tally", "counted_list_hash", 32),
+    ("tally", "cipher_tally_hash", 32),
+    ("partial_decryption", "share_hash", 32),
+    ("partial_decryption", "tx_hash", 32),
+    ("result", "result_hash", 32),
+    ("tally_attestation", "verifier", 20),
+    ("tally_attestation", "attested_hash", 32),
+    ("tally_attestation", "tx_hash", 32),
+    ("board_entry", "prev_hash", 32),
+    ("board_entry", "entry_hash", 32),
+    ("wasm_artifact", "sha256", 32),
 ];
 
 /// `bytea` columns of variable length (credentials and signatures, ballot and call data).
-const VARIABLE_LENGTH: [(&str, &str); 5] = [
+const VARIABLE_LENGTH: [(&str, &str); 8] = [
     ("participant", "credential"),
     ("participant", "pop"),
     ("participant", "replacement_auth"),
     ("ballot", "payload"),
     ("chain_tx", "calldata"),
+    ("board_entry", "payload"),
+    ("board_entry", "signature"),
+    ("board_entry", "submitter_signature"),
 ];
 
 /// db/Design.md §6: every table and every column of `public` carries a `COMMENT ON`.
