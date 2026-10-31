@@ -34,8 +34,8 @@ CREATE TRIGGER board_entry_no_truncate
     BEFORE TRUNCATE ON board_entry
     FOR EACH STATEMENT EXECUTE FUNCTION board_entry_append_only();
 
--- The owner (the migrating role) keeps these privileges; the revoke binds a separate runtime role
--- (db/README.md §2).
+-- The trigger is the enforcement. PUBLIC holds no table privileges by default, so this revoke is
+-- only a safeguard; the runtime role's grants are a deployment step (db/README.md §2).
 REVOKE UPDATE, DELETE, TRUNCATE ON board_entry FROM PUBLIC;
 
 -- 4.17 state_transition
@@ -68,7 +68,7 @@ CREATE TABLE wasm_artifact (
 -- Comments
 COMMENT ON FUNCTION board_entry_append_only() IS 'Trigger function: rejects UPDATE, DELETE and TRUNCATE on board_entry (ADR-0067 point 4).';
 
-COMMENT ON TABLE board_entry IS 'The bulletin board itself when target = none (no-chain mode only). Core-owned. Append-only: a trigger rejects UPDATE, DELETE and TRUNCATE, and the grants withhold them from runtime roles (ADR-0067 point 4); kept.';
+COMMENT ON TABLE board_entry IS 'The bulletin board itself when target = none (no-chain mode only). Core-owned. Append-only: a trigger rejects UPDATE, DELETE and TRUNCATE, the runtime role is granted SELECT, INSERT only (a deployment step, db/README.md §2) (ADR-0067 point 4); kept.';
 COMMENT ON COLUMN board_entry.attempt_id IS 'Primary key, part 1';
 COMMENT ON COLUMN board_entry.seq IS 'Primary key, part 2: position in the attempt''s log';
 COMMENT ON COLUMN board_entry.prev_hash IS 'Previous entry hash (32 bytes)';

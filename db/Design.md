@@ -198,7 +198,7 @@ A voter or authority of an election, by opaque ID, with their credential.
 - Rows are created and removed by the Interface while the current attempt is in Ready. Credentials are set and replaced during Ready. A replacement needs a signature by the current credential or a fresh token; authorities register only with a token ([BA-08](../docs/adr/Base_Architecture.md#ba-08-native-key-holder-agent), [BA-18](../docs/adr/Base_Architecture.md#ba-18-registration-and-eligibility)).
 - Participants without a credential at Starting are simply not included in `eligibility`.
 - When a new attempt opens with `registrations_reset = true`, `credential_kind`, `credential`, `pop`, `pop_attempt_no`, `replacement_auth`, `registered_via` and `registered_at` are cleared. Otherwise they carry over and remain replaceable during Ready ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)).
-- After Finished plus `election.mapping_retention_days`, the Cleanup worker clears `credential`, `pop`, `pop_attempt_no`, `replacement_auth` and `registered_at`, and replaces `external_id` with a random placeholder, so the link between person and credential is gone ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)). Backups taken earlier keep it until they expire (§5).
+- After Finished plus `election.mapping_retention_days`, the Cleanup worker clears `credential_kind`, `credential`, `pop`, `pop_attempt_no`, `replacement_auth` and `registered_at`, and replaces `external_id` with a random placeholder, so the link between person and credential is gone ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)). Backups taken earlier keep it until they expire (§5).
 
 ### 4.6 `eligibility` (Core-owned; root mirrored)
 Each included participant's leaf and Merkle proof for one attempt ([eligibility](../docs/protocols/eligibility.md)).
@@ -436,7 +436,7 @@ The bulletin board itself when `target = none` ([data formats §6](../docs/proto
 | `signature` | bytea | no | Core operator signature |
 | `submitter_signature` | bytea | yes | Authority or verifier signature over `keccak256(payload)` for DKG messages, partials and attestations ([data formats §6](../docs/protocols/data-formats.md#6-no-chain-board-entries), [ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)) |
 
-**Append-only:** no updates or deletes, enforced by a trigger and by DB grants ([ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)).
+**Append-only:** no updates or deletes, enforced by a trigger; the runtime role's grants (`SELECT, INSERT` only) are a deployment step, see [db/README.md](README.md) §2 ([ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)).
 
 ### 4.17 `state_transition` (Core-owned) — audit trail
 

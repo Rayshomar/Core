@@ -97,6 +97,11 @@ const VARIABLE_LENGTH: [(&str, &str); 9] = [
     ("board_entry", "submitter_signature"),
 ];
 
+/// `bytea` columns of schema `core_secret`: `hash` is 32 bytes and `data` is variable. Not in
+/// `FIXED_LENGTH` because the probe leaves `destroyed_at` NULL, which `dsk_share`'s own CHECK
+/// rejects; the length is pinned by the conformance tests of #128.
+const CORE_SECRET_BYTEA: [(&str, &str); 2] = [("dsk_share", "hash"), ("dsk_share", "data")];
+
 /// db/Design.md §6: schema `core_secret`, and every table and every column of `public` and
 /// `core_secret`, carry a `COMMENT ON`. Tables outside `public` are named with their schema.
 #[sqlx::test(migrations = "db/migrations")]
@@ -157,7 +162,8 @@ async fn every_table_and_column_has_a_comment(pool: PgPool) {
 async fn every_bytea_column_is_classified(pool: PgPool) {
     let columns: Vec<(String, String)> = sqlx::query_as(
         "SELECT table_name::text, column_name::text FROM information_schema.columns
-         WHERE table_schema = 'public' AND udt_name = 'bytea' AND table_name <> '_sqlx_migrations'",
+         WHERE table_schema IN ('public', 'core_secret') AND udt_name = 'bytea'
+           AND table_name <> '_sqlx_migrations'",
     )
     .fetch_all(&pool)
     .await
@@ -166,7 +172,8 @@ async fn every_bytea_column_is_classified(pool: PgPool) {
         let known = FIXED_LENGTH
             .iter()
             .any(|(t, c, _)| (*t, *c) == (table.as_str(), column.as_str()))
-            || VARIABLE_LENGTH.contains(&(table.as_str(), column.as_str()));
+            || VARIABLE_LENGTH.contains(&(table.as_str(), column.as_str()))
+            || CORE_SECRET_BYTEA.contains(&(table.as_str(), column.as_str()));
         assert!(known, "bytea column {table}.{column} is not classified");
     }
 }

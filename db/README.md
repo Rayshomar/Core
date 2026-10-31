@@ -40,7 +40,7 @@ SQLX_OFFLINE=true cargo build --workspace # build without a database
 ```
 `.sqlx/` holds only a `.gitkeep` while no query uses `query!` (`prepare` then prints "no queries found" and `--check` passes).
 
-**Roles (Proposed).** `board_entry` is append-only ([ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md) point 4): a trigger rejects `UPDATE`, `DELETE` and `TRUNCATE`, and the migration revokes them from `PUBLIC`. The migrating role owns the table, so the revoke binds only a separate runtime role. Recommended split: one owner role runs the migrations; Core-API connects as a role that has `SELECT, INSERT` only on `board_entry`. Even the owner cannot change a row without first dropping the trigger.
+**Roles (Proposed).** `board_entry` is append-only ([ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md) point 4). The enforcement the schema provides is a trigger that rejects `UPDATE`, `DELETE` and `TRUNCATE`. The owner or a superuser can still disable it (`ALTER TABLE board_entry DISABLE TRIGGER …`, `session_replication_role = replica`). The grants are a deployment step: PostgreSQL gives `PUBLIC` no table privileges, so the migration's `REVOKE … FROM PUBLIC` is only a safeguard. Core-API's runtime role gets an explicit `GRANT SELECT, INSERT ON board_entry` only, with no `ALL TABLES IN SCHEMA` or default-privilege grant covering it, and it is neither the owner nor the role that runs the migrations. With `RUN_MIGRATIONS=true` Core-API is the owner, so the grants do not constrain it; use a separate owner role in production.
 
 Every migration adds `COMMENT ON` statements and updates [Design.md](Design.md) in the same merge request.
 
