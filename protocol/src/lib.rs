@@ -20,11 +20,15 @@
 //! [DF-01], [DF-02]) under `client`, and `Valid`, sanitization, widening and the canonical tally
 //! `tally/v1` (`ballot::tally::tally_v1`, ADR-0071, [BT-06], [BT-15]) under `server`, which also
 //! pins the FFT plan; seeded keys and ballots for its reference digests under `test-keys`.
+//!
+//! Declared, **Proposed**, pending #35: the board entry payloads and `verify_log` ([`board`],
+//! data formats §6, [DF-13], [DF-14], [DF-15]).
 
 use std::fmt;
 
 #[cfg(feature = "client")]
 pub mod ballot;
+pub mod board;
 pub mod credential;
 pub mod encoding;
 #[cfg(feature = "client")]

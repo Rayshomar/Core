@@ -120,6 +120,17 @@ Every transition runs as **one DB transaction**: it validates the guard, changes
 | Party messages | Signed by their senders on chain | DKG messages, partials and attestations carry their senders' signatures, checked before appending ([ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)) |
 | Public verifiability | Yes | Only for whoever is given the log; Core-API serves it with all signatures, and labels the election a test election ([ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)) |
 
+**Interface** 📐 (declared, with conformance tests pending #35; reference: rustdoc of `bulletin` and `protocol::board`). The trait is `bulletin::BulletinBoard`; one board is one attempt, as one BBSC is, and `DbBoard` is the no-chain board. This slice has `initialize`, `post_dkg_message`, `publish_keys`, `unlock`, `stop`, `close`, `cancel`, `abort`, `fail` and `events`; ballots, verification, tally, attestations, partials and the result come with #38. The trait has no SQL or `seq` arithmetic, so `EvmBoard` (#51) implements it too. The conformance tests in `tests/board_conformance.rs` keep the generic ones (phase guards, events) apart from the `DbBoard` ones, so #38 and #51 can run them on their boards. `protocol::board::verify_log` lets clients check a served log.
+
+> [!NOTE]
+> **Proposed** (declared by #132, not yet confirmed by the owner):
+> - **Payloads:** an entry's payload is `abi.encode` of one struct of `protocol::board`: `Configuration` (kind 1: `ElectionConfig`, the party list with Core-API last, *t*, the eligibility group and `testElection`, the last two outside `config_hash`), `DkgMessage` (kind 4: `session_id`, round, the sender's leaf, `to` with `BROADCAST = 0xffff`, a BlobRef and the bytes under `calldata`/`storage`) and `Transition` (kind 9: action code, reason, data).
+> - **`publishKeys`:** no kind of its own (ADR-0069 point 5): a kind-9 transition with action `1` whose data is `abi.encode(PublishedKeys)` (EK, EvK, CRS, the $\mathrm{VK}_k$, transcript hash). Action codes: `1` publish keys, `2` unlock, `3` stop, `4` close, `5` cancel, `6` abort (data: the blame BlobRef), `7` fail.
+> - **Submitters:** Core-API posts its own DKG messages with leaf zero as the operator; an authority's message carries its SSK signature over `keccak256(payload)` in its credential kind's encoding ([DF-21]), checked against the configuration entry's party list.
+> - **Receipt:** `seq`, `entry_hash`, the log's `head_hash` when issued, and the operator's EIP-191 signature over `entry_hash` (on the no-chain board, the entry's own signature), which covers `seq` and the log before it.
+> - **Events:** one `BoardEvent` per entry (configured, DKG message, transition), streamed from the start or after an opaque `Cursor` the caller may store, then waiting for new ones.
+> - **Rows:** `board_entry.kind` holds the snake_case name of the entry kind (`configuration`, `dkg_message`, `transition`, …); `created_at` is the timestamp in whole seconds.
+
 ## 8. Keys and secrets
 
 | Secret | Held as | Notes |

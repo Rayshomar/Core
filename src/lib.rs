@@ -4,6 +4,7 @@
 //! tests reach them; `main.rs` only starts [`run`].
 
 pub mod auth;
+pub mod bulletin;
 pub mod config;
 pub mod error;
 pub mod http;

@@ -2845,11 +2845,14 @@ name = "rayshomar-core"
 version = "0.2.0"
 dependencies = [
  "alloy-primitives",
+ "alloy-sol-types",
  "axum",
  "chacha20poly1305",
  "dotenvy",
+ "futures-util",
  "http-body-util",
  "k256",
+ "p256",
  "protocol",
  "serde",
  "serde_json",
