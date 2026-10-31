@@ -1,0 +1,9 @@
+DROP TABLE tally_attestation;
+DROP TABLE result;
+DROP TABLE partial_decryption;
+DROP TABLE tally;
+DROP TABLE dkg_message;
+DROP TABLE dkg_session;
+DROP TYPE attestation_subject;
+DROP TYPE partial_status;
+DROP TYPE dkg_status;

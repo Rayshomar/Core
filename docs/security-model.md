@@ -77,7 +77,7 @@ Requirements that follow:
 - **[SM-04]** Core-API MUST deserialize untrusted cryptographic data only with size-limited, versioned safe deserialization ([data formats](protocols/data-formats.md)). 🚧 The readers are in [`protocol::fhe`](../protocol/src/fhe.rs) ([data formats §2](protocols/data-formats.md#2-tfhe-objects)); Core-API, which will use them, is not built yet.
 - **[SM-05]** The plaintext of an individual ballot MUST NOT be decrypted at any point of the protocol. Only the cipher tally is decrypted.
 - **[SM-06]** Core-API MUST store its DSK share encrypted at rest ([BA-07](adr/Base_Architecture.md#ba-07-core-api-key-share)).
-- **[SM-07]** Core-API MUST NOT include its DSK share in backups ([BA-07](adr/Base_Architecture.md#ba-07-core-api-key-share)).
+- **[SM-07]** Core-API MUST NOT include its DSK share in backups ([BA-07](adr/Base_Architecture.md#ba-07-core-api-key-share)). 🚧 The share has its own schema `core_secret`, on which nothing outside it depends ([db/Design.md §4.10](../db/Design.md#410-key_material-mirror-and-core_secretdsk_share-core-owned)); the backup jobs that exclude it are operational ([db/README.md §5](../db/README.md#5-backups)).
 - **[SM-08]** Core-API MUST destroy its DSK share when the attempt reaches `Finished`, `Cancelled` or `Failed` ([BA-07](adr/Base_Architecture.md#ba-07-core-api-key-share)).
 - **[SM-09]** Ballot bytes MUST be stored on chain, in calldata or contract storage, never only off chain ([BA-11](adr/Base_Architecture.md#ba-11-data-storage-and-availability)).
 - **[SM-10]** Verifiers, key-holder agents and `rayshomar-cli verify` MUST recompute the minimum tally width from the published leaf list and refuse a smaller recorded width ([BA-05](adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width)).

@@ -125,7 +125,7 @@ Every transition runs as **one DB transaction**: it validates the guard, changes
 | Secret | Held as | Notes |
 |---|---|---|
 | Operator keys (per chain) | Pluggable secret backend: env/file in development; Vault, cloud KMS or HSM in production ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)) | Used only by the outbox sender |
-| Core's DSK share | Envelope-encrypted in `key_material`, in a separate DB schema that backup jobs exclude ([ADR-0066](../docs/adr/0066-cryptographic-building-blocks.md)); KEK in the same pluggable backend | Never included in DB backups; destroyed at the attempt's terminal state ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)) |
+| Core's DSK share | Envelope-encrypted in `core_secret.dsk_share`, a separate DB schema that backup jobs exclude ([ADR-0066](../docs/adr/0066-cryptographic-building-blocks.md), [db/Design.md §4.10](../db/Design.md#410-key_material-mirror-and-core_secretdsk_share-core-owned)); KEK in the same pluggable backend | Never included in DB backups; destroyed at the attempt's terminal state ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)) |
 | Main API tokens | Environment or file (`MAIN_API_TOKENS`, `MAIN_API_TOKENS_FILE`); only SHA-256 digests are kept in memory | Several valid at once; rotation below |
 | Voter API keys, registration tokens | Only their hash is stored | Short-lived, scoped; tokens usable once |
 
@@ -136,7 +136,7 @@ Secrets, plaintext keys and external IDs never appear in logs.
 - A key reference is `env:<VAR>` or `file:<path>`. The secret is `0x` and 64 lowercase hex digits (a file may end with one newline); a secp256k1 key of 0 or at least the curve order is refused. Core loads each configured secret once at start-up, so a bad one stops it, and `GET /v1/ready` checks each again.
 - Operator signature: 65 bytes `r‖s‖v`, `v` 27 or 28, low `s`, deterministic nonce (RFC 6979). `sign_eip191` signs the `eth_signed_message_hash` of the digest, as board entries need ([data formats §6](../docs/protocols/data-formats.md#6-no-chain-board-entries)).
 - Wrap format of a KEK: `0x01 ‖ nonce (24 bytes, OS RNG) ‖ XChaCha20-Poly1305(KEK, nonce, aad, plaintext)` ([ADR-0066](../docs/adr/0066-cryptographic-building-blocks.md)). The first byte versions the format; the associated data binds the wrap to its context, so changing it fails the unwrap. Unwrapped secrets are zeroized on drop.
-- `kek_id` is the public name of a KEK, stored next to what it wraps (`key_material.kek_id`, [db/Design.md §4.10](../db/Design.md#410-key_material-mirror-for-public-keys-core-owned-for-the-share)). In the `dev` backend it is `dev:` and the first 16 hex digits of SHA-256(`"rayshomar/kek-id/v1"` ‖ KEK).
+- `kek_id` is the public name of a KEK, stored next to what it wraps (`core_secret.dsk_share.kek_id`, [db/Design.md §4.10](../db/Design.md#410-key_material-mirror-and-core_secretdsk_share-core-owned)). In the `dev` backend it is `dev:` and the first 16 hex digits of SHA-256(`"rayshomar/kek-id/v1"` ‖ KEK).
 
 **Main API tokens** 🚧. Tokens come from exactly one of `MAIN_API_TOKENS` (comma-separated `label:token`) and `MAIN_API_TOKENS_FILE` (one `label:token` per line; blank lines and lines starting with `#` are skipped); an empty set refuses start-up.
 - Token format: a label of `[a-z0-9_-]{1,32}`; a token of 32 to 256 bytes in 0x21–0x7E except `,` and `:`. Labels and tokens are unique.

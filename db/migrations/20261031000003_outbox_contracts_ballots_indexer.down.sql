@@ -1,0 +1,9 @@
+DROP TABLE indexer_cursor;
+DROP TABLE ballot;
+DROP TABLE attempt_contract;
+DROP TABLE contract;
+DROP TABLE chain_tx;
+DROP TYPE ballot_status;
+DROP TYPE ballot_source;
+DROP TYPE contract_kind;
+DROP TYPE tx_status;
