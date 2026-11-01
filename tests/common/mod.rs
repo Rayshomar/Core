@@ -249,6 +249,8 @@ pub async fn fetch(app: &Router, uri: &str) -> (StatusCode, Value) {
 
 /// A verifier address in the lowercase form.
 pub const VERIFIER: &str = "0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed";
+/// A second verifier address, so *q* = 2 passes the guards.
+pub const VERIFIER_2: &str = "0x00000000000000000000000000000000000000b2";
 
 /// A valid create body of `POST /v1/elections`: only the fields without a default.
 pub fn minimal(org: &str, external_id: &str) -> Value {
@@ -263,7 +265,7 @@ pub fn minimal(org: &str, external_id: &str) -> Value {
         "threshold": 2,
         "revote_policy": "single",
         "storage_strategy": "calldata",
-        "verifier_set": [VERIFIER],
+        "verifier_set": [VERIFIER, VERIFIER_2],
         "attestations_required": 2,
         "target": "none",
     })

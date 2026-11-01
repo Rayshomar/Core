@@ -11,6 +11,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::AppState;
+use crate::elections::guards::{GuardContext, INSECURE_DEV, NO_CHAIN_LOWER_BOUND_SECS};
 use crate::elections::{self, Created, Election, ElectionBody};
 use crate::error::{ApiError, ApiJson, ApiPath, ErrorBody};
 
@@ -54,6 +55,22 @@ pub async fn create_organization(
     Ok(Json(Organization { organization_id }))
 }
 
+/// The context of the configuration guards: Core-API's operator address, without which the
+/// verifier set cannot be checked ([TD-03]: a 503), and the `none` target's bound, the only target
+/// past the staging refusals until #52.
+fn guard_context(state: &AppState) -> Result<GuardContext, ApiError> {
+    let signer = state
+        .secrets
+        .as_ref()
+        .and_then(|s| s.operator_signer.as_ref())
+        .ok_or_else(|| ApiError::ServiceUnavailable("no operator key is configured".into()))?;
+    Ok(GuardContext {
+        operator: signer.address(),
+        allow_single_attestation: INSECURE_DEV,
+        lower_bound_secs: NO_CHAIN_LOWER_BOUND_SECS,
+    })
+}
+
 /// Creates an election and its attempt 1 in `ready`.
 ///
 /// Defaults are **provisional**: `max_ballots_per_leaf` 10, `min_counted` 1, `dkg_round_secs`
@@ -61,6 +78,13 @@ pub async fn create_organization(
 /// false, `mapping_retention_days` 0. Unsupported values are refused with a 422 whose code names
 /// the issue that lifts the refusal: `ballot_type_pending_58`, `revote_policy_pending_61`,
 /// `registration_mode_pending_59`, `storage_strategy_pending_56`, `target_pending_52`.
+///
+/// Guards ([SM-01], [TD-02], [SM-19], [TD-03], [SM-16], [SM-38]), each a 422 `validation_failed`
+/// naming the field: `threshold` at least 2; `attestations_required` at least 2 (1 only with the
+/// `insecure-dev` backend); `verifier_set` at least `attestations_required` distinct, non-zero
+/// addresses, none of them Core-API's operator address in any letter case; each of the five
+/// durations above 10 seconds for `none` (**Proposed**). Without an operator key the request is a
+/// 503.
 #[utoipa::path(
     post,
     path = "/v1/elections",
@@ -73,16 +97,18 @@ pub async fn create_organization(
         (status = 401, description = "Missing or invalid token", body = ErrorBody),
         (status = 404, description = "No such organization", body = ErrorBody),
         (status = 409, description = "The organization already has an election with this external ID", body = ErrorBody),
-        (status = 422, description = "Invalid values or a staging refusal", body = ErrorBody)
+        (status = 422, description = "Invalid values, a guard or a staging refusal", body = ErrorBody),
+        (status = 503, description = "No operator key is configured", body = ErrorBody)
     )
 )]
 pub async fn create_election(
     State(state): State<AppState>,
     ApiJson(body): ApiJson<ElectionBody>,
 ) -> Result<(StatusCode, Json<Created>), ApiError> {
+    let ctx = guard_context(&state)?;
     Ok((
         StatusCode::CREATED,
-        Json(elections::create(&state.db, &body).await?),
+        Json(elections::create(&state.db, &body, &ctx).await?),
     ))
 }
 
@@ -108,7 +134,8 @@ pub async fn get_election(
 }
 
 /// Edits any configuration field while the current attempt is in `ready`; fields left out keep
-/// their value. `organization_id` and `external_id` cannot be changed.
+/// their value. `organization_id` and `external_id` cannot be changed. The merged configuration
+/// passes the guards of `POST /v1/elections`, or nothing changes.
 #[utoipa::path(
     patch,
     path = "/v1/elections/{election_id}",
@@ -122,7 +149,8 @@ pub async fn get_election(
         (status = 401, description = "Missing or invalid token", body = ErrorBody),
         (status = 404, description = "No such election", body = ErrorBody),
         (status = 409, description = "The current attempt is not in ready", body = ErrorBody),
-        (status = 422, description = "Invalid values, an immutable field or a staging refusal", body = ErrorBody)
+        (status = 422, description = "Invalid values, an immutable field, a guard or a staging refusal", body = ErrorBody),
+        (status = 503, description = "No operator key is configured", body = ErrorBody)
     )
 )]
 pub async fn edit_election(
@@ -130,5 +158,8 @@ pub async fn edit_election(
     ApiPath(id): ApiPath<ElectionId>,
     ApiJson(body): ApiJson<ElectionBody>,
 ) -> Result<Json<Election>, ApiError> {
-    Ok(Json(elections::edit(&state.db, id.into(), &body).await?))
+    let ctx = guard_context(&state)?;
+    Ok(Json(
+        elections::edit(&state.db, id.into(), &body, &ctx).await?,
+    ))
 }

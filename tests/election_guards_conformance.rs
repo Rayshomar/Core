@@ -95,14 +95,12 @@ fn assert_violations(c: &Config, ctx: &GuardContext, expected: &[Violation]) {
 
 /// The base configuration passes every guard.
 #[test]
-#[ignore = "pending #36"]
 fn a_valid_configuration_passes() {
     assert_eq!(check(&config(), &ctx()), Ok(()));
 }
 
 /// [SM-01] *t* 0 and 1 are refused, 2 is accepted.
 #[test]
-#[ignore = "pending #36"]
 fn threshold_is_at_least_two() {
     for t in [0, 1] {
         let mut c = config();
@@ -116,7 +114,6 @@ fn threshold_is_at_least_two() {
 
 /// [TD-02] [SM-19] *q* = 0 is refused, also where *q* = 1 is allowed.
 #[test]
-#[ignore = "pending #36"]
 fn zero_attestations_are_refused() {
     for allow in [false, true] {
         let mut c = config();
@@ -132,7 +129,6 @@ fn zero_attestations_are_refused() {
 /// [TD-02] [SM-19] *q* = 1 is accepted only with `allow_single_attestation` (the `insecure-dev`
 /// backend, ADR-0066).
 #[test]
-#[ignore = "pending #36"]
 fn one_attestation_only_with_insecure_dev() {
     let mut c = config();
     c.attestations_required = 1;
@@ -146,7 +142,6 @@ fn one_attestation_only_with_insecure_dev() {
 
 /// Proposed rule: the verifier set holds at least *q* distinct, non-zero addresses.
 #[test]
-#[ignore = "pending #36"]
 fn the_verifier_set_holds_q_distinct_addresses() {
     let mut c = config();
     verifiers(&mut c, &[VERIFIER]);
@@ -164,7 +159,6 @@ fn the_verifier_set_holds_q_distinct_addresses() {
 /// Proposed rule: a duplicate, also in another letter case, is refused by index, and does not
 /// count towards *q*.
 #[test]
-#[ignore = "pending #36"]
 fn duplicate_verifiers_are_refused() {
     let mut c = config();
     verifiers(&mut c, &[VERIFIER, VERIFIER_2, VERIFIER]);
@@ -185,7 +179,6 @@ fn duplicate_verifiers_are_refused() {
 
 /// Proposed rule: the zero address is refused by index and does not count towards *q*.
 #[test]
-#[ignore = "pending #36"]
 fn the_zero_address_is_refused() {
     let mut c = config();
     verifiers(&mut c, &[VERIFIER, VERIFIER_2, ZERO]);
@@ -202,7 +195,6 @@ fn the_zero_address_is_refused() {
 
 /// [TD-03] [SM-16] Core-API's operator address is never a verifier, lowercase or EIP-55.
 #[test]
-#[ignore = "pending #36"]
 fn the_operator_is_never_a_verifier() {
     for operator in [OPERATOR, OPERATOR_EIP55] {
         let mut c = config();
@@ -216,7 +208,6 @@ fn the_operator_is_never_a_verifier() {
 
 /// [SM-38] Each duration must exceed the lower bound: at the bound refused, bound + 1 accepted.
 #[test]
-#[ignore = "pending #36"]
 fn each_duration_exceeds_the_lower_bound() {
     for field in DURATIONS {
         for secs in [0, 1, BOUND as i32] {
@@ -232,7 +223,6 @@ fn each_duration_exceeds_the_lower_bound() {
 
 /// [SM-01] [TD-02] [TD-03] [SM-38] Every violation is listed, not only the first.
 #[test]
-#[ignore = "pending #36"]
 fn every_violation_is_listed() {
     let mut c = config();
     c.threshold = 1;
@@ -322,7 +312,6 @@ fn violations() -> Vec<(&'static str, Value)> {
 
 /// [SM-01] On create: *t* 0 and 1 are a 422 naming `threshold`, 2 is accepted.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #36"]
 async fn create_refuses_a_threshold_below_two(pool: PgPool) {
     let app = app_with_operator(pool).await;
     let org = organization(&app).await;
@@ -338,7 +327,6 @@ async fn create_refuses_a_threshold_below_two(pool: PgPool) {
 
 /// [TD-02] [SM-19] On create: *q* = 0 is a 422 naming `attestations_required`.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #36"]
 async fn create_refuses_zero_attestations(pool: PgPool) {
     let app = app_with_operator(pool).await;
     let org = organization(&app).await;
@@ -351,7 +339,6 @@ async fn create_refuses_zero_attestations(pool: PgPool) {
 /// `attestations_required`, on create and on edit.
 #[cfg(not(feature = "insecure-dev"))]
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #36"]
 async fn one_attestation_is_refused_in_the_default_build(pool: PgPool) {
     let app = app_with_operator(pool).await;
     let org = organization(&app).await;
@@ -371,7 +358,6 @@ async fn one_attestation_is_refused_in_the_default_build(pool: PgPool) {
 /// [TD-02] With the `insecure-dev` backend, *q* = 1 is accepted.
 #[cfg(feature = "insecure-dev")]
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #36"]
 async fn one_attestation_is_accepted_with_insecure_dev(pool: PgPool) {
     let app = app_with_operator(pool).await;
     let org = organization(&app).await;
@@ -384,7 +370,6 @@ async fn one_attestation_is_accepted_with_insecure_dev(pool: PgPool) {
 /// [TD-03] [SM-16] On create: too few verifiers, a duplicate, the zero address and the operator
 /// (lowercase and EIP-55) are each a 422 naming the field or entry, never echoing the address.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #36"]
 async fn create_refuses_a_bad_verifier_set(pool: PgPool) {
     let app = app_with_operator(pool).await;
     let org = organization(&app).await;
@@ -403,7 +388,6 @@ async fn create_refuses_a_bad_verifier_set(pool: PgPool) {
 /// [SM-38] On create: each duration at [`NO_CHAIN_LOWER_BOUND_SECS`] is a 422 naming it; one
 /// second more is accepted.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #36"]
 async fn create_refuses_a_duration_at_the_bound(pool: PgPool) {
     let app = app_with_operator(pool).await;
     let org = organization(&app).await;
@@ -422,7 +406,6 @@ async fn create_refuses_a_duration_at_the_bound(pool: PgPool) {
 /// configuration: each change that introduces a violation is a 422 naming it, and the stored
 /// election is unchanged.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #36"]
 async fn an_edit_that_introduces_a_violation_changes_nothing(pool: PgPool) {
     let app = app_with_operator(pool).await;
     let org = organization(&app).await;
@@ -443,7 +426,6 @@ async fn an_edit_that_introduces_a_violation_changes_nothing(pool: PgPool) {
 /// [TD-03] Without an operator key the verifier set cannot be checked: create and edit are a 503,
 /// and nothing is stored or changed.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #36"]
 async fn without_an_operator_key_elections_are_refused(pool: PgPool) {
     let with = app_with_operator(pool.clone()).await;
     let without = app(pool.clone());

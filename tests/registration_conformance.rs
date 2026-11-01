@@ -454,7 +454,6 @@ fn assert_expires_in(body: &Value, ttl: i64) {
 /// returned once with `expires_at` 7 days ahead; the DB holds only its 32-byte SHA-256, never the
 /// token.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #36"]
 async fn a_token_is_stored_only_as_its_hash(pool: PgPool) {
     let (app, e) = setup(&pool).await;
     let (status, body) = issue(&app, &e, "v1", "voter").await;
@@ -495,7 +494,6 @@ async fn a_token_is_stored_only_as_its_hash(pool: PgPool) {
 
 /// Proposed rule: `ttl_secs` is 1 to 30 days; the response's `expires_at` follows it.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #36"]
 async fn a_token_lives_at_most_thirty_days(pool: PgPool) {
     let (app, e) = setup(&pool).await;
     for ttl in [0, -1, MAX_TOKEN_TTL_SECS + 1] {
@@ -514,7 +512,6 @@ async fn a_token_lives_at_most_thirty_days(pool: PgPool) {
 /// Proposed rule: tokens are issued only while the attempt is in Ready and only for a
 /// participant without a credential (409; replacement is #59); an unknown participant is a 404.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #36"]
 async fn tokens_only_in_ready_for_unregistered_participants(pool: PgPool) {
     let (app, e) = setup(&pool).await;
     assert_eq!(
@@ -538,7 +535,6 @@ async fn tokens_only_in_ready_for_unregistered_participants(pool: PgPool) {
 /// a random token and a malformed one are one identical 401, on the context and the registration
 /// call alike.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #36"]
 async fn bad_tokens_are_one_identical_401(pool: PgPool) {
     let (app, e) = setup(&pool).await;
     let used = token(&app, &e, "v1", "voter").await;
@@ -581,7 +577,6 @@ async fn bad_tokens_are_one_identical_401(pool: PgPool) {
 /// Proposed rule: two concurrent registrations with one token: exactly one succeeds, and the
 /// participant holds its credential.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #36"]
 async fn one_token_registers_once_under_concurrency(pool: PgPool) {
     let (app, e) = setup(&pool).await;
     let t = token(&app, &e, "v1", "voter").await;
@@ -604,7 +599,6 @@ async fn one_token_registers_once_under_concurrency(pool: PgPool) {
 /// Proposed rule: the context call returns the fields of `reg_msg` for the current attempt
 /// without consuming the token, and needs no Bearer token.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #36"]
 async fn the_context_call_does_not_consume_the_token(pool: PgPool) {
     let (app, e) = setup(&pool).await;
     let t = token(&app, &e, "a1", "authority").await;
@@ -629,7 +623,6 @@ async fn the_context_call_does_not_consume_the_token(pool: PgPool) {
 /// Proposed rule: the token travels only in a JSON body, and a token registration names no
 /// election or external ID (400 for an unknown field, nothing stored).
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #36"]
 async fn the_token_travels_only_in_the_body(pool: PgPool) {
     let (app, e) = setup(&pool).await;
     let t = token(&app, &e, "v1", "voter").await;
@@ -668,7 +661,6 @@ async fn the_token_travels_only_in_the_body(pool: PgPool) {
 /// [EL-05] A valid PoP of each kind and form registers, through the Main API and with a token:
 /// stored with the credential, the PoP, `pop_attempt_no` and the channel.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #36"]
 async fn a_valid_pop_of_each_kind_registers(pool: PgPool) {
     let app = app_with_operator(pool.clone()).await;
     let keys = [
@@ -708,7 +700,6 @@ async fn a_valid_pop_of_each_kind_registers(pool: PgPool) {
 /// [EL-04] [SM-31] While attempt 2 is current, a PoP made for attempt 1 is a 422 on both paths
 /// and nothing is stored; a PoP for attempt 2 registers with `pop_attempt_no` 2.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #36"]
 async fn a_pop_for_an_earlier_attempt_is_refused(pool: PgPool) {
     let (app, e) = setup(&pool).await;
     second_attempt(&pool, &e).await;
@@ -732,7 +723,6 @@ async fn a_pop_for_an_earlier_attempt_is_refused(pool: PgPool) {
 /// [EL-05] A PoP over another external ID, another kind or another credential is a 422, and
 /// nothing is stored.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #36"]
 async fn a_pop_over_other_fields_is_refused(pool: PgPool) {
     let (app, e) = setup(&pool).await;
     let b = binding(&e, 1, "v1");
@@ -764,7 +754,6 @@ async fn a_pop_over_other_fields_is_refused(pool: PgPool) {
 /// [EL-05] An invalid PoP or credential is refused before anything is stored: the row and the
 /// token stay untouched, and the token still registers a valid PoP afterwards.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #36"]
 async fn an_invalid_pop_changes_nothing(pool: PgPool) {
     let (app, e) = setup(&pool).await;
     let t = token(&app, &e, "v1", "voter").await;
@@ -793,7 +782,6 @@ async fn an_invalid_pop_changes_nothing(pool: PgPool) {
 /// [EL-03] [SM-14] An authority's credential through the Main API is a 403 and nothing is
 /// stored; with a token it registers, kind 1 or 2.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #36"]
 async fn authorities_register_only_with_a_token(pool: PgPool) {
     let (app, e) = setup(&pool).await;
     for (id, key) in [("a1", Key::P256(40)), ("a2", Key::Secp256k1(41))] {
@@ -813,7 +801,6 @@ async fn authorities_register_only_with_a_token(pool: PgPool) {
 
 /// [EL-02] An authority's EOA (kind 3), even with a valid PoP, is a 422; the token stays unused.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #36"]
 async fn an_authority_eoa_is_refused(pool: PgPool) {
     let (app, e) = setup(&pool).await;
     let t = token(&app, &e, "a1", "authority").await;
@@ -827,7 +814,6 @@ async fn an_authority_eoa_is_refused(pool: PgPool) {
 /// either role and through either path, also under another kind with the same address; another
 /// election may register it.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #36"]
 async fn a_credential_registers_once_per_election(pool: PgPool) {
     let (app, e) = setup(&pool).await;
     assert_eq!(
@@ -883,7 +869,6 @@ async fn a_credential_registers_once_per_election(pool: PgPool) {
 /// D-07 of #36: a participant that already has a credential is a 409 on both paths, and the
 /// stored credential and the token are unchanged (replacement is #59).
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #36"]
 async fn a_second_registration_is_refused(pool: PgPool) {
     let (app, e) = setup(&pool).await;
     let t = token(&app, &e, "v1", "voter").await;
@@ -906,7 +891,6 @@ async fn a_second_registration_is_refused(pool: PgPool) {
 
 /// Eligibility §2 (state Ready): outside Ready both paths are a 409 and nothing is stored.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #36"]
 async fn registration_only_in_ready(pool: PgPool) {
     let (app, e) = setup(&pool).await;
     let t = token(&app, &e, "a1", "authority").await;
@@ -928,7 +912,6 @@ async fn registration_only_in_ready(pool: PgPool) {
 /// Proposed rule: the progress counts listed and registered voters and authorities, after each
 /// registration, refusal and removal.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #36"]
 async fn progress_counts_listed_and_registered(pool: PgPool) {
     let (app, e) = setup(&pool).await;
     assert_eq!(progress(&app, &e).await, counts((4, 0), (2, 0)));
@@ -990,7 +973,6 @@ fn init_logs() -> &'static Captured {
 /// error body, no log line at any level and no `Debug` output of the registration types holds
 /// either, nor the token Core-API issued.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #36"]
 async fn tokens_and_external_ids_stay_out_of_errors_logs_and_debug(pool: PgPool) {
     const EXT: &str = "SENTINELEXT-7f3a";
     let sentinel_token = hex0x(&[0x5e; 32]);

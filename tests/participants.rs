@@ -6,7 +6,7 @@ mod common;
 
 use axum::Router;
 use axum::http::StatusCode;
-use common::{api_election, app, fetch, send};
+use common::{api_election, app_with_operator, fetch, send};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -64,7 +64,7 @@ async fn count(pool: &PgPool) -> i64 {
 /// may be a voter and an authority; IDs with `/`, `?` and `%` work because they travel in bodies.
 #[sqlx::test(migrations = "db/migrations")]
 async fn add_then_list_round_trips(pool: PgPool) {
-    let app = app(pool);
+    let app = app_with_operator(pool).await;
     let e = api_election(&app, "e").await;
     let (status, body) = add(
         &app,
@@ -130,7 +130,7 @@ async fn add_then_list_round_trips(pool: PgPool) {
 /// The list shows the kind and time of a registered credential, and never its PoP.
 #[sqlx::test(migrations = "db/migrations")]
 async fn list_shows_the_credential_kind_but_never_the_pop(pool: PgPool) {
-    let app = app(pool.clone());
+    let app = app_with_operator(pool.clone()).await;
     let e = api_election(&app, "e").await;
     add(&app, &e, vec![voter("v1")]).await;
     sqlx::query(
@@ -153,7 +153,7 @@ async fn list_shows_the_credential_kind_but_never_the_pop(pool: PgPool) {
 /// role filter; a bad `limit`, `after` or `role` is a 400.
 #[sqlx::test(migrations = "db/migrations")]
 async fn list_paginates_by_keyset(pool: PgPool) {
-    let app = app(pool);
+    let app = app_with_operator(pool).await;
     let e = api_election(&app, "e").await;
     let batch: Vec<Value> = (0..7).map(|i| voter(&format!("v{i}"))).collect();
     add(&app, &e, batch).await;
@@ -219,7 +219,7 @@ async fn list_paginates_by_keyset(pool: PgPool) {
 /// on remove, and nothing is added.
 #[sqlx::test(migrations = "db/migrations")]
 async fn external_ids_follow_df_18(pool: PgPool) {
-    let app = app(pool.clone());
+    let app = app_with_operator(pool.clone()).await;
     let e = api_election(&app, "e").await;
     for bad in [
         String::new(),
@@ -249,7 +249,7 @@ async fn external_ids_follow_df_18(pool: PgPool) {
 /// Role, weight and batch size rules, every problem listed.
 #[sqlx::test(migrations = "db/migrations")]
 async fn roles_weights_and_batch_size(pool: PgPool) {
-    let app = app(pool.clone());
+    let app = app_with_operator(pool.clone()).await;
     let e = api_election(&app, "e").await;
     let (status, body) = add(
         &app,
@@ -287,7 +287,7 @@ async fn roles_weights_and_batch_size(pool: PgPool) {
 /// batch is refused; the message names no ID.
 #[sqlx::test(migrations = "db/migrations")]
 async fn duplicates_are_a_conflict_and_all_or_nothing(pool: PgPool) {
-    let app = app(pool.clone());
+    let app = app_with_operator(pool.clone()).await;
     let e = api_election(&app, "e").await;
     add(&app, &e, vec![voter("v1")]).await;
     for batch in [
@@ -310,7 +310,7 @@ async fn duplicates_are_a_conflict_and_all_or_nothing(pool: PgPool) {
 /// Remove deletes the participants and their registration tokens, all or none.
 #[sqlx::test(migrations = "db/migrations")]
 async fn remove_deletes_participants_and_tokens(pool: PgPool) {
-    let app = app(pool.clone());
+    let app = app_with_operator(pool.clone()).await;
     let e = api_election(&app, "e").await;
     add(&app, &e, vec![voter("v1"), voter("v2"), authority("v1")]).await;
     sqlx::query(
@@ -353,7 +353,7 @@ async fn remove_deletes_participants_and_tokens(pool: PgPool) {
 /// Add and remove are refused with 409 unless the current attempt is `ready`; list still works.
 #[sqlx::test(migrations = "db/migrations")]
 async fn add_and_remove_only_while_the_attempt_is_ready(pool: PgPool) {
-    let app = app(pool.clone());
+    let app = app_with_operator(pool.clone()).await;
     let e = api_election(&app, "e").await;
     add(&app, &e, vec![voter("v1")]).await;
     for state in [
@@ -386,7 +386,7 @@ async fn add_and_remove_only_while_the_attempt_is_ready(pool: PgPool) {
 /// An unknown or malformed election on add and remove.
 #[sqlx::test(migrations = "db/migrations")]
 async fn unknown_and_malformed_election_ids(pool: PgPool) {
-    let app = app(pool);
+    let app = app_with_operator(pool).await;
     let unknown = Uuid::now_v7().to_string();
     assert_eq!(
         add(&app, &unknown, vec![voter("v")]).await.0,

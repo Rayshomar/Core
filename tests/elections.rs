@@ -5,7 +5,7 @@ mod common;
 
 use axum::Router;
 use axum::http::StatusCode;
-use common::{VERIFIER, app, call, fetch, minimal, send};
+use common::{VERIFIER, VERIFIER_2, app_with_operator, call, fetch, minimal, send};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -49,7 +49,7 @@ fn assert_invalid(res: (StatusCode, Value), fields: &[&str], echoed: &[&str]) {
 /// Every endpoint of the Main API sub-router refuses a missing and a wrong token.
 #[sqlx::test(migrations = "db/migrations")]
 async fn every_endpoint_needs_the_bearer_token(pool: PgPool) {
-    let app = app(pool);
+    let app = app_with_operator(pool).await;
     let id = Uuid::now_v7();
     let endpoints = [
         ("POST", "/v1/organizations".to_owned()),
@@ -72,7 +72,7 @@ async fn every_endpoint_needs_the_bearer_token(pool: PgPool) {
 /// `organization_id`.
 #[sqlx::test(migrations = "db/migrations")]
 async fn organization_create_is_idempotent(pool: PgPool) {
-    let app = app(pool.clone());
+    let app = app_with_operator(pool.clone()).await;
     let first = organization(&app, "org/1?a%b").await;
     assert_eq!(organization(&app, "org/1?a%b").await, first);
     assert_ne!(organization(&app, "org-2").await, first);
@@ -87,7 +87,7 @@ async fn organization_create_is_idempotent(pool: PgPool) {
 /// organizations and elections; 1 and 128 printable bytes are accepted; no value is echoed.
 #[sqlx::test(migrations = "db/migrations")]
 async fn external_ids_follow_df_18(pool: PgPool) {
-    let app = app(pool);
+    let app = app_with_operator(pool).await;
     let org = organization(&app, "org").await;
     let bad = [
         String::new(),
@@ -129,7 +129,7 @@ async fn external_ids_follow_df_18(pool: PgPool) {
 /// read returns every field, including the defaults of the fields left out.
 #[sqlx::test(migrations = "db/migrations")]
 async fn create_then_read_round_trips_every_field(pool: PgPool) {
-    let app = app(pool.clone());
+    let app = app_with_operator(pool.clone()).await;
     let org = organization(&app, "org").await;
     let (status, created) = create(&app, minimal(&org, "e/1")).await;
     assert_eq!(status, CREATED, "{created}");
@@ -191,7 +191,7 @@ async fn create_then_read_round_trips_every_field(pool: PgPool) {
         ("mapping_retention_days", json!(30)),
         (
             "verifier_set",
-            json!(["0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", VERIFIER]),
+            json!(["0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", VERIFIER_2]),
         ),
     ] {
         f.insert(k.into(), v);
@@ -199,7 +199,7 @@ async fn create_then_read_round_trips_every_field(pool: PgPool) {
     let (_, created) = create(&app, full.clone()).await;
     let uri = format!("/v1/elections/{}", created["election_id"].as_str().unwrap());
     let (_, e) = fetch(&app, &uri).await;
-    full["verifier_set"] = json!([VERIFIER, VERIFIER]);
+    full["verifier_set"] = json!([VERIFIER, VERIFIER_2]);
     for (k, v) in full.as_object().unwrap() {
         assert_eq!(&e[k], v, "{k}");
     }
@@ -208,7 +208,7 @@ async fn create_then_read_round_trips_every_field(pool: PgPool) {
 /// Ids are UUID v7 (hyphenated lowercase) and the same external ID in two organizations is fine.
 #[sqlx::test(migrations = "db/migrations")]
 async fn ids_are_uuid_v7_and_external_ids_are_per_organization(pool: PgPool) {
-    let app = app(pool);
+    let app = app_with_operator(pool).await;
     let (a, b) = (organization(&app, "a").await, organization(&app, "b").await);
     for org in [&a, &b] {
         let (status, created) = create(&app, minimal(org, "same")).await;
@@ -225,7 +225,7 @@ async fn ids_are_uuid_v7_and_external_ids_are_per_organization(pool: PgPool) {
 /// organization is a 404; a refused create leaves nothing behind.
 #[sqlx::test(migrations = "db/migrations")]
 async fn duplicates_and_unknown_organizations(pool: PgPool) {
-    let app = app(pool.clone());
+    let app = app_with_operator(pool.clone()).await;
     let org = organization(&app, "org").await;
     assert_eq!(create(&app, minimal(&org, "e")).await.0, CREATED);
     let (status, body) = create(&app, minimal(&org, "e")).await;
@@ -246,7 +246,7 @@ async fn duplicates_and_unknown_organizations(pool: PgPool) {
 /// a 422 that names the field and echoes no value.
 #[sqlx::test(migrations = "db/migrations")]
 async fn byte_strings_and_uuids_follow_df_19(pool: PgPool) {
-    let app = app(pool);
+    let app = app_with_operator(pool).await;
     let org = organization(&app, "org").await;
     let upper = "0x5AAEB6053F3E94C9B9A09F33669435E7EF1BEAED";
     let bad_checksum = "0x5AAeb6053F3E94C9b9A09f33669435E7Ef1BeAed";
@@ -258,7 +258,7 @@ async fn byte_strings_and_uuids_follow_df_19(pool: PgPool) {
         assert_invalid(create(&app, body).await, &["verifier_set[1]"], &[bad]);
     }
     let mut body = minimal(&org, "e");
-    body["verifier_set"] = json!(["0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"]);
+    body["verifier_set"] = json!(["0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", VERIFIER_2]);
     assert_eq!(
         create(&app, body).await.0,
         CREATED,
@@ -283,7 +283,7 @@ async fn byte_strings_and_uuids_follow_df_19(pool: PgPool) {
 /// Every problem is listed in one 422, by field name.
 #[sqlx::test(migrations = "db/migrations")]
 async fn every_problem_is_listed(pool: PgPool) {
-    let app = app(pool);
+    let app = app_with_operator(pool).await;
     let org = organization(&app, "org").await;
     let mut body = minimal(&org, "bad id");
     body["start_at"] = json!(1_900_086_400);
@@ -351,7 +351,7 @@ async fn every_problem_is_listed(pool: PgPool) {
 /// unknown key and too many candidates are refused.
 #[sqlx::test(migrations = "db/migrations")]
 async fn ballot_params_go_through_the_ballot_type(pool: PgPool) {
-    let app = app(pool);
+    let app = app_with_operator(pool).await;
     let org = organization(&app, "org").await;
     for params in [
         json!({"candidates": 3, "allow_blank": true, "weighting": "scale"}),
@@ -369,7 +369,7 @@ async fn ballot_params_go_through_the_ballot_type(pool: PgPool) {
 /// D-07 of #36: each unsupported value is a 422 whose code names the issue that lifts it.
 #[sqlx::test(migrations = "db/migrations")]
 async fn staging_refusals_name_their_issue(pool: PgPool) {
-    let app = app(pool);
+    let app = app_with_operator(pool).await;
     let org = organization(&app, "org").await;
     let cases = [
         (
@@ -431,7 +431,7 @@ async fn staging_refusals_name_their_issue(pool: PgPool) {
 /// An unknown election is a 404 and a malformed ID a 400, on read and edit.
 #[sqlx::test(migrations = "db/migrations")]
 async fn unknown_and_malformed_election_ids(pool: PgPool) {
-    let app = app(pool);
+    let app = app_with_operator(pool).await;
     let unknown = format!("/v1/elections/{}", Uuid::now_v7());
     assert_eq!(fetch(&app, &unknown).await.0, StatusCode::NOT_FOUND);
     assert_eq!(
@@ -450,7 +450,7 @@ async fn unknown_and_malformed_election_ids(pool: PgPool) {
 /// out is kept; organization and external ID are immutable.
 #[sqlx::test(migrations = "db/migrations")]
 async fn edit_in_ready_round_trips_every_field(pool: PgPool) {
-    let app = app(pool);
+    let app = app_with_operator(pool).await;
     let org = organization(&app, "org").await;
     let (_, created) = create(&app, minimal(&org, "e")).await;
     let uri = format!("/v1/elections/{}", created["election_id"].as_str().unwrap());
@@ -463,7 +463,11 @@ async fn edit_in_ready_round_trips_every_field(pool: PgPool) {
         "end_at": 1_900_000_200,
         "threshold": 3,
         "storage_strategy": "storage",
-        "verifier_set": ["0x0000000000000000000000000000000000000001"],
+        "verifier_set": [
+            "0x0000000000000000000000000000000000000001",
+            "0x0000000000000000000000000000000000000002",
+            "0x0000000000000000000000000000000000000003"
+        ],
         "attestations_required": 3,
         "min_counted": 7,
         "max_ballots_per_leaf": 2,
@@ -530,7 +534,7 @@ async fn edit_in_ready_round_trips_every_field(pool: PgPool) {
 /// Edit is refused with 409 unless the current attempt is `ready`; the election is unchanged.
 #[sqlx::test(migrations = "db/migrations")]
 async fn edit_only_while_the_attempt_is_ready(pool: PgPool) {
-    let app = app(pool.clone());
+    let app = app_with_operator(pool.clone()).await;
     let org = organization(&app, "org").await;
     let (_, created) = create(&app, minimal(&org, "e")).await;
     let id = created["election_id"].as_str().unwrap();
@@ -570,7 +574,7 @@ async fn edit_only_while_the_attempt_is_ready(pool: PgPool) {
 /// defaults.
 #[sqlx::test(migrations = "db/migrations")]
 async fn swagger_lists_every_endpoint_with_bearer_and_the_defaults(pool: PgPool) {
-    let app = app(pool);
+    let app = app_with_operator(pool).await;
     let (status, doc) = call(&app, "GET", "/api-docs/openapi.json", None, None).await;
     assert_eq!(status, OK);
     for (path, method) in [

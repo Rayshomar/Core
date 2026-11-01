@@ -11,8 +11,8 @@
 //!   `ballot_type_pending_58`, `revote_policy_pending_61`, `registration_mode_pending_59`,
 //!   `storage_strategy_pending_56` and `target_pending_52`.
 //! - **Defaults** (provisional, the lengths for development): see [`defaults`].
-//! - The security guards on *t*, *q*, the verifier set and the deadlines are [`guards`], wired by
-//!   #140; until then only the column types and CHECKs are enforced.
+//! - The security guards on *t*, *q*, the verifier set and the deadlines are [`guards`], checked
+//!   on every create and edit after the checks above.
 
 pub mod guards;
 
@@ -31,6 +31,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::error::ApiError;
+use guards::GuardContext;
 
 /// Provisional defaults of the fields a request may leave out. The five durations are short
 /// development lengths, not the deadline schedule of BA-16.
@@ -92,23 +93,24 @@ pub struct ElectionBody {
     pub revote_policy: Option<String>,
     /// `calldata` or `storage`. `offchain` is refused until #56.
     pub storage_strategy: Option<String>,
-    /// Addresses of the tally verifiers: `0x` and lowercase hex, or EIP-55 ([DF-19]).
+    /// Addresses of the tally verifiers: `0x` and lowercase hex, or EIP-55 ([DF-19]); at least *q*
+    /// distinct, non-zero addresses, never Core-API's operator address ([TD-03], [SM-16]).
     pub verifier_set: Option<Vec<String>>,
-    /// *q*, the number of attestations; at least 1.
+    /// *q*, the number of attestations; at least 2, or 1 with the `insecure-dev` backend ([TD-02]).
     pub attestations_required: Option<i64>,
     /// Provisional default 1; at least 1.
     pub min_counted: Option<i64>,
     /// Provisional default 10; at least 1.
     pub max_ballots_per_leaf: Option<i64>,
-    /// Provisional default 600; above 0.
+    /// Provisional default 600; above 10 for `none` ([SM-38]).
     pub dkg_round_secs: Option<i64>,
-    /// Provisional default 3600; above 0.
+    /// Provisional default 3600; above 10 for `none` ([SM-38]).
     pub verification_window_secs: Option<i64>,
-    /// Provisional default 3600; above 0.
+    /// Provisional default 3600; above 10 for `none` ([SM-38]).
     pub attestation_window_secs: Option<i64>,
-    /// Provisional default 3600; above 0.
+    /// Provisional default 3600; above 10 for `none` ([SM-38]).
     pub decryption_window_secs: Option<i64>,
-    /// Provisional default 3600; above 0.
+    /// Provisional default 3600; above 10 for `none` ([SM-38]).
     pub result_window_secs: Option<i64>,
     /// Provisional default `interface_or_token`. `token_only` is refused until #59.
     pub registration_mode: Option<String>,
@@ -611,8 +613,13 @@ pub async fn create_organization(db: &PgPool, given: Option<&str>) -> Result<Uui
     .map_err(ApiError::internal)
 }
 
-/// Creates the election and its attempt 1 in `ready` in one transaction.
-pub async fn create(db: &PgPool, body: &ElectionBody) -> Result<Created, ApiError> {
+/// Creates the election and its attempt 1 in `ready` in one transaction, once the configuration
+/// passes the [`guards`] under `ctx` ([SM-01], [TD-02], [SM-19], [TD-03], [SM-16], [SM-38]).
+pub async fn create(
+    db: &PgPool,
+    body: &ElectionBody,
+    ctx: &GuardContext,
+) -> Result<Created, ApiError> {
     let mut p = Problems::default();
     let organization = match body.organization_id.as_deref().map(Uuid7::from_str) {
         Some(Ok(id)) => Uuid::from(id),
@@ -629,6 +636,7 @@ pub async fn create(db: &PgPool, body: &ElectionBody) -> Result<Created, ApiErro
     let config = Config::resolve(body, None, &mut p);
     p.finish()?;
     config.check_staging()?;
+    guards::enforce(&config, ctx)?;
 
     let (election_id, attempt_id) = (Uuid::now_v7(), Uuid::now_v7());
     let mut tx = db.begin().await.map_err(ApiError::internal)?;
@@ -687,9 +695,15 @@ pub async fn get(db: &PgPool, id: Uuid) -> Result<Election, ApiError> {
         .ok_or_else(|| ApiError::NotFound("no such election".into()))
 }
 
-/// Applies `body` to the election while its current attempt is `ready` (409 otherwise). The row
-/// stays locked until the commit, so the attempt cannot leave `ready` in between.
-pub async fn edit(db: &PgPool, id: Uuid, body: &ElectionBody) -> Result<Election, ApiError> {
+/// Applies `body` to the election while its current attempt is `ready` (409 otherwise), once the
+/// merged configuration passes the [`guards`] under `ctx`; a refused edit changes nothing. The
+/// row stays locked until the commit, so the attempt cannot leave `ready` in between.
+pub async fn edit(
+    db: &PgPool,
+    id: Uuid,
+    body: &ElectionBody,
+    ctx: &GuardContext,
+) -> Result<Election, ApiError> {
     if body.organization_id.is_some() || body.external_id.is_some() {
         let mut p = Problems::default();
         for (field, given) in [
@@ -718,6 +732,7 @@ pub async fn edit(db: &PgPool, id: Uuid, body: &ElectionBody) -> Result<Election
     let config = Config::resolve(body, Some(&current.config), &mut p);
     p.finish()?;
     config.check_staging()?;
+    guards::enforce(&config, ctx)?;
     bind_config(
         sqlx::query(UPDATE)
             .bind(id)

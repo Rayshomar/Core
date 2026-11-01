@@ -14,11 +14,13 @@
 //! - Each duration must **exceed** the target's lower bound: [`NO_CHAIN_LOWER_BOUND_SECS`] for
 //!   `none`. `evm` has no bound until #52, which refuses it until then.
 //!
-//! Not called by the handlers yet: #140 wires it.
+//! [`create`](super::create) and [`edit`](super::edit) call [`enforce`] after the format checks
+//! and the staging refusals, which keep `evm` out, so only `none`'s bound applies for now.
 
 use alloy_primitives::Address;
 
-use super::Config;
+use super::{Config, Problems};
+use crate::error::ApiError;
 
 /// Whether the `insecure-dev` key backend is built (the `insecure-dev` feature, which #39 wires to
 /// the backend); only then is *q* = 1 accepted ([TD-02]).
@@ -62,8 +64,97 @@ pub enum Violation {
     Duration(&'static str),
 }
 
+impl Violation {
+    /// The field the 422 names, and why; never a value of the request.
+    fn describe(&self, ctx: &GuardContext) -> (String, String) {
+        let (field, why): (String, &str) = match self {
+            Self::Threshold => ("threshold".into(), "must be at least 2"),
+            Self::AttestationsRequired => (
+                "attestations_required".into(),
+                if INSECURE_DEV {
+                    "must be at least 1"
+                } else {
+                    "must be at least 2 (1 only with the insecure-dev backend)"
+                },
+            ),
+            Self::TooFewVerifiers => (
+                "verifier_set".into(),
+                "must hold at least attestations_required distinct, non-zero addresses",
+            ),
+            Self::DuplicateVerifier(i) => {
+                (format!("verifier_set[{i}]"), "repeats an earlier address")
+            }
+            Self::ZeroVerifier(i) => (format!("verifier_set[{i}]"), "is the zero address"),
+            Self::OperatorIsVerifier(i) => (
+                format!("verifier_set[{i}]"),
+                "is Core-API's operator address, which never is a verifier",
+            ),
+            Self::Duration(field) => {
+                let why = format!("must exceed {} seconds", ctx.lower_bound_secs);
+                return ((*field).into(), why);
+            }
+        };
+        (field, why.into())
+    }
+}
+
 /// Every [`Violation`] of `config` under `ctx`, in field order; `Ok` if there is none.
+///
+/// Addresses are compared as bytes, so the letter case of an entry never matters. An entry that
+/// is not an address is left to the format check of [`Config::resolve`] and counts for nothing.
 pub fn check(config: &Config, ctx: &GuardContext) -> Result<(), Vec<Violation>> {
-    let _ = (config, ctx);
-    todo!("pending #36: the guards (#140)")
+    let mut out = Vec::new();
+    if config.threshold < 2 {
+        out.push(Violation::Threshold);
+    }
+    let q = config.attestations_required;
+    if q < 1 || (q == 1 && !ctx.allow_single_attestation) {
+        out.push(Violation::AttestationsRequired);
+    }
+
+    let mut seen: Vec<Address> = Vec::new();
+    let mut entries = Vec::new();
+    for (i, s) in config.verifier_set.iter().enumerate() {
+        let Ok(a) = s.parse::<Address>() else {
+            continue;
+        };
+        if a.is_zero() {
+            entries.push(Violation::ZeroVerifier(i));
+        } else if seen.contains(&a) {
+            entries.push(Violation::DuplicateVerifier(i));
+        } else {
+            if a == ctx.operator {
+                entries.push(Violation::OperatorIsVerifier(i));
+            }
+            seen.push(a);
+        }
+    }
+    if (seen.len() as i64) < i64::from(q) {
+        out.push(Violation::TooFewVerifiers);
+    }
+    out.extend(entries);
+
+    for (field, secs) in [
+        ("dkg_round_secs", config.dkg_round_secs),
+        ("verification_window_secs", config.verification_window_secs),
+        ("attestation_window_secs", config.attestation_window_secs),
+        ("decryption_window_secs", config.decryption_window_secs),
+        ("result_window_secs", config.result_window_secs),
+    ] {
+        if i64::from(secs) <= i64::from(ctx.lower_bound_secs) {
+            out.push(Violation::Duration(field));
+        }
+    }
+    if out.is_empty() { Ok(()) } else { Err(out) }
+}
+
+/// [`check`] as the handlers need it: the 422 `validation_failed` that lists every violation by
+/// field name.
+pub fn enforce(config: &Config, ctx: &GuardContext) -> Result<(), ApiError> {
+    let mut p = Problems::default();
+    for v in check(config, ctx).err().unwrap_or_default() {
+        let (field, why) = v.describe(ctx);
+        p.add(field, why);
+    }
+    p.finish()
 }
