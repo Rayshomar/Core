@@ -163,6 +163,37 @@ pub const TOKEN: &str = "tttttttttttttttttttttttttttttttt";
 
 /// The router over `db` with one Main API token, [`TOKEN`].
 pub fn app(db: PgPool) -> Router {
+    router(state(db))
+}
+
+/// The operator key of [`app_with_operator`]: secp256k1 private key 1.
+pub const OPERATOR_KEY: &str = "0x0000000000000000000000000000000000000000000000000000000000000001";
+/// The address of [`OPERATOR_KEY`], lowercase.
+pub const OPERATOR: &str = "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf";
+/// The address of [`OPERATOR_KEY`], EIP-55.
+pub const OPERATOR_EIP55: &str = "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf";
+/// The `CORE_INSTANCE_ID` of [`app`], as bytes.
+pub const CORE_INSTANCE_ID: [u8; 32] = [1; 32];
+
+/// [`app`] with the dev backend's secrets, [`OPERATOR_KEY`] as `OPERATOR_KEY_REF`.
+pub async fn app_with_operator(db: PgPool) -> Router {
+    use rayshomar_core::secrets::{BackendKind, DevBackend, SecretConfig, Secrets};
+    let backend = Arc::new(DevBackend::from_lookup(|name| {
+        (name == "OPERATOR_KEY").then(|| OPERATOR_KEY.to_owned())
+    }));
+    let config = SecretConfig {
+        backend: BackendKind::Dev,
+        operator_key_ref: Some("env:OPERATOR_KEY".parse().unwrap()),
+        kek_ref: None,
+    };
+    let secrets = Secrets::load(backend, config).await.unwrap();
+    let signer = secrets.operator_signer.as_ref().unwrap();
+    assert_eq!(format!("{:#x}", signer.address()), OPERATOR);
+    assert_eq!(signer.address().to_checksum(None), OPERATOR_EIP55);
+    router(state(db).with_secrets(secrets))
+}
+
+fn state(db: PgPool) -> AppState {
     let config = Config::from_lookup(|name| match name {
         "DATABASE_URL" => Some("postgresql://u:p@127.0.0.1:1/db".to_owned()),
         "CORE_INSTANCE_ID" => Some(format!("0x{}", "01".repeat(32))),
@@ -174,7 +205,7 @@ pub fn app(db: PgPool) -> Router {
         (name == "MAIN_API_TOKENS").then(|| format!("test:{TOKEN}"))
     })
     .unwrap();
-    router(AppState::new(db, Arc::new(config), main_api))
+    AppState::new(db, Arc::new(config), main_api)
 }
 
 /// Sends a request with the Bearer `token` (if any) and a JSON `body` (if any); returns the

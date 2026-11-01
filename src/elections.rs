@@ -11,8 +11,10 @@
 //!   `ballot_type_pending_58`, `revote_policy_pending_61`, `registration_mode_pending_59`,
 //!   `storage_strategy_pending_56` and `target_pending_52`.
 //! - **Defaults** (provisional, the lengths for development): see [`defaults`].
-//! - The security guards on *t*, *q*, the verifier set and the deadlines come with #140; here
-//!   only the column types and CHECKs are enforced.
+//! - The security guards on *t*, *q*, the verifier set and the deadlines are [`guards`], wired by
+//!   #140; until then only the column types and CHECKs are enforced.
+
+pub mod guards;
 
 use std::fmt::Display;
 use std::str::FromStr;

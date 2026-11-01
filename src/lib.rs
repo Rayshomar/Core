@@ -10,6 +10,7 @@ pub mod elections;
 pub mod error;
 pub mod http;
 pub mod logging;
+pub mod registration;
 pub mod registry;
 pub mod secrets;
 pub mod storage;
