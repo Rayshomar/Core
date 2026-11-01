@@ -11,11 +11,15 @@
 //!   [TD-03] cannot be checked.
 //! - *q* = 1 is accepted only when the `insecure-dev` key backend is built ([`INSECURE_DEV`],
 //!   ADR-0066); the handlers pass it as [`GuardContext::allow_single_attestation`].
+//! - The verifier set holds at most [`MAX_VERIFIERS`] entries; [`Config::resolve`] refuses a longer
+//!   one before it reads any entry.
 //! - Each duration must **exceed** the target's lower bound: [`NO_CHAIN_LOWER_BOUND_SECS`] for
 //!   `none`. `evm` has no bound until #52, which refuses it until then.
 //!
 //! [`create`](super::create) and [`edit`](super::edit) call [`enforce`] after the format checks
 //! and the staging refusals, which keep `evm` out, so only `none`'s bound applies for now.
+
+use std::collections::HashSet;
 
 use alloy_primitives::Address;
 
@@ -25,6 +29,10 @@ use crate::error::ApiError;
 /// Whether the `insecure-dev` key backend is built (the `insecure-dev` feature, which #39 wires to
 /// the backend); only then is *q* = 1 accepted ([TD-02]).
 pub const INSECURE_DEV: bool = cfg!(feature = "insecure-dev");
+
+/// **Proposed:** the most entries `verifier_set` may hold ([TD-03]). It bounds the work of a request
+/// and the verifier list that DKG round 0 (BA-21) and the BBSC receive.
+pub const MAX_VERIFIERS: usize = 64;
 
 /// **Proposed:** the lower bound of every duration of a no-chain (`none`) election, in seconds: a
 /// development forced-inclusion bound of 5 s plus a margin of 5 s. Each duration must exceed it.
@@ -112,7 +120,7 @@ pub fn check(config: &Config, ctx: &GuardContext) -> Result<(), Vec<Violation>> 
         out.push(Violation::AttestationsRequired);
     }
 
-    let mut seen: Vec<Address> = Vec::new();
+    let mut seen = HashSet::new();
     let mut entries = Vec::new();
     for (i, s) in config.verifier_set.iter().enumerate() {
         let Ok(a) = s.parse::<Address>() else {
@@ -120,13 +128,10 @@ pub fn check(config: &Config, ctx: &GuardContext) -> Result<(), Vec<Violation>> 
         };
         if a.is_zero() {
             entries.push(Violation::ZeroVerifier(i));
-        } else if seen.contains(&a) {
+        } else if !seen.insert(a) {
             entries.push(Violation::DuplicateVerifier(i));
-        } else {
-            if a == ctx.operator {
-                entries.push(Violation::OperatorIsVerifier(i));
-            }
-            seen.push(a);
+        } else if a == ctx.operator {
+            entries.push(Violation::OperatorIsVerifier(i));
         }
     }
     if (seen.len() as i64) < i64::from(q) {

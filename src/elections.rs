@@ -94,7 +94,8 @@ pub struct ElectionBody {
     /// `calldata` or `storage`. `offchain` is refused until #56.
     pub storage_strategy: Option<String>,
     /// Addresses of the tally verifiers: `0x` and lowercase hex, or EIP-55 ([DF-19]); at least *q*
-    /// distinct, non-zero addresses, never Core-API's operator address ([TD-03], [SM-16]).
+    /// distinct, non-zero addresses, never Core-API's operator address ([TD-03], [SM-16]); at most
+    /// 64 entries (**Proposed**, [`guards::MAX_VERIFIERS`]).
     pub verifier_set: Option<Vec<String>>,
     /// *q*, the number of attestations; at least 2, or 1 with the `insecure-dev` backend ([TD-02]).
     pub attestations_required: Option<i64>,
@@ -341,6 +342,10 @@ impl Config {
         let mut verifier_set = Vec::new();
         match body.verifier_set.as_ref().or(b.map(|c| &c.verifier_set)) {
             None => p.add("verifier_set", "required"),
+            Some(list) if list.len() > guards::MAX_VERIFIERS => p.add(
+                "verifier_set",
+                format!("must hold at most {} addresses", guards::MAX_VERIFIERS),
+            ),
             Some(list) => {
                 for (i, s) in list.iter().enumerate() {
                     match Address::from_strict_hex(s) {

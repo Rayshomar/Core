@@ -6,6 +6,7 @@ mod common;
 use axum::Router;
 use axum::http::StatusCode;
 use common::{VERIFIER, VERIFIER_2, app_with_operator, call, fetch, minimal, send};
+use rayshomar_core::elections::guards::MAX_VERIFIERS;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -529,6 +530,60 @@ async fn edit_in_ready_round_trips_every_field(pool: PgPool) {
         );
     }
     assert_eq!(fetch(&app, &uri).await.1, one);
+}
+
+/// `n` distinct, non-zero verifier addresses.
+fn verifiers(n: usize) -> Value {
+    (1..=n).map(|i| format!("0x{i:040x}")).collect()
+}
+
+/// The verifier set holds at most `MAX_VERIFIERS` entries (**Proposed**, [TD-03]): one more is a
+/// 422 naming `verifier_set` on a create (nothing stored) and on an edit (the row unchanged).
+#[sqlx::test(migrations = "db/migrations")]
+async fn the_verifier_set_is_capped(pool: PgPool) {
+    let app = app_with_operator(pool.clone()).await;
+    let org = organization(&app, "org").await;
+    let mut body = minimal(&org, "e");
+    body["verifier_set"] = verifiers(MAX_VERIFIERS + 1);
+    assert_invalid(create(&app, body.clone()).await, &["verifier_set"], &[]);
+    let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM election")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, 0);
+
+    body["verifier_set"] = verifiers(MAX_VERIFIERS);
+    let (status, created) = create(&app, body).await;
+    assert_eq!(status, CREATED, "{created}");
+
+    let uri = format!("/v1/elections/{}", created["election_id"].as_str().unwrap());
+    let (_, before) = fetch(&app, &uri).await;
+    let too_many = json!({"verifier_set": verifiers(MAX_VERIFIERS + 1)});
+    assert_invalid(
+        send(&app, "PATCH", &uri, too_many).await,
+        &["verifier_set"],
+        &[],
+    );
+    assert_eq!(fetch(&app, &uri).await.1, before);
+    let (status, edited) = send(
+        &app,
+        "PATCH",
+        &uri,
+        json!({"verifier_set": [VERIFIER, VERIFIER_2]}),
+    )
+    .await;
+    assert_eq!(status, OK, "{edited}");
+    let (status, edited) = send(
+        &app,
+        "PATCH",
+        &uri,
+        json!({"verifier_set": verifiers(MAX_VERIFIERS)}),
+    )
+    .await;
+    assert_eq!(
+        (status, &edited["verifier_set"]),
+        (OK, &verifiers(MAX_VERIFIERS))
+    );
 }
 
 /// Edit is refused with 409 unless the current attempt is `ready`; the election is unchanged.
