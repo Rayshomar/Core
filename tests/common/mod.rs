@@ -143,3 +143,145 @@ pub async fn try_participant(
     .await?;
     Ok(id)
 }
+
+// ---- the Main API router, for the HTTP tests ----
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use http_body_util::BodyExt;
+use rayshomar_core::auth::MainApiAuth;
+use rayshomar_core::config::Config;
+use rayshomar_core::http::{AppState, router};
+use serde_json::Value;
+use tower::ServiceExt;
+
+/// The Main API token of [`app`].
+pub const TOKEN: &str = "tttttttttttttttttttttttttttttttt";
+
+/// The router over `db` with one Main API token, [`TOKEN`].
+pub fn app(db: PgPool) -> Router {
+    router(state(db))
+}
+
+/// The operator key of [`app_with_operator`]: secp256k1 private key 1.
+pub const OPERATOR_KEY: &str = "0x0000000000000000000000000000000000000000000000000000000000000001";
+/// The address of [`OPERATOR_KEY`], lowercase.
+pub const OPERATOR: &str = "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf";
+/// The address of [`OPERATOR_KEY`], EIP-55.
+pub const OPERATOR_EIP55: &str = "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf";
+/// The `CORE_INSTANCE_ID` of [`app`], as bytes.
+pub const CORE_INSTANCE_ID: [u8; 32] = [1; 32];
+
+/// [`app`] with the dev backend's secrets, [`OPERATOR_KEY`] as `OPERATOR_KEY_REF`.
+pub async fn app_with_operator(db: PgPool) -> Router {
+    use rayshomar_core::secrets::{BackendKind, DevBackend, SecretConfig, Secrets};
+    let backend = Arc::new(DevBackend::from_lookup(|name| {
+        (name == "OPERATOR_KEY").then(|| OPERATOR_KEY.to_owned())
+    }));
+    let config = SecretConfig {
+        backend: BackendKind::Dev,
+        operator_key_ref: Some("env:OPERATOR_KEY".parse().unwrap()),
+        kek_ref: None,
+    };
+    let secrets = Secrets::load(backend, config).await.unwrap();
+    let signer = secrets.operator_signer.as_ref().unwrap();
+    assert_eq!(format!("{:#x}", signer.address()), OPERATOR);
+    assert_eq!(signer.address().to_checksum(None), OPERATOR_EIP55);
+    router(state(db).with_secrets(secrets))
+}
+
+fn state(db: PgPool) -> AppState {
+    let config = Config::from_lookup(|name| match name {
+        "DATABASE_URL" => Some("postgresql://u:p@127.0.0.1:1/db".to_owned()),
+        "CORE_INSTANCE_ID" => Some(format!("0x{}", "01".repeat(32))),
+        "BACKUP_RETENTION_DAYS" => Some("7".to_owned()),
+        _ => None,
+    })
+    .unwrap();
+    let main_api = MainApiAuth::from_lookup(|name| {
+        (name == "MAIN_API_TOKENS").then(|| format!("test:{TOKEN}"))
+    })
+    .unwrap();
+    AppState::new(db, Arc::new(config), main_api)
+}
+
+/// Sends a request with the Bearer `token` (if any) and a JSON `body` (if any); returns the
+/// status and the JSON response.
+pub async fn call(
+    app: &Router,
+    method: &str,
+    uri: &str,
+    token: Option<&str>,
+    body: Option<&Value>,
+) -> (StatusCode, Value) {
+    let mut req = Request::builder().method(method).uri(uri);
+    if let Some(token) = token {
+        req = req.header("authorization", format!("Bearer {token}"));
+    }
+    let body = match body {
+        Some(b) => {
+            req = req.header("content-type", "application/json");
+            Body::from(b.to_string())
+        }
+        None => Body::empty(),
+    };
+    let res = app.clone().oneshot(req.body(body).unwrap()).await.unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+/// [`call`] with the valid token and a JSON body.
+pub async fn send(app: &Router, method: &str, uri: &str, body: Value) -> (StatusCode, Value) {
+    call(app, method, uri, Some(TOKEN), Some(&body)).await
+}
+
+/// [`call`] with the valid token and no body.
+pub async fn fetch(app: &Router, uri: &str) -> (StatusCode, Value) {
+    call(app, "GET", uri, Some(TOKEN), None).await
+}
+
+/// A verifier address in the lowercase form.
+pub const VERIFIER: &str = "0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed";
+/// A second verifier address, so *q* = 2 passes the guards.
+pub const VERIFIER_2: &str = "0x00000000000000000000000000000000000000b2";
+
+/// A valid create body of `POST /v1/elections`: only the fields without a default.
+pub fn minimal(org: &str, external_id: &str) -> Value {
+    serde_json::json!({
+        "organization_id": org,
+        "external_id": external_id,
+        "name": "Board election",
+        "ballot_type": "single_choice/v1",
+        "ballot_params": {"candidates": 3, "allow_blank": true, "weighting": "none"},
+        "start_at": 1_900_000_000,
+        "end_at": 1_900_086_400,
+        "threshold": 2,
+        "revote_policy": "single",
+        "storage_strategy": "calldata",
+        "verifier_set": [VERIFIER, VERIFIER_2],
+        "attestations_required": 2,
+        "target": "none",
+    })
+}
+
+/// Creates an organization and an election through the API; returns the election's ID.
+pub async fn api_election(app: &Router, external_id: &str) -> String {
+    let (_, org) = send(
+        app,
+        "POST",
+        "/v1/organizations",
+        serde_json::json!({"external_id": external_id}),
+    )
+    .await;
+    let org = org["organization_id"].as_str().unwrap().to_owned();
+    let (status, created) = send(app, "POST", "/v1/elections", minimal(&org, external_id)).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    created["election_id"].as_str().unwrap().to_owned()
+}

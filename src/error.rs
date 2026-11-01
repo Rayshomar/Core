@@ -38,6 +38,16 @@ pub enum ApiError {
     /// 413: the request body is too large.
     #[error("payload too large")]
     PayloadTooLarge,
+    /// 422: well-formed JSON with values the endpoint refuses. `code` is `validation_failed`, or
+    /// the staging code of a feature that a later issue lifts (e.g. `target_pending_52`); the
+    /// message lists every problem by field name and never echoes a value.
+    #[error("unprocessable: {message}")]
+    Unprocessable {
+        /// The snake_case error code.
+        code: &'static str,
+        /// The problems, separated by `; `.
+        message: String,
+    },
     /// 503: a dependency is not available.
     #[error("service unavailable: {0}")]
     ServiceUnavailable(String),
@@ -78,6 +88,9 @@ impl ApiError {
                 "payload_too_large",
                 "payload too large".into(),
             ),
+            Self::Unprocessable { code, message } => {
+                (StatusCode::UNPROCESSABLE_ENTITY, code, message.clone())
+            }
             Self::ServiceUnavailable(m) => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "service_unavailable",
@@ -193,6 +206,15 @@ mod tests {
                 413,
                 "payload_too_large",
                 "payload too large",
+            ),
+            (
+                ApiError::Unprocessable {
+                    code: "validation_failed",
+                    message: "m".into(),
+                },
+                422,
+                "validation_failed",
+                "m",
             ),
             (
                 ApiError::ServiceUnavailable("m".into()),

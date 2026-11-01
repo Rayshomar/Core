@@ -51,7 +51,7 @@ dotenvy = "0.15.7"
 futures-util = { version = "0.3.32", default-features = false, features = ["alloc"] }
 k256 = { version = "0.13.4", default-features = false, features = ["ecdsa"] }
 # The board's payloads and the signature checks (no TFHE: default features off).
-protocol = { path = "protocol", default-features = false }
+protocol = { path = "protocol", default-features = false, features = ["client"] }
 serde ={ version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.10.9"
@@ -60,6 +60,7 @@ sqlx = {version = "0.9.0", features = [
     "tls-rustls",
     "postgres",
     "uuid",
+    "json",
     "macros"
 ] }
 subtle = "2.6.1"
@@ -73,7 +74,14 @@ utoipa-swagger-ui = { version = "10.0.1", features = ["axum"] }
 uuid = { version = "1.29.0", features = ["v7"] }
 zeroize = "1.8.2"
 
+[features]
+# The insecure-dev key backend (BA-06, D-10): q = 1 is accepted only with it ([TD-02]). Empty
+# until #39 wires it to the backend; never in release builds.
+insecure-dev = []
+
 [dev-dependencies]
+# The WebAuthn challenges of the registration conformance tests.
+base64 = "0.22.1"
 http-body-util = "0.1.5"
 # The parties' P-256 signatures in the board conformance tests.
 p256 = { version = "0.13.2", default-features = false, features = ["ecdsa"] }

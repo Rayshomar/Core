@@ -56,9 +56,9 @@ flowchart TB
 | Module | Responsibility |
 |---|---|
 | `http` 🚧 | axum router, request validation, error mapping, utoipa/Swagger at `/docs`; endpoints versioned under `/v1` ([ADR-0064](../docs/adr/0064-development-conventions-and-toolchain.md)) |
-| `auth` 🚧 | Main API Bearer tokens (built, §8); issuing and checking short-lived voter API keys ([ballot submission §2.3](../docs/protocols/ballot-submission.md#23-bundler-api-keys)); one-time registration tokens ([BA-18](../docs/adr/Base_Architecture.md#ba-18-registration-and-eligibility)) |
-| `elections` | Elections, attempts, configuration validation (*t ≥ 2*, ballot type, target), transition guards, audit trail |
-| `registry` | Participants by external ID, credential registration with PoP checks, freezing, Merkle tree and proofs ([eligibility](../docs/protocols/eligibility.md)) |
+| `auth` 🚧 | Main API Bearer tokens (built, §8); issuing and checking short-lived voter API keys ([ballot submission §2.3](../docs/protocols/ballot-submission.md#23-bundler-api-keys)); one-time registration tokens ([BA-18](../docs/adr/Base_Architecture.md#ba-18-registration-and-eligibility), built in the `registration` module, §8) |
+| `elections` 🚧 | Elections, attempts, configuration validation (*t ≥ 2*, ballot type, target), transition guards, audit trail. Built: organizations, creating, reading and editing (in Ready) a `single_choice/v1` election with its attempt 1, format and staging validation, and the guards on *t*, *q*, the verifier set and the durations ([SM-01], [TD-02], [TD-03], [SM-38]; rustdoc of `elections::guards`). Not yet: *t* ≤ *n* and the start guard, transitions (#37), the audit trail |
+| `registry` 🚧 | Participants by external ID, credential registration with PoP checks, freezing, Merkle tree and proofs ([eligibility](../docs/protocols/eligibility.md)). Built: adding, removing and listing voters and authorities in Ready; in the `registration` module, one-time tokens, credential registration with PoP through the Main API and with a token, and the registration progress ([EL-01]–[EL-05]). Not yet: replacement, `token_only` and statistics (#59), freezing, the tree and proofs |
 | `secrets` 🚧 | The secret backend interface shared by `keys` and `chain`: `SecretBackend` gives operator signers and KEKs, whichever store holds them; the `dev` backend (§8). Vault, cloud KMS and HSM adapters: #69 |
 | `keys` | DKG sessions as coordinator; running Core's own party; envelope-encrypted storage (KEK in a pluggable secret backend, [BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)) and destruction of Core's DSK share; EK/EvK/CRS references ([key generation](../docs/protocols/key-generation.md)) |
 | `crypto` | TFHE operations through the shared `protocol` crate: safe deserialization, proof verification, sanitization and tally, partial decryption (own share), `verify_partial`, `combine`, result decoding |
@@ -80,6 +80,26 @@ flowchart TB
 | Election data | Main API, verifiers, auditors | Cached on-chain data: configuration (including the permissioned-chain label), counts, verification progress, results, verification reports; the attempt archive ([BA-11](../docs/adr/Base_Architecture.md#ba-11-data-storage-and-availability)); in no-chain mode the board log with its signatures ([ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)); the effective mapping retention ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)) |
 | WASM | Main API | Module list, versions, digests, downloads |
 | Operations | Operators | `GET /v1/health` (the process is up) and `GET /v1/ready` (the DB and each configured secret answer) are built; metrics are 📐 |
+
+**Proposed** (until confirmed; rustdoc of `elections`, `registry`, `registration` and the Swagger descriptions hold the reference): the built endpoints of the Elections and Participants groups on the Main API:
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /v1/organizations` | Create by external ID; idempotent |
+| `POST /v1/elections`, `GET` and `PATCH /v1/elections/{election_id}` | Create with attempt 1 in `ready`; read with the current attempt's number and state; edit any configuration field while that attempt is `ready` (409 otherwise); organization and external ID are immutable |
+| `POST` and `GET /v1/elections/{election_id}/participants`, `POST …/participants/remove` | Batch add and batch remove (1 to 1,000, all or nothing, only in `ready`); keyset-paginated list. External IDs travel in JSON bodies, never in paths or query strings |
+| `POST /v1/elections/{election_id}/registration-tokens` | Issue a one-time registration token for a participant without a credential, in `ready` |
+| `POST /v1/elections/{election_id}/registrations` | Register a voter's credential with its PoP; an authority is a 403 ([EL-03]) |
+| `GET /v1/elections/{election_id}/registration-progress` | Listed and registered voters and authorities |
+
+Two endpoints sit outside the Main API, with no `bearer` scheme: the registration token in their JSON body is the credential ([BA-08](../docs/adr/Base_Architecture.md#ba-08-native-key-holder-agent)). `POST /v1/registration/context` returns the fields of `reg_msg` without consuming the token; `POST /v1/registration` registers the token's participant, voter or authority. Every bad token is one identical 401.
+
+- **Validation** is a 422 `validation_failed` that lists every problem by field name and echoes no value; external IDs follow [DF-18], byte strings, addresses and UUIDs [DF-19].
+- **Staging refusals** (each a 422 whose code names the issue that lifts it): a ballot type other than `single_choice/v1` (`ballot_type_pending_58`), `revote_policy` `last_counts` (`revote_policy_pending_61`), `registration_mode` `token_only` (`registration_mode_pending_59`), `storage_strategy` `offchain` (`storage_strategy_pending_56`), `target` `evm` (`target_pending_52`).
+- **Defaults** (provisional): `max_ballots_per_leaf` 10, `min_counted` 1, DKG round 10 minutes, the four other windows 1 hour, `registration_mode` `interface_or_token`, `report_invalid` false, `mapping_retention_days` 0.
+- **Weight:** authorities 0; voters 1 while the ballot type's weighting is `none`, otherwise at least 1.
+- **Guards** on every create and edit, over the merged configuration (a refused edit changes nothing): *t* ≥ 2 ([SM-01]); *q* ≥ 2, or 1 only with the `insecure-dev` backend ([TD-02]); at least *q* and at most 64 (`MAX_VERIFIERS`) distinct, non-zero verifier addresses, none of them Core-API's operator address, compared as bytes ([TD-03], [SM-16]); each duration above the target's bound, 10 seconds for `none` ([SM-38]). Without an operator key, create and edit are a 503.
+- **Registration** checks, in this order, in `ready` (409 otherwise): an authority's EOA is a 422 ([EL-02]); the credential's form (422); the PoP over `reg_msg` of the current attempt, before anything is stored (422, [EL-04], [EL-05]); a credential already registered in the election (409, [EL-01]); a participant that already has one (409, replacement is #59). A token is consumed only by a successful registration.
 
 Authentication: the Main API uses a Bearer token; its endpoints declare the `bearer` security scheme in the OpenAPI document. The bundler endpoint uses the voter's time-limited API key. Operations endpoints are restricted at the deployment level.
 
@@ -160,6 +180,15 @@ Secrets, plaintext keys and external IDs never appear in logs.
 
 > [!NOTE]
 > **Proposed** (built by #122/#123, not yet confirmed by the owner): the token format and limits, the `dev` key text format, the wrap format and the `kek_id` derivation above. Per-chain operator keys come with `CHAINS` (#53).
+
+**Registration tokens** 🚧 ([BA-18](../docs/adr/Base_Architecture.md#ba-18-registration-and-eligibility); reference: rustdoc of `registration`). The Main API issues one per participant without a credential, while the attempt is in `ready`.
+- Format: 32 bytes from the OS RNG, written `0x` and 64 lowercase hex digits, returned once. Only the SHA-256 of the 32 bytes is stored (`registration_token.token_hash`), and a token is looked up by it; the token text is zeroized after use and never appears in logs, errors or `Debug` output.
+- Expiry: `ttl_secs` is 1 second to 30 days, 7 days by default; an expired token is refused. Removing a participant deletes its tokens. Deleting expired rows is the Cleanup worker's (§6).
+- Single use: a registration holds the token row locked until its commit and sets `used_at` only when it succeeds, so a refused registration leaves the token usable and two concurrent ones register once.
+- An unknown, malformed, expired or used token, or one of a removed participant, is one identical `401`.
+
+> [!NOTE]
+> **Proposed** (built by #140, not yet confirmed by the owner): the token format, the lifetimes, the endpoints and status codes of §4, and the rules of the configuration guards (the 10-second bound of `none`, *q* distinct non-zero verifiers, the 503 without an operator key).
 
 **Backups.** DB backups never contain Core's DSK share ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)). Backups that contain the identity mapping are kept for at most the backup retention period *B*, so an election's effective mapping retention is `mapping_retention_days` + *B*. Core-API reports it to the Interface ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)). *B* is at most 30 days ([ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)).
 
