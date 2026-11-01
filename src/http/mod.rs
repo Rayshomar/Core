@@ -4,13 +4,15 @@
 //! reference documentation appears in Swagger UI at `/docs` (reference lives in code, BA-01).
 
 mod board;
+mod elections;
 mod ops;
+mod participants;
 mod trace;
 
 use std::sync::Arc;
 
 use axum::Router;
-use axum::routing::get;
+use axum::routing::{get, post};
 use sqlx::PgPool;
 use utoipa::openapi::security::{Http, HttpAuthScheme, SecurityScheme};
 use utoipa::{Modify, OpenApi};
@@ -73,11 +75,24 @@ impl Modify for BearerScheme {
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(ops::health, ops::ready, board::log),
+    paths(
+        ops::health,
+        ops::ready,
+        board::log,
+        elections::create_organization,
+        elections::create_election,
+        elections::get_election,
+        elections::edit_election,
+        participants::add,
+        participants::remove,
+        participants::list
+    ),
     components(schemas(ErrorBody)),
     modifiers(&BearerScheme),
     tags(
         (name = "Operations", description = "Health, readiness and metrics for operators"),
+        (name = "Elections", description = "Organizations and elections: create, read, and edit while the current attempt is in Ready"),
+        (name = "Participants", description = "Voters and authorities by external ID, while the current attempt is in Ready"),
         (name = "Election data", description = "Cached on-chain data and, in no-chain mode, the board log")
     ),
     info(
@@ -94,7 +109,22 @@ struct ApiDoc;
 pub fn router(state: AppState) -> Router {
     // Later tasks add the Main API endpoints here.
     let main_api = state.main_api.protect(
-        Router::<AppState>::new().route("/v1/attempts/{attempt_id}/board", get(board::log)),
+        Router::<AppState>::new()
+            .route("/v1/organizations", post(elections::create_organization))
+            .route("/v1/elections", post(elections::create_election))
+            .route(
+                "/v1/elections/{election_id}",
+                get(elections::get_election).patch(elections::edit_election),
+            )
+            .route(
+                "/v1/elections/{election_id}/participants",
+                get(participants::list).post(participants::add),
+            )
+            .route(
+                "/v1/elections/{election_id}/participants/remove",
+                post(participants::remove),
+            )
+            .route("/v1/attempts/{attempt_id}/board", get(board::log)),
     );
     let router = Router::new()
         .merge(SwaggerUi::new("/docs").url("/api-docs/openapi.json", ApiDoc::openapi()))

@@ -57,8 +57,8 @@ flowchart TB
 |---|---|
 | `http` 🚧 | axum router, request validation, error mapping, utoipa/Swagger at `/docs`; endpoints versioned under `/v1` ([ADR-0064](../docs/adr/0064-development-conventions-and-toolchain.md)) |
 | `auth` 🚧 | Main API Bearer tokens (built, §8); issuing and checking short-lived voter API keys ([ballot submission §2.3](../docs/protocols/ballot-submission.md#23-bundler-api-keys)); one-time registration tokens ([BA-18](../docs/adr/Base_Architecture.md#ba-18-registration-and-eligibility)) |
-| `elections` | Elections, attempts, configuration validation (*t ≥ 2*, ballot type, target), transition guards, audit trail |
-| `registry` | Participants by external ID, credential registration with PoP checks, freezing, Merkle tree and proofs ([eligibility](../docs/protocols/eligibility.md)) |
+| `elections` 🚧 | Elections, attempts, configuration validation (*t ≥ 2*, ballot type, target), transition guards, audit trail. Built: organizations, creating, reading and editing (in Ready) a `single_choice/v1` election with its attempt 1, format and staging validation. Not yet: the guards on *t*, *q*, the verifier set and the deadlines (#140), transitions (#37), the audit trail |
+| `registry` 🚧 | Participants by external ID, credential registration with PoP checks, freezing, Merkle tree and proofs ([eligibility](../docs/protocols/eligibility.md)). Built: adding, removing and listing voters and authorities in Ready. Not yet: registration tokens and credential registration (#140), freezing, the tree and proofs |
 | `secrets` 🚧 | The secret backend interface shared by `keys` and `chain`: `SecretBackend` gives operator signers and KEKs, whichever store holds them; the `dev` backend (§8). Vault, cloud KMS and HSM adapters: #69 |
 | `keys` | DKG sessions as coordinator; running Core's own party; envelope-encrypted storage (KEK in a pluggable secret backend, [BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)) and destruction of Core's DSK share; EK/EvK/CRS references ([key generation](../docs/protocols/key-generation.md)) |
 | `crypto` | TFHE operations through the shared `protocol` crate: safe deserialization, proof verification, sanitization and tally, partial decryption (own share), `verify_partial`, `combine`, result decoding |
@@ -80,6 +80,19 @@ flowchart TB
 | Election data | Main API, verifiers, auditors | Cached on-chain data: configuration (including the permissioned-chain label), counts, verification progress, results, verification reports; the attempt archive ([BA-11](../docs/adr/Base_Architecture.md#ba-11-data-storage-and-availability)); in no-chain mode the board log with its signatures ([ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)); the effective mapping retention ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)) |
 | WASM | Main API | Module list, versions, digests, downloads |
 | Operations | Operators | `GET /v1/health` (the process is up) and `GET /v1/ready` (the DB and each configured secret answer) are built; metrics are 📐 |
+
+**Proposed** (until confirmed; rustdoc of `elections`, `registry` and the Swagger descriptions hold the reference): the built endpoints of the Elections and Participants groups, all on the Main API:
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /v1/organizations` | Create by external ID; idempotent |
+| `POST /v1/elections`, `GET` and `PATCH /v1/elections/{election_id}` | Create with attempt 1 in `ready`; read with the current attempt's number and state; edit any configuration field while that attempt is `ready` (409 otherwise); organization and external ID are immutable |
+| `POST` and `GET /v1/elections/{election_id}/participants`, `POST …/participants/remove` | Batch add and batch remove (1 to 1,000, all or nothing, only in `ready`); keyset-paginated list. External IDs travel in JSON bodies, never in paths or query strings |
+
+- **Validation** is a 422 `validation_failed` that lists every problem by field name and echoes no value; external IDs follow [DF-18], byte strings, addresses and UUIDs [DF-19].
+- **Staging refusals** (each a 422 whose code names the issue that lifts it): a ballot type other than `single_choice/v1` (`ballot_type_pending_58`), `revote_policy` `last_counts` (`revote_policy_pending_61`), `registration_mode` `token_only` (`registration_mode_pending_59`), `storage_strategy` `offchain` (`storage_strategy_pending_56`), `target` `evm` (`target_pending_52`).
+- **Defaults** (provisional): `max_ballots_per_leaf` 10, `min_counted` 1, DKG round 10 minutes, the four other windows 1 hour, `registration_mode` `interface_or_token`, `report_invalid` false, `mapping_retention_days` 0.
+- **Weight:** authorities 0; voters 1 while the ballot type's weighting is `none`, otherwise at least 1.
 
 Authentication: the Main API uses a Bearer token; its endpoints declare the `bearer` security scheme in the OpenAPI document. The bundler endpoint uses the voter's time-limited API key. Operations endpoints are restricted at the deployment level.
 

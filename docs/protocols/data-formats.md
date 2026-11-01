@@ -140,7 +140,7 @@ Off-chain objects stay available beyond Core-API's own pinning ([BA-11](../adr/B
 
 ## 5. API and identifier conventions
 
-> **Status:** 🚧 Partly implemented: the identifier types, the external ID check ([DF-18]) and the strict text forms ([DF-19]) are in [`protocol::ids`](../../protocol/src/ids.rs). Remaining: the HTTP/JSON side, which is Core-API's.
+> **Status:** 🚧 Partly implemented: the identifier types, the external ID check ([DF-18]) and the strict text forms ([DF-19]) are in [`protocol::ids`](../../protocol/src/ids.rs). The HTTP/JSON side is built for the organization, election and participant endpoints of the Main API (`src/Design.md` §4: external IDs, verifier addresses and UUIDs are checked before they are stored); the other endpoints check theirs as they are built.
 
 - **JSON over HTTP** (Core-API). Large binary objects are transferred as `application/octet-stream` or referenced by URI, never embedded in JSON.
   - **[DF-19]** Hashes, public keys, signatures and other byte strings MUST be written as `0x` and lowercase hex. Addresses MUST be all lowercase, or mixed case with a valid EIP-55 checksum. UUIDs MUST be hyphenated lowercase. Core-API MUST reject every other form (uppercase hex, hex without `0x`, a wrong checksum, simple, `urn:uuid:` or braced UUIDs) before it compares or stores the value ([review M1-1-03](../reviews/2026-10-20-m1-1-encodings.md#m1-1-03-non-canonical-hex-and-uuid-text-is-accepted)).

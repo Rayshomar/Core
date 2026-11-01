@@ -6,9 +6,11 @@
 pub mod auth;
 pub mod bulletin;
 pub mod config;
+pub mod elections;
 pub mod error;
 pub mod http;
 pub mod logging;
+pub mod registry;
 pub mod secrets;
 pub mod storage;
 

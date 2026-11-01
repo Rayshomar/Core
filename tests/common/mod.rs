@@ -143,3 +143,112 @@ pub async fn try_participant(
     .await?;
     Ok(id)
 }
+
+// ---- the Main API router, for the HTTP tests ----
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use http_body_util::BodyExt;
+use rayshomar_core::auth::MainApiAuth;
+use rayshomar_core::config::Config;
+use rayshomar_core::http::{AppState, router};
+use serde_json::Value;
+use tower::ServiceExt;
+
+/// The Main API token of [`app`].
+pub const TOKEN: &str = "tttttttttttttttttttttttttttttttt";
+
+/// The router over `db` with one Main API token, [`TOKEN`].
+pub fn app(db: PgPool) -> Router {
+    let config = Config::from_lookup(|name| match name {
+        "DATABASE_URL" => Some("postgresql://u:p@127.0.0.1:1/db".to_owned()),
+        "CORE_INSTANCE_ID" => Some(format!("0x{}", "01".repeat(32))),
+        "BACKUP_RETENTION_DAYS" => Some("7".to_owned()),
+        _ => None,
+    })
+    .unwrap();
+    let main_api = MainApiAuth::from_lookup(|name| {
+        (name == "MAIN_API_TOKENS").then(|| format!("test:{TOKEN}"))
+    })
+    .unwrap();
+    router(AppState::new(db, Arc::new(config), main_api))
+}
+
+/// Sends a request with the Bearer `token` (if any) and a JSON `body` (if any); returns the
+/// status and the JSON response.
+pub async fn call(
+    app: &Router,
+    method: &str,
+    uri: &str,
+    token: Option<&str>,
+    body: Option<&Value>,
+) -> (StatusCode, Value) {
+    let mut req = Request::builder().method(method).uri(uri);
+    if let Some(token) = token {
+        req = req.header("authorization", format!("Bearer {token}"));
+    }
+    let body = match body {
+        Some(b) => {
+            req = req.header("content-type", "application/json");
+            Body::from(b.to_string())
+        }
+        None => Body::empty(),
+    };
+    let res = app.clone().oneshot(req.body(body).unwrap()).await.unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+/// [`call`] with the valid token and a JSON body.
+pub async fn send(app: &Router, method: &str, uri: &str, body: Value) -> (StatusCode, Value) {
+    call(app, method, uri, Some(TOKEN), Some(&body)).await
+}
+
+/// [`call`] with the valid token and no body.
+pub async fn fetch(app: &Router, uri: &str) -> (StatusCode, Value) {
+    call(app, "GET", uri, Some(TOKEN), None).await
+}
+
+/// A verifier address in the lowercase form.
+pub const VERIFIER: &str = "0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed";
+
+/// A valid create body of `POST /v1/elections`: only the fields without a default.
+pub fn minimal(org: &str, external_id: &str) -> Value {
+    serde_json::json!({
+        "organization_id": org,
+        "external_id": external_id,
+        "name": "Board election",
+        "ballot_type": "single_choice/v1",
+        "ballot_params": {"candidates": 3, "allow_blank": true, "weighting": "none"},
+        "start_at": 1_900_000_000,
+        "end_at": 1_900_086_400,
+        "threshold": 2,
+        "revote_policy": "single",
+        "storage_strategy": "calldata",
+        "verifier_set": [VERIFIER],
+        "attestations_required": 2,
+        "target": "none",
+    })
+}
+
+/// Creates an organization and an election through the API; returns the election's ID.
+pub async fn api_election(app: &Router, external_id: &str) -> String {
+    let (_, org) = send(
+        app,
+        "POST",
+        "/v1/organizations",
+        serde_json::json!({"external_id": external_id}),
+    )
+    .await;
+    let org = org["organization_id"].as_str().unwrap().to_owned();
+    let (status, created) = send(app, "POST", "/v1/elections", minimal(&org, external_id)).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    created["election_id"].as_str().unwrap().to_owned()
+}
