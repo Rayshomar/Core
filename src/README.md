@@ -21,6 +21,7 @@ How to build and run Core-API. **Design:** [Design.md](Design.md). **Endpoint re
 | `SECRET_BACKEND` | yes | `dev` (keys in variables or files, development only) until Vault/KMS adapters exist |
 | `OPERATOR_KEY_REF` | no (default: none) | `env:<VAR>` or `file:<path>` of the operator key (`0x` and 64 lowercase hex digits) |
 | `KEK_REF` | no (default: none) | `env:<VAR>` or `file:<path>` of the KEK of Core's share; same format |
+| `SCHEDULER_TICK_SECS` | no | Seconds between two scheduler ticks, 1 to 3600; default 5. The scheduler runs only with an operator key |
 | `RUST_LOG` | no | `tracing` filter; default `info` |
 | `LOG_FORMAT` | no | `json` (default) or `pretty` |
 

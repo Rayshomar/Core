@@ -84,8 +84,9 @@ const FIXED_LENGTH: [(&str, &str, usize); 34] = [
 ];
 
 /// `bytea` columns of variable length (credentials and signatures, ballot and call data, cached
-/// public keys).
-const VARIABLE_LENGTH: [(&str, &str); 9] = [
+/// public keys, the leaf list).
+const VARIABLE_LENGTH: [(&str, &str); 10] = [
+    ("election_attempt", "leaf_list"),
     ("participant", "credential"),
     ("participant", "pop"),
     ("participant", "replacement_auth"),

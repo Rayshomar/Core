@@ -1,6 +1,7 @@
 //! Participants in Ready (`src/Design.md` §3, §4, `db/Design.md` §4.5, eligibility §1): add,
-//! remove and list voters and authorities by opaque external ID. Credential registration, tokens
-//! and the eligibility tree come with #140 and #37.
+//! remove and list voters and authorities by opaque external ID. Credential registration and
+//! tokens are in [`crate::registration`]; the freeze at Starting, the tree and the proofs in
+//! [`freeze`].
 //!
 //! **Proposed** (until `src/Design.md` §4 states them):
 //! - A batch holds 1 to [`MAX_BATCH`] participants and is all-or-nothing. A `(external_id, role)`
@@ -13,6 +14,8 @@
 //! - **List:** keyset pagination on `participant_id` (UUID v7), `limit` 1 to [`MAX_PAGE`]
 //!   ([`DEFAULT_PAGE`] by default), `after` the last ID of the previous page, `next` null on the
 //!   last page. External IDs travel in JSON bodies, never in paths or query strings.
+
+pub mod freeze;
 
 use std::collections::HashSet;
 

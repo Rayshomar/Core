@@ -35,6 +35,15 @@ pub enum ApiError {
     /// 409: the request conflicts with the current state.
     #[error("conflict: {0}")]
     Conflict(String),
+    /// 409 with its own code: a transition the attempt's state or a guard refuses (e.g.
+    /// `not_ready`, `authorities_missing`); the message never carries an external ID.
+    #[error("refused: {message}")]
+    Refused {
+        /// The snake_case error code.
+        code: &'static str,
+        /// Why, for the caller.
+        message: String,
+    },
     /// 413: the request body is too large.
     #[error("payload too large")]
     PayloadTooLarge,
@@ -83,6 +92,7 @@ impl ApiError {
                 "method not allowed".into(),
             ),
             Self::Conflict(m) => (StatusCode::CONFLICT, "conflict", m.clone()),
+            Self::Refused { code, message } => (StatusCode::CONFLICT, code, message.clone()),
             Self::PayloadTooLarge => (
                 StatusCode::PAYLOAD_TOO_LARGE,
                 "payload_too_large",
@@ -201,6 +211,15 @@ mod tests {
                 "method not allowed",
             ),
             (ApiError::Conflict("m".into()), 409, "conflict", "m"),
+            (
+                ApiError::Refused {
+                    code: "not_ready",
+                    message: "m".into(),
+                },
+                409,
+                "not_ready",
+                "m",
+            ),
             (
                 ApiError::PayloadTooLarge,
                 413,

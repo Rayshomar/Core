@@ -1,0 +1,586 @@
+//! The attempt state machine (`src/Design.md` §5, overview §8, BA-15): one engine that runs every
+//! transition of an attempt, on the Interface's requests (start, stop, cancel) and for the DKG and
+//! the scheduler (unlock, abort, close at the end time, Finishing, fail).
+//!
+//! A transition checks the attempt's state and its guard, runs its board operation, changes
+//! `election_attempt.state` and appends a `state_transition` row.
+//!
+//! **Proposed** (#37, the owner confirms in the issue MR):
+//! - **Atomicity: board first, then the DB.** A transition holds the attempt row `FOR NO KEY
+//!   UPDATE` from its first read to its commit, so concurrent transitions of one attempt (and
+//!   registrations, which hold it `FOR SHARE`) serialize and the later one sees the new state: a
+//!   409. Not `FOR UPDATE`: the board's own append inserts a `board_entry` row that references the
+//!   attempt and so takes `FOR KEY SHARE` on it. The board operation runs after the guard and
+//!   before the DB writes; a refused one rolls the transaction back, so nothing is written. If the
+//!   commit fails after the board operation, the board is ahead of the DB until the
+//!   reconciliation below.
+//! - **Connections:** a transition holds its transaction's connection while a [`DbBoard`] takes a
+//!   second one from the same pool, so at most [`TRANSITIONS`] transitions (and
+//!   reconciliations) of the process run at once, half the pool: transitions alone never exhaust
+//!   it, and a transition waiting for its turn holds no connection. Other work blocked on a locked
+//!   attempt (a registration racing a start) still holds a connection while it waits.
+//! - **Reconciliation** before every transition and at start-up ([`Lifecycle::reconcile_all`]):
+//!   when the board's phase is past the attempt's state (`Locked` starting, `Open` in_progress,
+//!   `Closed` stopped, `Tallying` finishing, and the terminal phases), the attempt takes the
+//!   phase's state, with a `state_transition` row by actor `core` and reason `reconciled`. A board
+//!   before `initialize` says nothing, and the DB never moves back (P2: the board is the source
+//!   of truth).
+//! - **Audit:** actor `interface` with the request's ID (the `x-request-id` of the request logs),
+//!   `scheduler` or `core`; `reason` is `requested` for a cancel and the failure reason for
+//!   `failed`, which `election_attempt.failure_reason` holds too (`dkg_aborted` for an abort).
+//! - **Refusals** are 409s with a code: `not_ready` (start), `not_in_progress` (stop, close),
+//!   `cancel_not_allowed` (cancel from `stopped` on, BA-15 point 4), `not_starting` (unlock,
+//!   abort), `not_stopped` (Finishing), `fail_not_allowed` (fail before `stopped` or after a
+//!   terminal state), and the start guard's `authorities_missing` and `threshold_above_parties`.
+//!   Messages carry states and counts, never an external ID.
+//! - **The Starting step** (overview §8.3 steps 2–3): the start freezes the participants in its
+//!   own transaction, after the guard ([`crate::registry::freeze`]: the tree, the proofs, the leaf
+//!   list and *W*), so a refused freeze writes nothing. The board's `initialize` comes after the
+//!   commit, under the attempt's lock again, with the configuration read back from the frozen
+//!   attempt ([`crate::elections::configuration`], [DF-15]); then the start calls the
+//!   [`DkgHook`], which does nothing until #40, so the attempt waits in `starting`. Not inside the
+//!   start's transaction: a board initialized for a commit that then failed would hold a tree the
+//!   DB never froze.
+//! - **Resumed `initialize`:** an attempt in `starting` whose board is still uninitialized (the
+//!   start's `initialize` failed, or Core-API stopped in between) is initialized from the DB at
+//!   start-up ([`Lifecycle::reconcile_all`], which then calls the [`DkgHook`]) and by the next
+//!   transition that leaves `starting`, before its own board operation. The start answers its new
+//!   state even when its `initialize` failed; the failure is logged.
+
+use std::fmt;
+use std::sync::Arc;
+
+use alloy_primitives::{Address, B256};
+use protocol::encoding::BlobRef;
+use protocol::ids::AttemptId;
+use serde::Serialize;
+use sqlx::{PgConnection, PgPool};
+use tokio::sync::{Semaphore, SemaphorePermit};
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::bulletin::{BoardResult, BulletinBoard, DbBoard, Phase};
+use crate::elections::configuration;
+use crate::error::ApiError;
+use crate::registry::freeze::freeze;
+use crate::secrets::{BoxFuture, OperatorSigner};
+use crate::storage::MAX_CONNECTIONS;
+
+/// How many transitions and reconciliations of the process run at once (module docs): each
+/// takes up to two pool connections.
+pub const TRANSITIONS: usize = MAX_CONNECTIONS as usize / 2;
+
+static RUNNING: Semaphore = Semaphore::const_new(TRANSITIONS);
+
+/// A turn to run a transition, taken before its transaction's connection.
+async fn turn() -> Result<SemaphorePermit<'static>, ApiError> {
+    RUNNING.acquire().await.map_err(ApiError::internal)
+}
+
+/// The state of an attempt (`attempt_state`, overview §8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AttemptState {
+    /// Configuration and registration.
+    Ready,
+    /// Freeze, deployment and DKG.
+    Starting,
+    /// Voting.
+    InProgress,
+    /// Voting ended; pending ballots are verified.
+    Stopped,
+    /// Tally, attestations and decryption.
+    Finishing,
+    /// The result is on the board (terminal).
+    Finished,
+    /// Cancelled (terminal).
+    Cancelled,
+    /// Failed (terminal).
+    Failed,
+}
+
+impl AttemptState {
+    const ALL: [Self; 8] = [
+        Self::Ready,
+        Self::Starting,
+        Self::InProgress,
+        Self::Stopped,
+        Self::Finishing,
+        Self::Finished,
+        Self::Cancelled,
+        Self::Failed,
+    ];
+
+    /// The `attempt_state` value.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ready => "ready",
+            Self::Starting => "starting",
+            Self::InProgress => "in_progress",
+            Self::Stopped => "stopped",
+            Self::Finishing => "finishing",
+            Self::Finished => "finished",
+            Self::Cancelled => "cancelled",
+            Self::Failed => "failed",
+        }
+    }
+
+    fn parse(s: &str) -> Result<Self, ApiError> {
+        Self::ALL
+            .into_iter()
+            .find(|state| state.as_str() == s)
+            .ok_or_else(|| ApiError::internal(std::io::Error::other("unknown attempt state")))
+    }
+
+    /// The position in the life cycle; the terminal states share the last one.
+    fn rank(self) -> u8 {
+        match self {
+            Self::Ready => 0,
+            Self::Starting => 1,
+            Self::InProgress => 2,
+            Self::Stopped => 3,
+            Self::Finishing => 4,
+            Self::Finished | Self::Cancelled | Self::Failed => 5,
+        }
+    }
+
+    /// The state a board phase stands for (`contracts/Design.md` §2.2); none before `initialize`.
+    fn of_phase(phase: Phase) -> Option<Self> {
+        match phase {
+            Phase::Uninitialized => None,
+            Phase::Locked => Some(Self::Starting),
+            Phase::Open => Some(Self::InProgress),
+            Phase::Closed => Some(Self::Stopped),
+            Phase::Tallying => Some(Self::Finishing),
+            Phase::Finished => Some(Self::Finished),
+            Phase::Cancelled => Some(Self::Cancelled),
+            Phase::Failed => Some(Self::Failed),
+        }
+    }
+}
+
+impl fmt::Display for AttemptState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// A transition of an attempt and its board operation.
+#[derive(Clone, Debug)]
+pub enum Edge {
+    /// `ready → starting` on the Interface's request, once the start guard passes ([SM-25]).
+    Start,
+    /// `in_progress → stopped` before the end time, on the Interface's request (board `stop`).
+    Stop,
+    /// `ready`, `starting` or `in_progress → cancelled` (BA-15 point 4); board `cancel` once the
+    /// board is initialized.
+    Cancel,
+    /// `starting → in_progress` once the keys are published (board `unlock`).
+    Unlock,
+    /// `starting → failed` when the DKG cannot complete: board `abort` with reason `dkg_aborted`
+    /// and the blame output.
+    Abort {
+        /// The blame output.
+        blame: BlobRef,
+    },
+    /// `in_progress → stopped` at the end time (board `close`).
+    Close,
+    /// `stopped → finishing`; no board operation until the tally (#42).
+    Finish,
+    /// `stopped` or `finishing → failed` (board `fail`), for the conditions of BA-16 and BA-23.
+    Fail {
+        /// The failure reason, e.g. `verification_timeout`.
+        reason: String,
+    },
+}
+
+/// The reason of an abort.
+pub const DKG_ABORTED: &str = "dkg_aborted";
+
+impl Edge {
+    /// The states it leaves from, the state it enters and the code of its refusal.
+    fn rule(&self) -> (&'static [AttemptState], AttemptState, &'static str) {
+        use AttemptState as S;
+        match self {
+            Self::Start => (&[S::Ready], S::Starting, "not_ready"),
+            Self::Stop | Self::Close => (&[S::InProgress], S::Stopped, "not_in_progress"),
+            Self::Cancel => (
+                &[S::Ready, S::Starting, S::InProgress],
+                S::Cancelled,
+                "cancel_not_allowed",
+            ),
+            Self::Unlock => (&[S::Starting], S::InProgress, "not_starting"),
+            Self::Abort { .. } => (&[S::Starting], S::Failed, "not_starting"),
+            Self::Finish => (&[S::Stopped], S::Finishing, "not_stopped"),
+            Self::Fail { .. } => (&[S::Stopped, S::Finishing], S::Failed, "fail_not_allowed"),
+        }
+    }
+
+    /// The audit reason.
+    fn reason(&self) -> Option<&str> {
+        match self {
+            Self::Cancel => Some("requested"),
+            Self::Abort { .. } => Some(DKG_ABORTED),
+            Self::Fail { reason } => Some(reason),
+            _ => None,
+        }
+    }
+
+    /// Runs the board operation of the edge; `phase` is the board's phase before it.
+    async fn on_board(&self, board: &dyn BulletinBoard, phase: Phase) -> BoardResult<()> {
+        match self {
+            // The start's `initialize` comes after its commit (module docs).
+            Self::Start | Self::Finish => return Ok(()),
+            // Cancelled in `ready`, or in `starting` before `initialize`: no board yet.
+            Self::Cancel if phase == Phase::Uninitialized => return Ok(()),
+            Self::Cancel => board.cancel().await,
+            Self::Stop => board.stop().await,
+            Self::Close => board.close().await,
+            Self::Unlock => board.unlock().await,
+            Self::Abort { blame } => board.abort(DKG_ABORTED.into(), blame.clone()).await,
+            Self::Fail { reason } => board.fail(reason.clone()).await,
+        }
+        .map(drop)
+    }
+}
+
+/// Who asks for a transition (`state_transition.actor`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Actor {
+    /// The Interface, through the Main API.
+    Interface {
+        /// The request's ID, as the request logs carry it.
+        request_id: Uuid,
+    },
+    /// The scheduler, on a deadline.
+    Scheduler,
+    /// Core-API itself: the DKG, or a reconciliation with the board.
+    Core,
+}
+
+impl Actor {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Interface { .. } => "interface",
+            Self::Scheduler => "scheduler",
+            Self::Core => "core",
+        }
+    }
+
+    fn request_id(self) -> Option<String> {
+        match self {
+            Self::Interface { request_id } => Some(request_id.to_string()),
+            _ => None,
+        }
+    }
+}
+
+/// What a transition answers: the attempt's number and its new state.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, ToSchema)]
+pub struct Transitioned {
+    /// The attempt's number.
+    pub attempt_no: i32,
+    /// The attempt's state after the transition.
+    pub state: AttemptState,
+}
+
+/// What the start calls once the Starting step has initialized the board: the DKG (#40).
+pub trait DkgHook: Send + Sync + fmt::Debug {
+    /// The attempt is in `starting` and its board initialized; called again for an attempt whose
+    /// `initialize` was resumed.
+    fn started(&self, attempt: AttemptId) -> BoxFuture<'_, ()>;
+}
+
+/// The [`DkgHook`] until #40: does nothing, so the attempt waits in `starting`.
+#[derive(Debug)]
+pub struct NoDkg;
+
+impl DkgHook for NoDkg {
+    fn started(&self, _: AttemptId) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+}
+
+/// The board of an attempt.
+pub type Boards = Arc<dyn Fn(AttemptId) -> Arc<dyn BulletinBoard> + Send + Sync>;
+
+/// The transition engine.
+#[derive(Clone)]
+pub struct Lifecycle {
+    db: PgPool,
+    boards: Boards,
+    dkg: Arc<dyn DkgHook>,
+    /// Core-API's operator, `coreOperator` and party *n* of the configuration.
+    operator: Address,
+    /// The `core_instance_id` of `electionRef` ([DF-17]).
+    core_instance_id: B256,
+}
+
+/// The fields of the locked attempt a transition reads.
+struct Locked {
+    state: AttemptState,
+    attempt_no: i32,
+    election: Uuid,
+    threshold: i16,
+}
+
+impl Lifecycle {
+    /// The engine over `db`, with each attempt's board from `boards`, the DKG `dkg`, Core-API's
+    /// `operator` and its `core_instance_id`.
+    pub fn new(
+        db: PgPool,
+        boards: Boards,
+        dkg: Arc<dyn DkgHook>,
+        operator: Address,
+        core_instance_id: B256,
+    ) -> Self {
+        Self {
+            db,
+            boards,
+            dkg,
+            operator,
+            core_instance_id,
+        }
+    }
+
+    /// The engine of no-chain attempts: each attempt's [`DbBoard`], signed by `signer`, and
+    /// [`NoDkg`].
+    pub fn no_chain(db: PgPool, signer: Arc<dyn OperatorSigner>, core_instance_id: B256) -> Self {
+        let pool = db.clone();
+        let operator = signer.address();
+        let boards: Boards = Arc::new(move |attempt| {
+            Arc::new(DbBoard::new(pool.clone(), signer.clone(), attempt)) as Arc<dyn BulletinBoard>
+        });
+        Self::new(db, boards, Arc::new(NoDkg), operator, core_instance_id)
+    }
+
+    /// Runs `edge` on `attempt` for `actor` (module docs): 404 for no such attempt, a 409 with
+    /// the edge's code from any other state, the board's refusal as it maps to an [`ApiError`].
+    pub async fn run(
+        &self,
+        attempt: AttemptId,
+        edge: Edge,
+        actor: Actor,
+    ) -> Result<Transitioned, ApiError> {
+        let id = Uuid::from(attempt);
+        let turn = turn().await?;
+        let mut tx = self.db.begin().await.map_err(ApiError::internal)?;
+        let locked = lock(&mut tx, id).await?;
+        let board = (self.boards)(attempt);
+        let phase = board.phase().await?;
+        let state = reconcile(&mut tx, id, locked.state, phase).await?;
+
+        let (from, to, code) = edge.rule();
+        if !from.contains(&state) {
+            return Err(ApiError::Refused {
+                code,
+                message: format!("the attempt is in {state}"),
+            });
+        }
+        let phase = self.resume(&mut tx, id, state, phase, &*board).await?;
+        if let Edge::Start = edge {
+            start_guard(&mut tx, locked.election, locked.threshold).await?;
+            freeze(&mut tx, id).await?;
+        }
+        edge.on_board(&*board, phase).await?;
+        let failure = edge.reason().filter(|_| to == AttemptState::Failed);
+        record(&mut tx, id, state, to, actor, edge.reason(), failure).await?;
+        tx.commit().await.map_err(ApiError::internal)?;
+        // `reconcile` takes its own turn.
+        drop(turn);
+
+        if let Edge::Start = edge {
+            // `initialize`, then the DKG hook; resumed later if it fails (module docs).
+            if let Err(e) = self.reconcile(attempt).await {
+                tracing::warn!(%id, error = %e, "initialize after the start failed; it is resumed later");
+            }
+        }
+        Ok(Transitioned {
+            attempt_no: locked.attempt_no,
+            state: to,
+        })
+    }
+
+    /// Brings `attempt`'s state up to its board's phase, and initializes the board of an attempt
+    /// in `starting` that is still uninitialized, then calls the [`DkgHook`] (module docs);
+    /// returns whether it changed the attempt or its board.
+    pub async fn reconcile(&self, attempt: AttemptId) -> Result<bool, ApiError> {
+        let id = Uuid::from(attempt);
+        let turn = turn().await?;
+        let mut tx = self.db.begin().await.map_err(ApiError::internal)?;
+        let locked = lock(&mut tx, id).await?;
+        let board = (self.boards)(attempt);
+        let phase = board.phase().await?;
+        let state = reconcile(&mut tx, id, locked.state, phase).await?;
+        let initialized = self.resume(&mut tx, id, state, phase, &*board).await? != phase;
+        tx.commit().await.map_err(ApiError::internal)?;
+        drop(turn);
+        if initialized {
+            self.dkg.started(attempt).await;
+        }
+        Ok(state != locked.state || initialized)
+    }
+
+    /// Initializes the board of an attempt in `starting` whose board is still uninitialized, with
+    /// the configuration of the frozen attempt ([DF-15]); returns the board's phase after it.
+    async fn resume(
+        &self,
+        tx: &mut PgConnection,
+        attempt: Uuid,
+        state: AttemptState,
+        phase: Phase,
+        board: &dyn BulletinBoard,
+    ) -> Result<Phase, ApiError> {
+        if state != AttemptState::Starting || phase != Phase::Uninitialized {
+            return Ok(phase);
+        }
+        let (config, parties, t, eligibility) =
+            configuration::read(tx, attempt, self.operator, self.core_instance_id).await?;
+        board.initialize(config, parties, t, eligibility).await?;
+        Ok(Phase::Locked)
+    }
+
+    /// [`Lifecycle::reconcile`] for every attempt that is not in a terminal state, at start-up;
+    /// returns how many changed.
+    pub async fn reconcile_all(&self) -> Result<usize, ApiError> {
+        let ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM election_attempt
+             WHERE state NOT IN ('finished', 'cancelled', 'failed') ORDER BY id",
+        )
+        .fetch_all(&self.db)
+        .await
+        .map_err(ApiError::internal)?;
+        let mut changed = 0;
+        for id in ids {
+            let attempt = AttemptId::try_from(id).map_err(ApiError::internal)?;
+            changed += usize::from(self.reconcile(attempt).await?);
+        }
+        Ok(changed)
+    }
+}
+
+/// The current attempt of `election`; 404 for no such election.
+pub async fn current_attempt(db: &PgPool, election: Uuid) -> Result<AttemptId, ApiError> {
+    let id: Option<Option<Uuid>> =
+        sqlx::query_scalar("SELECT current_attempt_id FROM election WHERE id = $1")
+            .bind(election)
+            .fetch_optional(db)
+            .await
+            .map_err(ApiError::internal)?;
+    let id = id
+        .flatten()
+        .ok_or_else(|| ApiError::NotFound("no such election".into()))?;
+    AttemptId::try_from(id).map_err(ApiError::internal)
+}
+
+/// Locks the attempt row until the commit (module docs); 404 for no such attempt.
+async fn lock(tx: &mut PgConnection, attempt: Uuid) -> Result<Locked, ApiError> {
+    let row: Option<(String, i32, Uuid, i16)> = sqlx::query_as(
+        "SELECT a.state::text, a.attempt_no, e.id, e.threshold
+         FROM election_attempt a JOIN election e ON e.id = a.election_id
+         WHERE a.id = $1 FOR NO KEY UPDATE OF a",
+    )
+    .bind(attempt)
+    .fetch_optional(tx)
+    .await
+    .map_err(ApiError::internal)?;
+    let (state, attempt_no, election, threshold) =
+        row.ok_or_else(|| ApiError::NotFound("no such attempt".into()))?;
+    Ok(Locked {
+        state: AttemptState::parse(&state)?,
+        attempt_no,
+        election,
+        threshold,
+    })
+}
+
+/// Moves `state` up to what `phase` stands for, if the board is ahead (module docs).
+async fn reconcile(
+    tx: &mut PgConnection,
+    attempt: Uuid,
+    state: AttemptState,
+    phase: Phase,
+) -> Result<AttemptState, ApiError> {
+    match AttemptState::of_phase(phase) {
+        Some(on_board) if on_board.rank() > state.rank() => {
+            tracing::warn!(%attempt, from = %state, to = %on_board, "attempt reconciled with its board");
+            let reason = Some("reconciled");
+            record(tx, attempt, state, on_board, Actor::Core, reason, None).await?;
+            Ok(on_board)
+        }
+        _ => Ok(state),
+    }
+}
+
+/// The start guard (BA-19): every configured authority has a credential, else a 409
+/// `authorities_missing` with their number and never their external IDs ([SM-25]: Core-API never
+/// leaves an authority out on its own; exclusion with the Interface's confirmation is #60), and
+/// *t* is at most *n*, the authorities plus Core-API, else a 409 `threshold_above_parties`.
+async fn start_guard(
+    tx: &mut PgConnection,
+    election: Uuid,
+    threshold: i16,
+) -> Result<(), ApiError> {
+    let (authorities, missing): (i64, i64) = sqlx::query_as(
+        "SELECT count(*), count(*) FILTER (WHERE credential IS NULL) FROM participant
+         WHERE election_id = $1 AND role = 'authority'",
+    )
+    .bind(election)
+    .fetch_one(tx)
+    .await
+    .map_err(ApiError::internal)?;
+    if missing > 0 {
+        return Err(ApiError::Refused {
+            code: "authorities_missing",
+            message: format!("{missing} configured authorities have no credential"),
+        });
+    }
+    let parties = authorities + 1;
+    if i64::from(threshold) > parties {
+        return Err(ApiError::Refused {
+            code: "threshold_above_parties",
+            message: format!(
+                "t = {threshold} exceeds n = {parties}, the authorities plus Core-API"
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// Writes the new state, its `failure_reason` if any, and its `state_transition` row.
+async fn record(
+    tx: &mut PgConnection,
+    attempt: Uuid,
+    from: AttemptState,
+    to: AttemptState,
+    actor: Actor,
+    reason: Option<&str>,
+    failure: Option<&str>,
+) -> Result<(), ApiError> {
+    sqlx::query(
+        "UPDATE election_attempt
+         SET state = $2::text::attempt_state, failure_reason = coalesce($3, failure_reason),
+             state_changed_at = now(), updated_at = now()
+         WHERE id = $1",
+    )
+    .bind(attempt)
+    .bind(to.as_str())
+    .bind(failure)
+    .execute(&mut *tx)
+    .await
+    .map_err(ApiError::internal)?;
+    sqlx::query(
+        "INSERT INTO state_transition (attempt_id, from_state, to_state, actor, reason, request_id)
+         VALUES ($1, $2::text::attempt_state, $3::text::attempt_state, $4, $5, $6)",
+    )
+    .bind(attempt)
+    .bind(from.as_str())
+    .bind(to.as_str())
+    .bind(actor.name())
+    .bind(reason)
+    .bind(actor.request_id())
+    .execute(&mut *tx)
+    .await
+    .map_err(ApiError::internal)?;
+    Ok(())
+}

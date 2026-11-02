@@ -153,7 +153,7 @@ When the ballot came through Core-API's bundler endpoint, step 3 already ran bef
 
 **Order and deadline** ([BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap), [BA-16](../adr/Base_Architecture.md#ba-16-deadline-schedule)):
 - Under `last_counts`, Core verifies each leaf's ballots from newest to oldest. Once one is verified, the leaf's older pending ballots are marked `skipped` without verification, each with the newer verified ballot's index as witness.
-- **[BS-19]** Every ballot MUST have a final status within `verification_window_secs` after the end time.
+- **[BS-19]** Every ballot MUST have a final status within `verification_window_secs` after the end time. 🚧 Scheduler side: Core-API moves a stopped attempt to `Finishing` once no ballot is pending, and fails it with `verification_timeout` when one is still pending after the window ([`workers::scheduler`](../../src/workers/scheduler.rs)); the verifier is #41, the board's rule [BS-24] is #38.
 - **[BS-24]** If a ballot is still `pending` when the verification window ends, the BBSC MUST allow the operator's `fail()` from `Closed` with reason `verification_timeout` ([ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md)).
 
 **Re-verification.** Before attesting the tally, every verifier repeats steps 2–3 for every ballot that can affect the counted list, and does not rely on Core's flags ([BA-22](../adr/Base_Architecture.md#ba-22-tally-attestations)). Anyone else can do the same with the CLI.

@@ -75,7 +75,8 @@ pub async fn try_election(
              result_window_secs, report_invalid, mapping_retention_days,
              target, chain_id, deployer_id)
          VALUES (
-             $1, $2, $3, 'Test election', 'single_choice/v1', '{\"candidates\": 2}',
+             $1, $2, $3, 'Test election', 'single_choice/v1',
+             '{\"candidates\": 2, \"allow_blank\": false, \"weighting\": \"none\"}',
              now() + interval '1 day', now() + interval '2 days', $4, 'single', 'calldata', '[]',
              $5, $6, $7, 3600, 3600, 3600, 3600, 3600, false, 0,
              $8::text::deployment_target, $9, $10)",

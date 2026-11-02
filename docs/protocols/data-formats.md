@@ -128,6 +128,8 @@ For `calldata`, the bytes are located through the event that carries them (trans
 | Partial decryptions + proofs | Small to medium (backend-dependent) | any |
 | Result | Small | storage |
 
+**Eligibility leaf list (Proposed, #37).** The bytes are `abi.encode(LeafEntry[])` with `LeafEntry = (uint8 role, uint8 kind, bytes credential, uint64 weight)`, the fields of each leaf ([eligibility §3](eligibility.md#3-the-eligibility-tree-state-starting)), in `leaf_index` order, that is sorted by leaf ascending ([`protocol::merkle::encode_leaf_list`](../../protocol/src/merkle.rs); `decode_leaf_list` refuses any other bytes). Its BlobRef has the election's storage strategy, the keccak256 and size of the bytes and an empty `uri`. In no-chain mode Core-API stores the bytes when it freezes the participants and serves them at `GET /v1/attempts/{attempt_id}/leaf-list`; on an EVM board they travel in `initialize`'s calldata (#52).
+
 **[DF-05]** Every consumer MUST check `keccak256(bytes) == hash` before using fetched bytes.
 
 **[DF-06]** Before a step uses an off-chain object, its availability MUST be checked ([BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability)): a DKG message that cannot be fetched counts as missing for its round, keys that cannot be fetched block `unlock()`, and verifiers do not attest a tally or result whose inputs they cannot fetch.
