@@ -5,6 +5,7 @@
 
 mod board;
 mod elections;
+mod lifecycle;
 mod ops;
 mod participants;
 mod registration;
@@ -91,13 +92,19 @@ impl Modify for BearerScheme {
         registration::register,
         registration::progress,
         registration::token_context,
-        registration::register_with_token
+        registration::register_with_token,
+        lifecycle::start,
+        lifecycle::stop,
+        lifecycle::cancel,
+        lifecycle::eligibility_proof,
+        lifecycle::leaf_list
     ),
     components(schemas(ErrorBody)),
     modifiers(&BearerScheme),
     tags(
         (name = "Operations", description = "Health, readiness and metrics for operators"),
         (name = "Elections", description = "Organizations and elections: create, read, and edit while the current attempt is in Ready"),
+        (name = "Life cycle", description = "Start, stop and cancel the current attempt"),
         (name = "Participants", description = "Voters and authorities by external ID, while the current attempt is in Ready"),
         (name = "Election data", description = "Cached on-chain data and, in no-chain mode, the board log")
     ),
@@ -143,7 +150,21 @@ pub fn router(state: AppState) -> Router {
                 "/v1/elections/{election_id}/registration-progress",
                 get(registration::progress),
             )
-            .route("/v1/attempts/{attempt_id}/board", get(board::log)),
+            .route("/v1/elections/{election_id}/start", post(lifecycle::start))
+            .route("/v1/elections/{election_id}/stop", post(lifecycle::stop))
+            .route(
+                "/v1/elections/{election_id}/cancel",
+                post(lifecycle::cancel),
+            )
+            .route(
+                "/v1/elections/{election_id}/eligibility-proof",
+                post(lifecycle::eligibility_proof),
+            )
+            .route("/v1/attempts/{attempt_id}/board", get(board::log))
+            .route(
+                "/v1/attempts/{attempt_id}/leaf-list",
+                get(lifecycle::leaf_list),
+            ),
     );
     let router = Router::new()
         .merge(SwaggerUi::new("/docs").url("/api-docs/openapi.json", ApiDoc::openapi()))

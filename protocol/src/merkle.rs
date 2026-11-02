@@ -122,6 +122,45 @@ pub fn verify_proof(root: B256, leaf: B256, proof: &[B256]) -> bool {
         == root
 }
 
+#[allow(missing_docs)] // the documentation is the struct's and the field comments
+mod sol_types {
+    alloy_sol_types::sol! {
+        /// One entry of the published leaf list (eligibility §3): the fields of a [`leaf`].
+        ///
+        /// **Proposed** (#37, the owner confirms in the issue MR): the leaf list is
+        /// `abi.encode(LeafEntry[])` in `leaf_index` order, that is sorted by [`leaf`] ascending;
+        /// its BlobRef has the election's storage strategy, `hash` the keccak256 of the bytes,
+        /// their `size` and an empty `uri`.
+        #[derive(Debug, Default, PartialEq, Eq, Hash)]
+        struct LeafEntry {
+            /// A [`Role`] code.
+            uint8 role;
+            /// A credential kind code (eligibility §1).
+            uint8 kind;
+            /// The stored credential value.
+            bytes credential;
+            /// Voter weight; 0 for authorities.
+            uint64 weight;
+        }
+    }
+}
+pub use sol_types::LeafEntry;
+
+/// The leaf-list bytes `abi.encode(LeafEntry[])` of `entries`, given in `leaf_index` order
+/// (**Proposed**, [`LeafEntry`]).
+pub fn encode_leaf_list(entries: &[LeafEntry]) -> Vec<u8> {
+    let _ = entries;
+    todo!("pending #37: the leaf-list encoding")
+}
+
+/// Reads leaf-list bytes: exactly the canonical `abi.encode(LeafEntry[])` of entries with known
+/// role and kind codes, sorted by leaf ascending ([`Error::InvalidLeafList`] otherwise). The
+/// caller checks the bytes against their BlobRef first ([DF-05]).
+pub fn decode_leaf_list(bytes: &[u8]) -> Result<Vec<LeafEntry>, Error> {
+    let _ = bytes;
+    todo!("pending #37: the leaf-list decoding")
+}
+
 /// A participant's proof of eligibility (`wasm/Design.md` §3): their leaf's fields, the leaf and
 /// its Merkle proof.
 #[derive(Clone, Debug, PartialEq, Eq)]
