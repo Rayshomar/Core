@@ -14,6 +14,10 @@ const DEFAULT_BIND_ADDR: &str = "0.0.0.0:4591";
 const DEFAULT_RUST_LOG: &str = "info";
 /// `BACKUP_RETENTION_DAYS` is at most this (ADR-0068).
 const MAX_BACKUP_RETENTION_DAYS: i64 = 30;
+/// Default `SCHEDULER_TICK_SECS`.
+const DEFAULT_SCHEDULER_TICK_SECS: u64 = 5;
+/// `SCHEDULER_TICK_SECS` is at most this (**Proposed**).
+const MAX_SCHEDULER_TICK_SECS: u64 = 3600;
 
 /// Output format of the logs (`LOG_FORMAT`, Proposed).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +40,8 @@ pub struct Config {
     pub core_instance_id: String,
     /// How long DB backups are kept, 0 to 30 days (`BACKUP_RETENTION_DAYS`).
     pub backup_retention_days: u8,
+    /// Seconds between two scheduler ticks, 1 to 3600, default 5 (`SCHEDULER_TICK_SECS`).
+    pub scheduler_tick_secs: u64,
     /// `tracing` filter directives (`RUST_LOG`).
     pub rust_log: String,
     /// Log output format (`LOG_FORMAT`).
@@ -106,6 +112,17 @@ impl Config {
             },
         };
 
+        let scheduler_tick_secs = match lookup("SCHEDULER_TICK_SECS") {
+            None => DEFAULT_SCHEDULER_TICK_SECS,
+            Some(secs) => match secs.parse::<u64>() {
+                Ok(s) if (1..=MAX_SCHEDULER_TICK_SECS).contains(&s) => s,
+                _ => {
+                    report("SCHEDULER_TICK_SECS", "must be an integer from 1 to 3600");
+                    DEFAULT_SCHEDULER_TICK_SECS
+                }
+            },
+        };
+
         let rust_log = lookup("RUST_LOG").unwrap_or_else(|| DEFAULT_RUST_LOG.to_owned());
         if EnvFilter::try_new(&rust_log).is_err() {
             report("RUST_LOG", "is not a valid tracing filter");
@@ -129,6 +146,7 @@ impl Config {
             bind_addr,
             core_instance_id,
             backup_retention_days,
+            scheduler_tick_secs,
             rust_log,
             log_format,
         })
@@ -148,6 +166,7 @@ impl fmt::Debug for Config {
             .field("bind_addr", &self.bind_addr)
             .field("core_instance_id", &self.core_instance_id)
             .field("backup_retention_days", &self.backup_retention_days)
+            .field("scheduler_tick_secs", &self.scheduler_tick_secs)
             .field("rust_log", &self.rust_log)
             .field("log_format", &self.log_format)
             .finish()
@@ -239,6 +258,7 @@ mod tests {
         assert_eq!(c.rust_log, "info");
         assert_eq!(c.log_format, LogFormat::Json);
         assert_eq!(c.backup_retention_days, 7);
+        assert_eq!(c.scheduler_tick_secs, 5);
         assert_eq!(c.core_instance_id, ID);
         assert_eq!(c.database_url(), URL);
     }
@@ -291,6 +311,19 @@ mod tests {
                 .backup_retention_days,
             30
         );
+    }
+
+    #[test]
+    fn scheduler_tick_secs_is_1_to_3600() {
+        for bad in ["0", "3601", "-1", "abc", ""] {
+            let p = problems(&[("SCHEDULER_TICK_SECS", bad)]);
+            assert!(p[0].starts_with("SCHEDULER_TICK_SECS:"), "{bad}: {p:?}");
+        }
+        for good in [1, 3600] {
+            let secs = good.to_string();
+            let c = load(&[("SCHEDULER_TICK_SECS", secs.as_str())]).unwrap();
+            assert_eq!(c.scheduler_tick_secs, good);
+        }
     }
 
     #[test]

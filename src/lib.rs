@@ -14,18 +14,23 @@ pub mod registration;
 pub mod registry;
 pub mod secrets;
 pub mod storage;
+pub mod workers;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use auth::MainApiAuth;
 use config::Config;
 use http::AppState;
 use secrets::{SecretConfig, Secrets};
 use tokio::net::TcpListener;
+use tokio::sync::watch;
+use workers::scheduler::{NoTally, Scheduler, system_clock};
 
 /// Loads the configured secrets (failing on an invalid one), connects to the database, applies
-/// the migrations if `RUN_MIGRATIONS` asks for it, and serves until SIGTERM or Ctrl-C, finishing
-/// the requests in flight. SIGHUP reloads the Main API tokens.
+/// the migrations if `RUN_MIGRATIONS` asks for it, starts the scheduler (with an operator key,
+/// every `SCHEDULER_TICK_SECS`), and serves until SIGTERM or Ctrl-C, finishing the requests in
+/// flight and the scheduler's tick. SIGHUP reloads the Main API tokens.
 pub async fn run(
     config: Config,
     main_api: MainApiAuth,
@@ -46,8 +51,11 @@ pub async fn run(
         tracing::info!("RUN_MIGRATIONS is not true: skipping migrations");
     }
 
-    // The boards are signed with the operator key: without it no board was written. This also
-    // initializes the boards of attempts left in `starting` before their `initialize`.
+    // The boards are signed with the operator key: without it no board was written and the
+    // scheduler cannot run a transition. This also initializes the boards of attempts left in
+    // `starting` before their `initialize`.
+    let (stop_scheduler, stopped) = watch::channel(false);
+    let mut scheduler = None;
     if let Some(signer) = &secrets.operator_signer {
         let core_instance_id = config.core_instance_id.parse()?;
         let lifecycle = elections::transitions::Lifecycle::no_chain(
@@ -57,6 +65,12 @@ pub async fn run(
         );
         let reconciled = lifecycle.reconcile_all().await?;
         tracing::info!(reconciled, "attempts reconciled with their boards");
+        let worker = Scheduler::new(db.clone(), lifecycle, system_clock(), Arc::new(NoTally));
+        let every = Duration::from_secs(config.scheduler_tick_secs);
+        scheduler = Some(tokio::spawn(worker.run(every, stopped)));
+        tracing::info!(tick_secs = config.scheduler_tick_secs, "scheduler started");
+    } else {
+        tracing::warn!("no operator key: the scheduler does not run");
     }
 
     let listener = TcpListener::bind(config.bind_addr).await?;
@@ -67,6 +81,11 @@ pub async fn run(
         .with_graceful_shutdown(shutdown_signal())
         .await?;
 
+    // The tick in progress finishes before the pool closes.
+    let _ = stop_scheduler.send(true);
+    if let Some(scheduler) = scheduler {
+        let _ = scheduler.await;
+    }
     db.close().await;
     tracing::info!("stopped");
     Ok(())

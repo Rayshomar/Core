@@ -193,6 +193,11 @@ pub struct Election {
     pub attempt_no: i32,
     /// The current attempt's state; `ready` on create.
     pub state: String,
+    /// While the current attempt is in `ready` past its start time, the number of configured
+    /// authorities without a credential, which hold the scheduled start back ([EL-17]); absent
+    /// otherwise, and once they have registered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing_authorities: Option<i64>,
     /// The configuration.
     #[sqlx(flatten)]
     #[serde(flatten)]
@@ -533,6 +538,10 @@ macro_rules! select {
         concat!(
             "SELECT e.id AS election_id, e.organization_id, e.external_id,
         a.id AS attempt_id, a.attempt_no, a.state::text AS state,
+        CASE WHEN a.state = 'ready' AND e.start_at <= now() THEN NULLIF((
+            SELECT count(*) FROM participant p
+            WHERE p.election_id = e.id AND p.role = 'authority' AND p.credential IS NULL
+        ), 0) END AS missing_authorities,
         e.name, e.ballot_type, e.ballot_params,
         EXTRACT(EPOCH FROM e.start_at)::bigint AS start_at,
         EXTRACT(EPOCH FROM e.end_at)::bigint AS end_at,

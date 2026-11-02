@@ -1,0 +1,299 @@
+//! The Scheduler worker (`src/Design.md` §6): the time-driven transitions of each election's
+//! current attempt, run through [`Lifecycle::run`] with actor `scheduler`.
+//!
+//! Each tick re-reads the DB and asks for at most one transition per attempt, so it is
+//! restart-safe; two instances or a repeated tick never apply one twice, because the engine locks
+//! the attempt and checks its state (a lost race is a refusal, logged at debug level). Time comes
+//! from one injectable [`Clock`]; every deadline is computed from the durations of the election's
+//! configuration, which cannot change once the attempt has left `ready`, and acted on only once
+//! it has passed, never at or before it ([SM-38], the scheduler's side).
+//!
+//! **Proposed** (#37, the owner confirms in the issue MR):
+//! - **Start time** ([EL-17]): an attempt in `ready` whose `start_at` is reached runs the same
+//!   guarded start as the Main API. Held back by a missing authority, it stays in `ready`, nothing
+//!   is written, a warning gives their number (never their external IDs) each time it changes, and
+//!   the election read reports it as `missing_authorities`. Another refusal of the start
+//!   (`threshold_above_parties`, `tally_width_unrepresentable`) is logged the same way.
+//! - **End time:** an attempt in `in_progress` after `end_at` is closed (board `close`).
+//! - **Stopped:** a ballot is pending while its status is `on_chain` (on the board, no final
+//!   status yet, `db/Design.md` §4.8). With none, the attempt moves to `finishing` and the
+//!   [`TallyHook`] runs; with one still pending after `end_at` + `verification_window_secs`, it
+//!   fails with `verification_timeout` ([BS-19], ADR-0067).
+//! - **Finishing**, from the mirrored `tally`, `tally_attestation`, `partial_decryption` and
+//!   `result` rows, each counted by its `created_at`:
+//!   - `postTally` is the tally row's `computed_at`, until the board records the post (#38, #42);
+//!     no tally row, no deadline;
+//!   - fewer than *q* tally attestations of the posted cipher-tally hash by `postTally` +
+//!     `attestation_window_secs`: `attestation_timeout`;
+//!   - the decryption window opens at the *q*-th of them; fewer than *t* partials by its opening
+//!     + `decryption_window_secs`: `threshold_not_reached`;
+//!   - *t* or more, but no `result` row after the decryption window's end + `result_window_secs`:
+//!     `invalid_partials` (BA-23, ADR-0067).
+//!
+//!   Each outcome is the engine's `fail` edge: board `fail(reason)` and
+//!   `election_attempt.failure_reason`.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use protocol::ids::AttemptId;
+use sqlx::PgPool;
+use tokio::sync::watch;
+use uuid::Uuid;
+
+use crate::elections::transitions::{Actor, Edge, Lifecycle};
+use crate::error::ApiError;
+use crate::secrets::BoxFuture;
+
+/// The current time, Unix seconds.
+pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
+
+/// The system clock.
+pub fn system_clock() -> Clock {
+    Arc::new(|| {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64)
+    })
+}
+
+/// What runs once an attempt has entered `finishing`: the tally (#42).
+pub trait TallyHook: Send + Sync + fmt::Debug {
+    /// The attempt has just entered `finishing`.
+    fn finishing(&self, attempt: AttemptId) -> BoxFuture<'_, ()>;
+}
+
+/// The [`TallyHook`] until #42: does nothing.
+#[derive(Debug)]
+pub struct NoTally;
+
+impl TallyHook for NoTally {
+    fn finishing(&self, _: AttemptId) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+}
+
+/// `verification_timeout` ([BS-19], ADR-0067).
+pub const VERIFICATION_TIMEOUT: &str = "verification_timeout";
+/// `attestation_timeout` (BA-16).
+pub const ATTESTATION_TIMEOUT: &str = "attestation_timeout";
+/// Fewer than *t* partials at the decryption deadline (BA-23).
+pub const THRESHOLD_NOT_REACHED: &str = "threshold_not_reached";
+/// *t* or more partials but no attested result at the result deadline (BA-23, ADR-0067).
+pub const INVALID_PARTIALS: &str = "invalid_partials";
+
+/// The Scheduler worker.
+pub struct Scheduler {
+    db: PgPool,
+    lifecycle: Lifecycle,
+    clock: Clock,
+    tally: Arc<dyn TallyHook>,
+    /// The last refusal logged per held-back start, so a warning repeats only when it changes.
+    held: Mutex<HashMap<Uuid, String>>,
+}
+
+/// The current attempt and the configuration a tick reads.
+#[derive(sqlx::FromRow)]
+struct Due {
+    id: Uuid,
+    state: String,
+    start_at: i64,
+    end_at: i64,
+    threshold: i16,
+    attestations_required: i16,
+    verification_window_secs: i32,
+    attestation_window_secs: i32,
+    decryption_window_secs: i32,
+    result_window_secs: i32,
+}
+
+impl Scheduler {
+    /// The scheduler over `db`, running transitions on `lifecycle`, with time from `clock` and
+    /// `tally` called on entering `finishing`.
+    pub fn new(db: PgPool, lifecycle: Lifecycle, clock: Clock, tally: Arc<dyn TallyHook>) -> Self {
+        Self {
+            db,
+            lifecycle,
+            clock,
+            tally,
+            held: Mutex::default(),
+        }
+    }
+
+    /// Ticks every `every` until `shutdown` turns true or its sender is dropped; a tick in
+    /// progress finishes first.
+    pub async fn run(self, every: Duration, mut shutdown: watch::Receiver<bool>) {
+        let mut interval = tokio::time::interval(every);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                _ = interval.tick() => {}
+                changed = shutdown.changed() => {
+                    if changed.is_err() || *shutdown.borrow() {
+                        break;
+                    }
+                    continue;
+                }
+            }
+            if let Err(e) = self.tick().await {
+                tracing::warn!(error = %e, "scheduler tick failed");
+            }
+        }
+        tracing::info!("scheduler stopped");
+    }
+
+    /// One pass over every current attempt that is not in a terminal state (module docs); returns
+    /// how many transitions it applied.
+    pub async fn tick(&self) -> Result<usize, ApiError> {
+        let now = (self.clock)();
+        let due: Vec<Due> = sqlx::query_as(
+            "SELECT a.id, a.state::text AS state,
+                    EXTRACT(EPOCH FROM e.start_at)::bigint AS start_at,
+                    EXTRACT(EPOCH FROM e.end_at)::bigint AS end_at,
+                    e.threshold, e.attestations_required, e.verification_window_secs,
+                    e.attestation_window_secs, e.decryption_window_secs, e.result_window_secs
+             FROM election e JOIN election_attempt a ON a.id = e.current_attempt_id
+             WHERE a.state IN ('ready', 'in_progress', 'stopped', 'finishing') ORDER BY a.id",
+        )
+        .fetch_all(&self.db)
+        .await
+        .map_err(ApiError::internal)?;
+
+        let mut applied = 0;
+        for d in due {
+            let edge = match d.state.as_str() {
+                "ready" => (now >= d.start_at).then_some(Edge::Start),
+                "in_progress" => (now > d.end_at).then_some(Edge::Close),
+                "stopped" => self.stopped(&d, now).await?,
+                "finishing" => self.finishing(&d, now).await?.map(fail),
+                _ => None,
+            };
+            if let Some(edge) = edge {
+                applied += usize::from(self.apply(d.id, edge).await?);
+            }
+        }
+        Ok(applied)
+    }
+
+    /// `finishing` once no ballot is pending, else `verification_timeout` after the verification
+    /// window ([BS-19]).
+    async fn stopped(&self, d: &Due, now: i64) -> Result<Option<Edge>, ApiError> {
+        let pending: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM ballot WHERE attempt_id = $1 AND status = 'on_chain')",
+        )
+        .bind(d.id)
+        .fetch_one(&self.db)
+        .await
+        .map_err(ApiError::internal)?;
+        let deadline = d.end_at + i64::from(d.verification_window_secs);
+        Ok(match pending {
+            false => Some(Edge::Finish),
+            true if now > deadline => Some(fail(VERIFICATION_TIMEOUT)),
+            true => None,
+        })
+    }
+
+    /// The failure reason of a missed Finishing deadline, if any (module docs).
+    async fn finishing(&self, d: &Due, now: i64) -> Result<Option<&'static str>, ApiError> {
+        let tally: Option<(Vec<u8>, i64)> = sqlx::query_as(
+            "SELECT cipher_tally_hash, ceil(EXTRACT(EPOCH FROM computed_at))::bigint
+             FROM tally WHERE attempt_id = $1",
+        )
+        .bind(d.id)
+        .fetch_optional(&self.db)
+        .await
+        .map_err(ApiError::internal)?;
+        let Some((tally_hash, posted)) = tally else {
+            return Ok(None);
+        };
+
+        let attestation_deadline = posted + i64::from(d.attestation_window_secs);
+        let opened: Option<i64> = sqlx::query_scalar(
+            "SELECT ceil(EXTRACT(EPOCH FROM created_at))::bigint FROM tally_attestation
+             WHERE attempt_id = $1 AND subject = 'tally' AND attested_hash = $2
+             ORDER BY created_at OFFSET $3 LIMIT 1",
+        )
+        .bind(d.id)
+        .bind(&tally_hash)
+        .bind(i64::from(d.attestations_required) - 1)
+        .fetch_optional(&self.db)
+        .await
+        .map_err(ApiError::internal)?;
+        let opened = match opened {
+            Some(at) if at <= attestation_deadline => at,
+            _ => return Ok((now > attestation_deadline).then_some(ATTESTATION_TIMEOUT)),
+        };
+
+        let decryption_deadline = opened + i64::from(d.decryption_window_secs);
+        if now <= decryption_deadline {
+            return Ok(None);
+        }
+        let partials: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM partial_decryption
+             WHERE attempt_id = $1 AND created_at <= to_timestamp($2)",
+        )
+        .bind(d.id)
+        .bind(decryption_deadline as f64)
+        .fetch_one(&self.db)
+        .await
+        .map_err(ApiError::internal)?;
+        if partials < i64::from(d.threshold) {
+            return Ok(Some(THRESHOLD_NOT_REACHED));
+        }
+
+        let result_deadline = decryption_deadline + i64::from(d.result_window_secs);
+        if now <= result_deadline {
+            return Ok(None);
+        }
+        let result: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM result WHERE attempt_id = $1)")
+                .bind(d.id)
+                .fetch_one(&self.db)
+                .await
+                .map_err(ApiError::internal)?;
+        Ok((!result).then_some(INVALID_PARTIALS))
+    }
+
+    /// Runs `edge` on `attempt`; returns whether it was applied. A refusal is not an error: a
+    /// held-back start is logged ([EL-17]), a lost race at debug level.
+    async fn apply(&self, attempt: Uuid, edge: Edge) -> Result<bool, ApiError> {
+        let id = AttemptId::try_from(attempt).map_err(ApiError::internal)?;
+        let finish = matches!(edge, Edge::Finish);
+        let start = matches!(edge, Edge::Start);
+        match self.lifecycle.run(id, edge, Actor::Scheduler).await {
+            Ok(t) => {
+                tracing::info!(%attempt, state = %t.state, "scheduled transition");
+                self.held.lock().unwrap().remove(&attempt);
+                if finish {
+                    self.tally.finishing(id).await;
+                }
+                Ok(true)
+            }
+            Err(ApiError::Refused { code, message }) if start && code != "not_ready" => {
+                // [EL-17]: the message gives counts only, never an external ID.
+                let mut held = self.held.lock().unwrap();
+                if held.get(&attempt) != Some(&message) {
+                    tracing::warn!(%attempt, code, %message, "scheduled start held back");
+                    held.insert(attempt, message);
+                }
+                Ok(false)
+            }
+            Err(ApiError::Refused { code, .. }) => {
+                tracing::debug!(%attempt, code, "scheduled transition no longer applies");
+                Ok(false)
+            }
+            Err(e) => {
+                tracing::warn!(%attempt, error = %e, "scheduled transition failed");
+                Ok(false)
+            }
+        }
+    }
+}
+
+fn fail(reason: &str) -> Edge {
+    Edge::Fail {
+        reason: reason.into(),
+    }
+}
