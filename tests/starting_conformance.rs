@@ -521,7 +521,6 @@ async fn start_is_refused_while_an_authority_has_no_credential(pool: PgPool) {
 /// BA-19: a start with *t* above *n* (the authorities plus Core-API) is a 409 and writes
 /// nothing; with *t* = *n* it succeeds.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #37"]
 async fn start_is_refused_when_t_exceeds_n(pool: PgPool) {
     let app = app_with_operator(pool.clone()).await;
     let e = election(&app, "e", 4, &["a1", "a2"]).await;
@@ -550,7 +549,6 @@ async fn start_is_refused_when_t_exceeds_n(pool: PgPool) {
 /// BA-15 point 4: a cancel is accepted in `ready`, `starting` and `in_progress`, each with its
 /// `state_transition` row; after `initialize` it appends the board's `cancel` transition.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #37"]
 async fn cancel_is_accepted_in_ready_starting_and_in_progress(pool: PgPool) {
     let app = app_with_operator(pool.clone()).await;
 
@@ -622,7 +620,6 @@ async fn cancel_is_refused_from_stopped_on(pool: PgPool) {
 /// `eligibility` row, the unregistered voter none; adding or removing participants, issuing a
 /// token and registering are then 409s that change nothing.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #37"]
 async fn the_freeze_includes_exactly_the_registered_participants(pool: PgPool) {
     let app = app_with_operator(pool.clone()).await;
     let e = ready(&app, &pool, "e").await;
@@ -656,7 +653,6 @@ async fn the_freeze_includes_exactly_the_registered_participants(pool: PgPool) {
 /// Eligibility §2–3: a registration racing the start is either in the tree or refused (409 and
 /// no credential), never accepted and left out.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #37"]
 async fn a_registration_racing_the_start_is_in_the_tree_or_refused(pool: PgPool) {
     let app = app_with_operator(pool.clone()).await;
     for i in 0..4 {
@@ -681,7 +677,6 @@ async fn a_registration_racing_the_start_is_in_the_tree_or_refused(pool: PgPool)
 /// weight 0), its `leaf_index` the position in the sorted leaf list, and its proof verifies
 /// against `eligibility_root`, the root of the tree over all rows' leaves.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #37"]
 async fn every_proof_verifies_against_the_root(pool: PgPool) {
     let app = app_with_operator(pool.clone()).await;
     let e = ready(&app, &pool, "e").await;
@@ -712,7 +707,6 @@ async fn every_proof_verifies_against_the_root(pool: PgPool) {
 /// configuration's BlobRef, which `leaf_list_ref` holds; decoded, its entries are the rows in
 /// `leaf_index` order, rebuild the root, and give `voterCount` and `authorityCount`.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #37"]
 async fn the_leaf_list_matches_its_blobref_and_rebuilds_the_root(pool: PgPool) {
     let app = app_with_operator(pool.clone()).await;
     let e = ready(&app, &pool, "e").await;
@@ -774,7 +768,6 @@ async fn the_leaf_list_matches_its_blobref_and_rebuilds_the_root(pool: PgPool) {
 /// The leaf-list bytes are `abi.encode(LeafEntry[])` (Proposed) and decode back; bytes that are
 /// not, or whose entries are not sorted by leaf, are refused.
 #[test]
-#[ignore = "pending #37"]
 fn the_leaf_list_round_trips() {
     let mut entries: Vec<LeafEntry> = [Key::Secp256k1(1), Key::Eoa(2), Key::P256(3)]
         .into_iter()
@@ -815,7 +808,6 @@ fn the_leaf_list_round_trips() {
 /// [BT-10] [BT-11] The configuration's `tallyWidth` and `election_attempt.tally_width` are
 /// `min_tally_width(N voter leaves, weight_max, value_max)`.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #37"]
 async fn the_tally_width_is_the_minimum_for_the_voter_leaves(pool: PgPool) {
     let app = app_with_operator(pool.clone()).await;
     let e = ready(&app, &pool, "e").await;
@@ -845,7 +837,6 @@ async fn the_tally_width_is_the_minimum_for_the_voter_leaves(pool: PgPool) {
 /// [BT-10] A start whose *W* needs more than 64 bits (voter weights of `i64::MAX`, so
 /// `N · weight_max` overflows) is refused and writes nothing.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #37"]
 async fn a_start_whose_tally_width_cannot_be_represented_is_refused(pool: PgPool) {
     let app = app_with_operator(pool.clone()).await;
     let e = ready(&app, &pool, "e").await;
@@ -868,7 +859,6 @@ async fn a_start_whose_tally_width_cannot_be_represented_is_refused(pool: PgPool
 /// Core-API last with leaf zero, *t*, Core's operator and `testElection = true`. A second start
 /// is a 409 that adds nothing.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #37"]
 async fn the_start_initializes_the_board(pool: PgPool) {
     let app = app_with_operator(pool.clone()).await;
     let e = ready(&app, &pool, "e").await;
@@ -944,7 +934,6 @@ async fn proof(app: &Router, e: &str, external_id: &str, role: &str) -> (StatusC
 /// is one identical 404 for an unknown participant and one outside the tree, and returns for each
 /// included participant an `EligibilityProof` of their row that verifies against the root.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #37"]
 async fn the_eligibility_proof_endpoint(pool: PgPool) {
     let app = app_with_operator(pool.clone()).await;
     let e = ready(&app, &pool, "e").await;

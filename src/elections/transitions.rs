@@ -28,13 +28,24 @@
 //!   abort), `not_stopped` (Finishing), `fail_not_allowed` (fail before `stopped` or after a
 //!   terminal state), and the start guard's `authorities_missing` and `threshold_above_parties`.
 //!   Messages carry states and counts, never an external ID.
-//! - Start runs no board operation yet: the Starting step (the freeze, the tree, *W* and
-//!   `initialize`) is #143. After the commit the start calls the [`DkgHook`], which does nothing
-//!   until #40, so the attempt waits in `starting`.
+//! - **The Starting step** (overview §8.3 steps 2–3): the start freezes the participants in its
+//!   own transaction, after the guard ([`crate::registry::freeze`]: the tree, the proofs, the leaf
+//!   list and *W*), so a refused freeze writes nothing. The board's `initialize` comes after the
+//!   commit, under the attempt's lock again, with the configuration read back from the frozen
+//!   attempt ([`crate::elections::configuration`], [DF-15]); then the start calls the
+//!   [`DkgHook`], which does nothing until #40, so the attempt waits in `starting`. Not inside the
+//!   start's transaction: a board initialized for a commit that then failed would hold a tree the
+//!   DB never froze.
+//! - **Resumed `initialize`:** an attempt in `starting` whose board is still uninitialized (the
+//!   start's `initialize` failed, or Core-API stopped in between) is initialized from the DB at
+//!   start-up ([`Lifecycle::reconcile_all`], which then calls the [`DkgHook`]) and by the next
+//!   transition that leaves `starting`, before its own board operation. The start answers its new
+//!   state even when its `initialize` failed; the failure is logged.
 
 use std::fmt;
 use std::sync::Arc;
 
+use alloy_primitives::{Address, B256};
 use protocol::encoding::BlobRef;
 use protocol::ids::AttemptId;
 use serde::Serialize;
@@ -43,7 +54,9 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::bulletin::{BoardResult, BulletinBoard, DbBoard, Phase};
+use crate::elections::configuration;
 use crate::error::ApiError;
+use crate::registry::freeze::freeze;
 use crate::secrets::{BoxFuture, OperatorSigner};
 
 /// The state of an attempt (`attempt_state`, overview §8).
@@ -198,6 +211,7 @@ impl Edge {
     /// Runs the board operation of the edge; `phase` is the board's phase before it.
     async fn on_board(&self, board: &dyn BulletinBoard, phase: Phase) -> BoardResult<()> {
         match self {
+            // The start's `initialize` comes after its commit (module docs).
             Self::Start | Self::Finish => return Ok(()),
             // Cancelled in `ready`, or in `starting` before `initialize`: no board yet.
             Self::Cancel if phase == Phase::Uninitialized => return Ok(()),
@@ -254,7 +268,8 @@ pub struct Transitioned {
 
 /// What the start calls once the Starting step has initialized the board: the DKG (#40).
 pub trait DkgHook: Send + Sync + fmt::Debug {
-    /// The attempt is in `starting` and its board initialized.
+    /// The attempt is in `starting` and its board initialized; called again for an attempt whose
+    /// `initialize` was resumed.
     fn started(&self, attempt: AttemptId) -> BoxFuture<'_, ()>;
 }
 
@@ -277,6 +292,10 @@ pub struct Lifecycle {
     db: PgPool,
     boards: Boards,
     dkg: Arc<dyn DkgHook>,
+    /// Core-API's operator, `coreOperator` and party *n* of the configuration.
+    operator: Address,
+    /// The `core_instance_id` of `electionRef` ([DF-17]).
+    core_instance_id: B256,
 }
 
 /// The fields of the locked attempt a transition reads.
@@ -288,19 +307,33 @@ struct Locked {
 }
 
 impl Lifecycle {
-    /// The engine over `db`, with each attempt's board from `boards` and the DKG `dkg`.
-    pub fn new(db: PgPool, boards: Boards, dkg: Arc<dyn DkgHook>) -> Self {
-        Self { db, boards, dkg }
+    /// The engine over `db`, with each attempt's board from `boards`, the DKG `dkg`, Core-API's
+    /// `operator` and its `core_instance_id`.
+    pub fn new(
+        db: PgPool,
+        boards: Boards,
+        dkg: Arc<dyn DkgHook>,
+        operator: Address,
+        core_instance_id: B256,
+    ) -> Self {
+        Self {
+            db,
+            boards,
+            dkg,
+            operator,
+            core_instance_id,
+        }
     }
 
     /// The engine of no-chain attempts: each attempt's [`DbBoard`], signed by `signer`, and
     /// [`NoDkg`].
-    pub fn no_chain(db: PgPool, signer: Arc<dyn OperatorSigner>) -> Self {
+    pub fn no_chain(db: PgPool, signer: Arc<dyn OperatorSigner>, core_instance_id: B256) -> Self {
         let pool = db.clone();
+        let operator = signer.address();
         let boards: Boards = Arc::new(move |attempt| {
             Arc::new(DbBoard::new(pool.clone(), signer.clone(), attempt)) as Arc<dyn BulletinBoard>
         });
-        Self::new(db, boards, Arc::new(NoDkg))
+        Self::new(db, boards, Arc::new(NoDkg), operator, core_instance_id)
     }
 
     /// Runs `edge` on `attempt` for `actor` (module docs): 404 for no such attempt, a 409 with
@@ -325,9 +358,10 @@ impl Lifecycle {
                 message: format!("the attempt is in {state}"),
             });
         }
+        let phase = self.resume(&mut tx, id, state, phase, &*board).await?;
         if let Edge::Start = edge {
             start_guard(&mut tx, locked.election, locked.threshold).await?;
-            starting_step(&mut tx, attempt).await?;
+            freeze(&mut tx, id).await?;
         }
         edge.on_board(&*board, phase).await?;
         let failure = edge.reason().filter(|_| to == AttemptState::Failed);
@@ -335,7 +369,10 @@ impl Lifecycle {
         tx.commit().await.map_err(ApiError::internal)?;
 
         if let Edge::Start = edge {
-            self.dkg.started(attempt).await;
+            // `initialize`, then the DKG hook; resumed later if it fails (module docs).
+            if let Err(e) = self.reconcile(attempt).await {
+                tracing::warn!(%id, error = %e, "initialize after the start failed; it is resumed later");
+            }
         }
         Ok(Transitioned {
             attempt_no: locked.attempt_no,
@@ -343,16 +380,41 @@ impl Lifecycle {
         })
     }
 
-    /// Brings `attempt`'s state up to its board's phase (module docs); returns whether it
-    /// changed.
+    /// Brings `attempt`'s state up to its board's phase, and initializes the board of an attempt
+    /// in `starting` that is still uninitialized, then calls the [`DkgHook`] (module docs);
+    /// returns whether it changed the attempt or its board.
     pub async fn reconcile(&self, attempt: AttemptId) -> Result<bool, ApiError> {
         let id = Uuid::from(attempt);
         let mut tx = self.db.begin().await.map_err(ApiError::internal)?;
         let locked = lock(&mut tx, id).await?;
-        let phase = (self.boards)(attempt).phase().await?;
+        let board = (self.boards)(attempt);
+        let phase = board.phase().await?;
         let state = reconcile(&mut tx, id, locked.state, phase).await?;
+        let initialized = self.resume(&mut tx, id, state, phase, &*board).await? != phase;
         tx.commit().await.map_err(ApiError::internal)?;
-        Ok(state != locked.state)
+        if initialized {
+            self.dkg.started(attempt).await;
+        }
+        Ok(state != locked.state || initialized)
+    }
+
+    /// Initializes the board of an attempt in `starting` whose board is still uninitialized, with
+    /// the configuration of the frozen attempt ([DF-15]); returns the board's phase after it.
+    async fn resume(
+        &self,
+        tx: &mut PgConnection,
+        attempt: Uuid,
+        state: AttemptState,
+        phase: Phase,
+        board: &dyn BulletinBoard,
+    ) -> Result<Phase, ApiError> {
+        if state != AttemptState::Starting || phase != Phase::Uninitialized {
+            return Ok(phase);
+        }
+        let (config, parties, t, eligibility) =
+            configuration::read(tx, attempt, self.operator, self.core_instance_id).await?;
+        board.initialize(config, parties, t, eligibility).await?;
+        Ok(Phase::Locked)
     }
 
     /// [`Lifecycle::reconcile`] for every attempt that is not in a terminal state, at start-up;
@@ -459,12 +521,6 @@ async fn start_guard(
             ),
         });
     }
-    Ok(())
-}
-
-/// The Starting step, in the start's transaction after its guard: the freeze, the eligibility
-/// tree, *W* and the board's `initialize` (#143). Empty until then.
-async fn starting_step(_tx: &mut PgConnection, _attempt: AttemptId) -> Result<(), ApiError> {
     Ok(())
 }
 

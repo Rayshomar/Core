@@ -18,7 +18,7 @@ use crate::registration::{
 };
 
 /// `CORE_INSTANCE_ID` as the `bytes32` of `reg_msg`; validated at start-up.
-fn core_instance_id(state: &AppState) -> Result<B256, ApiError> {
+pub(super) fn core_instance_id(state: &AppState) -> Result<B256, ApiError> {
     state
         .config
         .core_instance_id

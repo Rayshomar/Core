@@ -46,9 +46,15 @@ pub async fn run(
         tracing::info!("RUN_MIGRATIONS is not true: skipping migrations");
     }
 
-    // The boards are signed with the operator key: without it no board was written.
+    // The boards are signed with the operator key: without it no board was written. This also
+    // initializes the boards of attempts left in `starting` before their `initialize`.
     if let Some(signer) = &secrets.operator_signer {
-        let lifecycle = elections::transitions::Lifecycle::no_chain(db.clone(), signer.clone());
+        let core_instance_id = config.core_instance_id.parse()?;
+        let lifecycle = elections::transitions::Lifecycle::no_chain(
+            db.clone(),
+            signer.clone(),
+            core_instance_id,
+        );
         let reconciled = lifecycle.reconcile_all().await?;
         tracing::info!(reconciled, "attempts reconciled with their boards");
     }

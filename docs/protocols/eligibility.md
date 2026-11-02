@@ -92,7 +92,7 @@ The signature encodings and the exact accept rules are in [data formats §3.1](d
 
 ## 3. The eligibility tree (state `Starting`)
 
-> **Status:** 🚧 Partly implemented: the leaf ([DF-17]), the tree, proofs and `verify_proof` ([EL-10]) are in [`protocol::merkle`](../../protocol/src/merkle.rs), byte-identical to OpenZeppelin's `StandardMerkleTree` on the vectors of `test-vectors/merkle.json`. Remaining: building and publishing the tree and the statistics in Core-API (#36), the on-chain checks of §4 (#27, #29).
+> **Status:** 🚧 Partly implemented: the leaf ([DF-17]), the tree, proofs and `verify_proof` ([EL-10]) are in [`protocol::merkle`](../../protocol/src/merkle.rs), byte-identical to OpenZeppelin's `StandardMerkleTree` on the vectors of `test-vectors/merkle.json`. Core-API freezes the participants with a credential in the start's transaction, writes each leaf, `leaf_index` and proof, the root and the leaf list (the **Proposed** encoding of [data formats §4](data-formats.md#4-large-data-and-blob-references)), records them in the no-chain board's configuration and serves each participant's proof and, in no-chain mode, the leaf-list bytes ([`registry::freeze`](../../src/registry/freeze.rs), `tests/starting_conformance.rs`). Remaining: the registration statistics ([EL-14], #59), the publication on an EVM board (#52), the on-chain checks of §4 (#27, #29).
 
 At Starting step 2 Core-API freezes the participant set and builds one Merkle tree per attempt.
 

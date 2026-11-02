@@ -157,7 +157,8 @@ One run of an election ([BA-15](../docs/adr/Base_Architecture.md#ba-15-election-
 | `state` | attempt_state | no | Current state |
 | `bbsc_address` | bytea(20) | yes | Set when deployed (known in advance via CREATE2) |
 | `eligibility_root` | bytea(32) | yes | Set when participants are frozen at Starting |
-| `leaf_list_ref` | jsonb (BlobRef) | yes | Published leaf list |
+| `leaf_list_ref` | jsonb (BlobRef) | yes | Published leaf list, `{strategy, hash, size, uri}` with `hash` `0x` lowercase hex (**Proposed**, #37) |
+| `leaf_list` | bytea | yes | The leaf-list bytes `leaf_list_ref` references, `abi.encode(LeafEntry[])` in `leaf_index` order ([data formats §4](../docs/protocols/data-formats.md#4-large-data-and-blob-references), **Proposed**, #37); set at Starting and kept after the identity mapping is erased, so it is never rebuilt from `participant` |
 | `tally_width` | smallint | yes | *W* computed at Starting ([ballot types §1.2](../docs/protocols/ballot-types.md#12-widening-and-overflow)) |
 | `wasm_pins` | jsonb | yes | Module → SHA-256 digests recorded on the BBSC |
 | `protocol_version`, `tfhe_version`, `tfhe_params` | text | yes | Versions recorded on the BBSC |

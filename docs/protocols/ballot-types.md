@@ -71,6 +71,8 @@ W ≥ ⌈log₂(N · weight_max · value_max + 1)⌉
 $N = \lvert\mathcal{V}\rvert$ is the number of voters, i.e. of voter leaves in the eligibility tree, `weight_max` is the largest weight (1 when unweighted) and `value_max` is the largest value an entry can take.
 
 - **[BT-10]** Core-API MUST compute `W` at Starting and record it in the BBSC configuration.
+
+  > **Status:** 🚧 Core-API computes `W` from the voter leaves when it freezes the participants, stores it in `election_attempt.tally_width` and records it as `tallyWidth` in the no-chain board's configuration; a `W` above 64 bits refuses the start ([`registry::freeze`](../../src/registry/freeze.rs), `tests/starting_conformance.rs`). Remaining: the BBSC on an EVM chain (#52).
 - **[BT-11]** Verifiers, key-holder agents and `rayshomar-cli verify` MUST compute the minimum `W` themselves, with $N$ and `weight_max` taken from the published leaf list ([BA-05](../adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width)).
 - **[BT-12]** Verifiers, key-holder agents and `rayshomar-cli verify` MUST refuse a smaller recorded `W` ([BA-05](../adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width)).
 - **[BT-13]** Every type MUST therefore define `value_max` exactly.

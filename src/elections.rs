@@ -15,6 +15,7 @@
 //!   on every create and edit after the checks above.
 //! - The attempt's transitions, the start guard included, are [`transitions`].
 
+pub mod configuration;
 pub mod guards;
 pub mod transitions;
 

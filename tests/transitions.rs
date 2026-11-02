@@ -148,7 +148,8 @@ impl DkgHook for Hook {
 fn engine(pool: &PgPool, board: &Arc<Recorder>, hook: &Arc<Hook>) -> Lifecycle {
     let board = board.clone();
     let boards: Boards = Arc::new(move |_| board.clone() as Arc<dyn BulletinBoard>);
-    Lifecycle::new(pool.clone(), boards, hook.clone())
+    let operator = Address::repeat_byte(0x0c);
+    Lifecycle::new(pool.clone(), boards, hook.clone(), operator, B256::ZERO)
 }
 
 // ---- the database ----
@@ -243,9 +244,9 @@ fn fail(reason: &str) -> Edge {
 // ---- the edges ----
 
 /// Every edge of the scope, from each state it leaves (overview §8, BA-15): the new state, one
-/// `state_transition` row with its actor, reason and request ID, the board operation (none for
-/// start, Finishing and a cancel before `initialize`) and the failure reason of `failed`; the start
-/// then calls the DKG hook.
+/// `state_transition` row with its actor, reason and request ID, the board operation (`initialize`
+/// for start, none for Finishing and a cancel in `ready`) and the failure reason of `failed`; the
+/// start then calls the DKG hook.
 #[sqlx::test(migrations = "db/migrations")]
 async fn every_edge_moves_the_attempt_and_records_it(pool: PgPool) {
     use AttemptState as S;
@@ -263,15 +264,15 @@ async fn every_edge_moves_the_attempt_and_records_it(pool: PgPool) {
     );
     #[rustfmt::skip]
     let cases: Vec<Case> = vec![
-        // start: ready → starting, no board operation until #143.
-        (Edge::Start, S::Ready, Phase::Uninitialized, interface, S::Starting, None, None),
+        // start: ready → starting, the freeze, then board initialize after the commit.
+        (Edge::Start, S::Ready, Phase::Uninitialized, interface, S::Starting, Some("initialize"), None),
         // stop: in_progress → stopped, board stop.
         (Edge::Stop, S::InProgress, Phase::Open, interface, S::Stopped, Some("stop"), None),
         // close at the end time: in_progress → stopped, board close.
         (Edge::Close, S::InProgress, Phase::Open, Actor::Scheduler, S::Stopped, Some("close"), None),
-        // cancel: ready (no board yet), starting before and after initialize, in_progress.
+        // cancel: ready (no board yet), starting after initialize (before it: the resume test),
+        // in_progress.
         (Edge::Cancel, S::Ready, Phase::Uninitialized, interface, S::Cancelled, None, Some("requested")),
-        (Edge::Cancel, S::Starting, Phase::Uninitialized, interface, S::Cancelled, None, Some("requested")),
         (Edge::Cancel, S::Starting, Phase::Locked, interface, S::Cancelled, Some("cancel"), Some("requested")),
         (Edge::Cancel, S::InProgress, Phase::Open, interface, S::Cancelled, Some("cancel"), Some("requested")),
         // unlock after the DKG: starting → in_progress, board unlock.
@@ -518,6 +519,60 @@ async fn an_attempt_behind_its_board_is_reconciled(pool: PgPool) {
     assert!(rows(&pool, ahead).await.is_empty());
 }
 
+/// The Starting step: a start whose `initialize` fails after the commit still answers `starting`
+/// with the freeze written, and calls no DKG hook; [`Lifecycle::reconcile_all`] then initializes
+/// the board and calls the hook, and so does the next transition that leaves `starting`, before
+/// its own board operation.
+#[sqlx::test(migrations = "db/migrations")]
+async fn an_initialize_that_failed_is_resumed(pool: PgPool) {
+    let hook = Arc::new(Hook::default());
+    let frozen = async |attempt: AttemptId| -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM eligibility WHERE attempt_id = $1")
+            .bind(Uuid::from(attempt))
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    let started = async |board: &Arc<Recorder>| {
+        let attempt = attempt_in(&pool, AttemptState::Ready).await;
+        board.refuse.store(true, Ordering::SeqCst);
+        let done = engine(&pool, board, &hook)
+            .run(attempt, Edge::Start, Actor::Core)
+            .await
+            .unwrap();
+        assert_eq!(done.state, AttemptState::Starting);
+        assert_eq!(frozen(attempt).await, 1);
+        assert!(board.calls().is_empty());
+        assert!(!hook.0.lock().unwrap().contains(&attempt));
+        board.refuse.store(false, Ordering::SeqCst);
+        attempt
+    };
+
+    let board = Recorder::new(Phase::Uninitialized);
+    let attempt = started(&board).await;
+    assert_eq!(
+        engine(&pool, &board, &hook).reconcile_all().await.unwrap(),
+        1
+    );
+    assert_eq!(board.calls(), ["initialize"]);
+    assert_eq!(*hook.0.lock().unwrap(), [attempt]);
+    assert_eq!(state(&pool, attempt).await, "starting");
+
+    let board = Recorder::new(Phase::Uninitialized);
+    let attempt = started(&board).await;
+    engine(&pool, &board, &hook)
+        .run(attempt, Edge::Cancel, Actor::Core)
+        .await
+        .unwrap();
+    assert_eq!(board.calls(), ["initialize", "cancel"]);
+    assert_eq!(state(&pool, attempt).await, "cancelled");
+    assert_eq!(
+        hook.0.lock().unwrap().len(),
+        1,
+        "no hook for a cancelled attempt"
+    );
+}
+
 // ---- the endpoints ----
 
 /// A POST with the valid token and an empty JSON body: status, `x-request-id` and JSON body.
@@ -558,7 +613,7 @@ async fn startable(app: &Router, pool: &PgPool, external_id: &str) -> (String, A
 
 /// Start, then cancel, through the Main API: each answers the attempt's number and new state, and
 /// its row has actor `interface` and the request's `x-request-id`; a start again is a 409
-/// `not_ready`, and a stop on the `DbBoard` before `initialize` is refused by the board and writes
+/// `not_ready`, and a stop while the `DbBoard` is not open is refused by the board and writes
 /// nothing.
 #[sqlx::test(migrations = "db/migrations")]
 async fn start_stop_and_cancel_requests(pool: PgPool) {
