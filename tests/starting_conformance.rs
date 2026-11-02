@@ -486,7 +486,6 @@ async fn get_bytes(
 /// `authorities_missing` whose message gives their number and no external ID, and nothing is
 /// written; once all are registered it succeeds.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #37"]
 async fn start_is_refused_while_an_authority_has_no_credential(pool: PgPool) {
     const A: [&str; 3] = ["AUTH-SENTINEL-1", "AUTH-SENTINEL-2", "AUTH-SENTINEL-3"];
     let app = app_with_operator(pool.clone()).await;
@@ -603,7 +602,6 @@ async fn cancel_is_accepted_in_ready_starting_and_in_progress(pool: PgPool) {
 /// BA-15 point 4: in `stopped`, `finishing` and every terminal state a cancel is a 409, and the
 /// state, the `state_transition` rows and the board stay as they were.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #37"]
 async fn cancel_is_refused_from_stopped_on(pool: PgPool) {
     let app = app_with_operator(pool.clone()).await;
     for s in ["stopped", "finishing", "finished", "cancelled", "failed"] {

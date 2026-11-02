@@ -13,8 +13,10 @@
 //! - **Defaults** (provisional, the lengths for development): see [`defaults`].
 //! - The security guards on *t*, *q*, the verifier set and the deadlines are [`guards`], checked
 //!   on every create and edit after the checks above.
+//! - The attempt's transitions, the start guard included, are [`transitions`].
 
 pub mod guards;
+pub mod transitions;
 
 use std::fmt::Display;
 use std::str::FromStr;

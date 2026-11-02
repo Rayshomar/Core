@@ -2,8 +2,10 @@
 //! and cancel the current attempt, the participants' eligibility proofs and, in no-chain mode,
 //! the published leaf list.
 //!
-//! Stubs pending #37: every handler answers 501 until the implementation tasks of #37 build it;
-//! the conformance tests are `tests/starting_conformance.rs`.
+//! Start, stop and cancel run on [`crate::elections::transitions`], whose rustdoc holds their
+//! **Proposed** rules (atomicity, audit, refusal codes); the start does not freeze yet (#143).
+//! The eligibility proof and the leaf list are stubs that answer 501 until #143 builds them. The
+//! conformance tests are `tests/starting_conformance.rs`.
 //!
 //! **Proposed** (#37, the owner confirms in the issue MR):
 //! - **Start** (`ready → starting`, one DB transaction, actor `interface`): refused with a 409
@@ -32,12 +34,36 @@
 //!   the query (P1); 409 while the attempt is in `ready`; one identical 404 for an unknown
 //!   participant and for one outside the tree.
 
-use axum::Json;
+use axum::extract::State;
 use axum::http::StatusCode;
+use axum::{Extension, Json};
+use protocol::ids::ElectionId;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
-use crate::error::ErrorBody;
+use super::{AppState, RequestId, record_attempt_id};
+use crate::elections::transitions::{self, Actor, Edge, Lifecycle, Transitioned};
+use crate::error::{ApiError, ApiPath, ErrorBody};
+
+/// Runs `edge` on `election`'s current attempt for the Interface; 503 without an operator key,
+/// which signs the board's entries.
+async fn request(
+    state: &AppState,
+    election: ElectionId,
+    RequestId(request_id): RequestId,
+    edge: Edge,
+) -> Result<Json<Transitioned>, ApiError> {
+    let signer = state
+        .secrets
+        .as_ref()
+        .and_then(|s| s.operator_signer.clone())
+        .ok_or_else(|| ApiError::ServiceUnavailable("no operator key is configured".into()))?;
+    let attempt = transitions::current_attempt(&state.db, election.into()).await?;
+    record_attempt_id(attempt);
+    let lifecycle = Lifecycle::no_chain(state.db.clone(), signer);
+    let actor = Actor::Interface { request_id };
+    Ok(Json(lifecycle.run(attempt, edge, actor).await?))
+}
 
 /// The answer of every stub.
 fn pending() -> (StatusCode, Json<ErrorBody>) {
@@ -61,8 +87,10 @@ pub struct ProofRequest {
     pub role: String,
 }
 
-/// Starts the current attempt: `ready → starting`, the freeze, the eligibility tree, *W* and the
-/// board's `initialize` in one transaction (module docs, **Proposed**).
+/// Starts the current attempt: `ready → starting`, once every configured authority has a
+/// credential (409 `authorities_missing` with their number, never their IDs: [SM-25], BA-19) and
+/// *t* is at most *n*, the authorities plus Core-API (409 `threshold_above_parties`). A refused
+/// start writes nothing. The freeze, the tree, *W* and the board's `initialize` come with #143.
 #[utoipa::path(
     post,
     path = "/v1/elections/{election_id}/start",
@@ -70,18 +98,23 @@ pub struct ProofRequest {
     params(("election_id" = String, Path, description = "The election's UUID v7, hyphenated lowercase")),
     security(("bearer" = [])),
     responses(
-        (status = 200, description = "The attempt is in starting"),
+        (status = 200, description = "The attempt's number and its state, starting", body = Transitioned),
+        (status = 400, description = "Invalid election ID", body = ErrorBody),
         (status = 401, description = "Missing or invalid token", body = ErrorBody),
         (status = 404, description = "No such election", body = ErrorBody),
-        (status = 409, description = "Not in ready, an authority without a credential, t > n, or W cannot be represented", body = ErrorBody),
-        (status = 501, description = "Pending #37", body = ErrorBody)
+        (status = 409, description = "not_ready, authorities_missing or threshold_above_parties", body = ErrorBody),
+        (status = 503, description = "No operator key is configured", body = ErrorBody)
     )
 )]
-pub async fn start() -> (StatusCode, Json<ErrorBody>) {
-    pending()
+pub async fn start(
+    State(state): State<AppState>,
+    Extension(id): Extension<RequestId>,
+    ApiPath(election): ApiPath<ElectionId>,
+) -> Result<Json<Transitioned>, ApiError> {
+    request(&state, election, id, Edge::Start).await
 }
 
-/// Stops the current attempt before its end time: `in_progress → stopped`.
+/// Stops the current attempt before its end time: `in_progress → stopped` and the board's `stop`.
 #[utoipa::path(
     post,
     path = "/v1/elections/{election_id}/stop",
@@ -89,18 +122,24 @@ pub async fn start() -> (StatusCode, Json<ErrorBody>) {
     params(("election_id" = String, Path, description = "The election's UUID v7, hyphenated lowercase")),
     security(("bearer" = [])),
     responses(
-        (status = 200, description = "The attempt is stopped"),
+        (status = 200, description = "The attempt's number and its state, stopped", body = Transitioned),
+        (status = 400, description = "Invalid election ID", body = ErrorBody),
         (status = 401, description = "Missing or invalid token", body = ErrorBody),
         (status = 404, description = "No such election", body = ErrorBody),
-        (status = 409, description = "Not in in_progress", body = ErrorBody),
-        (status = 501, description = "Pending #37", body = ErrorBody)
+        (status = 409, description = "not_in_progress, or the board refuses", body = ErrorBody),
+        (status = 503, description = "No operator key is configured", body = ErrorBody)
     )
 )]
-pub async fn stop() -> (StatusCode, Json<ErrorBody>) {
-    pending()
+pub async fn stop(
+    State(state): State<AppState>,
+    Extension(id): Extension<RequestId>,
+    ApiPath(election): ApiPath<ElectionId>,
+) -> Result<Json<Transitioned>, ApiError> {
+    request(&state, election, id, Edge::Stop).await
 }
 
-/// Cancels the current attempt, in `ready`, `starting` or `in_progress` only (BA-15 point 4).
+/// Cancels the current attempt, in `ready`, `starting` or `in_progress` only (BA-15 point 4);
+/// once the board is initialized, with the board's `cancel`.
 #[utoipa::path(
     post,
     path = "/v1/elections/{election_id}/cancel",
@@ -108,15 +147,20 @@ pub async fn stop() -> (StatusCode, Json<ErrorBody>) {
     params(("election_id" = String, Path, description = "The election's UUID v7, hyphenated lowercase")),
     security(("bearer" = [])),
     responses(
-        (status = 200, description = "The attempt is cancelled"),
+        (status = 200, description = "The attempt's number and its state, cancelled", body = Transitioned),
+        (status = 400, description = "Invalid election ID", body = ErrorBody),
         (status = 401, description = "Missing or invalid token", body = ErrorBody),
         (status = 404, description = "No such election", body = ErrorBody),
-        (status = 409, description = "Not in ready, starting or in_progress", body = ErrorBody),
-        (status = 501, description = "Pending #37", body = ErrorBody)
+        (status = 409, description = "cancel_not_allowed (from stopped on), or the board refuses", body = ErrorBody),
+        (status = 503, description = "No operator key is configured", body = ErrorBody)
     )
 )]
-pub async fn cancel() -> (StatusCode, Json<ErrorBody>) {
-    pending()
+pub async fn cancel(
+    State(state): State<AppState>,
+    Extension(id): Extension<RequestId>,
+    ApiPath(election): ApiPath<ElectionId>,
+) -> Result<Json<Transitioned>, ApiError> {
+    request(&state, election, id, Edge::Cancel).await
 }
 
 /// A participant's eligibility proof for the current attempt, once frozen: role, kind,

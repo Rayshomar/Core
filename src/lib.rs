@@ -46,6 +46,13 @@ pub async fn run(
         tracing::info!("RUN_MIGRATIONS is not true: skipping migrations");
     }
 
+    // The boards are signed with the operator key: without it no board was written.
+    if let Some(signer) = &secrets.operator_signer {
+        let lifecycle = elections::transitions::Lifecycle::no_chain(db.clone(), signer.clone());
+        let reconciled = lifecycle.reconcile_all().await?;
+        tracing::info!(reconciled, "attempts reconciled with their boards");
+    }
+
     let listener = TcpListener::bind(config.bind_addr).await?;
     tracing::info!(addr = %listener.local_addr()?, "listening");
     let app =

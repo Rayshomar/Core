@@ -25,7 +25,7 @@ use crate::config::Config;
 use crate::error::{ApiError, ErrorBody};
 use crate::secrets::Secrets;
 
-pub use trace::{observe, record_attempt_id};
+pub use trace::{RequestId, observe, record_attempt_id};
 
 /// State shared by every handler; later tasks add their services here.
 #[derive(Clone)]
