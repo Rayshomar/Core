@@ -8,11 +8,13 @@ mod common;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use alloy_primitives::{Address, B256, Bytes, U256, keccak256};
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use futures_util::future::join_all;
 use futures_util::stream::{self, BoxStream};
 use http_body_util::BodyExt;
 use protocol::board::{DkgMessage, Eligibility, PublishedKeys};
@@ -26,8 +28,10 @@ use rayshomar_core::elections::transitions::{
 };
 use rayshomar_core::error::ApiError;
 use rayshomar_core::secrets::BoxFuture;
+use rayshomar_core::storage::MAX_CONNECTIONS;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -672,6 +676,33 @@ async fn requests_on_no_election_or_without_an_operator_key(pool: PgPool) {
     for action in ["start", "stop", "cancel"] {
         let (status, _, _) = post(&without, &format!("/v1/elections/{e}/{action}")).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{action}");
+    }
+}
+
+/// More concurrent start requests than the pool has connections, each on its own election, over a
+/// pool of the production size with a short acquire timeout: every one answers 200 (the engine's
+/// cap on concurrent transitions, `elections::transitions`), none waits for a connection it
+/// cannot get.
+#[sqlx::test(migrations = "db/migrations")]
+async fn more_concurrent_starts_than_connections_all_finish(pool: PgPool) {
+    let small = PgPoolOptions::new()
+        .max_connections(MAX_CONNECTIONS)
+        .acquire_timeout(Duration::from_secs(5))
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let app = common::app_with_operator(small).await;
+    let mut uris = Vec::new();
+    for i in 0..=MAX_CONNECTIONS {
+        let (e, _) = startable(&app, &pool, &format!("e{i}")).await;
+        uris.push(format!("/v1/elections/{e}/start"));
+    }
+    let starts = join_all(uris.iter().map(|uri| post(&app, uri)));
+    let answers = tokio::time::timeout(Duration::from_secs(20), starts)
+        .await
+        .expect("the starts finish");
+    for (status, _, body) in answers {
+        assert_eq!(status, StatusCode::OK, "{body}");
     }
 }
 

@@ -14,6 +14,11 @@
 //!   before the DB writes; a refused one rolls the transaction back, so nothing is written. If the
 //!   commit fails after the board operation, the board is ahead of the DB until the
 //!   reconciliation below.
+//! - **Connections:** a transition holds its transaction's connection while a [`DbBoard`] takes a
+//!   second one from the same pool, so at most [`TRANSITIONS`] transitions (and
+//!   reconciliations) of the process run at once, half the pool: transitions alone never exhaust
+//!   it, and a transition waiting for its turn holds no connection. Other work blocked on a locked
+//!   attempt (a registration racing a start) still holds a connection while it waits.
 //! - **Reconciliation** before every transition and at start-up ([`Lifecycle::reconcile_all`]):
 //!   when the board's phase is past the attempt's state (`Locked` starting, `Open` in_progress,
 //!   `Closed` stopped, `Tallying` finishing, and the terminal phases), the attempt takes the
@@ -50,6 +55,7 @@ use protocol::encoding::BlobRef;
 use protocol::ids::AttemptId;
 use serde::Serialize;
 use sqlx::{PgConnection, PgPool};
+use tokio::sync::{Semaphore, SemaphorePermit};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -58,6 +64,18 @@ use crate::elections::configuration;
 use crate::error::ApiError;
 use crate::registry::freeze::freeze;
 use crate::secrets::{BoxFuture, OperatorSigner};
+use crate::storage::MAX_CONNECTIONS;
+
+/// How many transitions and reconciliations of the process run at once (module docs): each
+/// takes up to two pool connections.
+pub const TRANSITIONS: usize = MAX_CONNECTIONS as usize / 2;
+
+static RUNNING: Semaphore = Semaphore::const_new(TRANSITIONS);
+
+/// A turn to run a transition, taken before its transaction's connection.
+async fn turn() -> Result<SemaphorePermit<'static>, ApiError> {
+    RUNNING.acquire().await.map_err(ApiError::internal)
+}
 
 /// The state of an attempt (`attempt_state`, overview §8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
@@ -345,6 +363,7 @@ impl Lifecycle {
         actor: Actor,
     ) -> Result<Transitioned, ApiError> {
         let id = Uuid::from(attempt);
+        let turn = turn().await?;
         let mut tx = self.db.begin().await.map_err(ApiError::internal)?;
         let locked = lock(&mut tx, id).await?;
         let board = (self.boards)(attempt);
@@ -367,6 +386,8 @@ impl Lifecycle {
         let failure = edge.reason().filter(|_| to == AttemptState::Failed);
         record(&mut tx, id, state, to, actor, edge.reason(), failure).await?;
         tx.commit().await.map_err(ApiError::internal)?;
+        // `reconcile` takes its own turn.
+        drop(turn);
 
         if let Edge::Start = edge {
             // `initialize`, then the DKG hook; resumed later if it fails (module docs).
@@ -385,6 +406,7 @@ impl Lifecycle {
     /// returns whether it changed the attempt or its board.
     pub async fn reconcile(&self, attempt: AttemptId) -> Result<bool, ApiError> {
         let id = Uuid::from(attempt);
+        let turn = turn().await?;
         let mut tx = self.db.begin().await.map_err(ApiError::internal)?;
         let locked = lock(&mut tx, id).await?;
         let board = (self.boards)(attempt);
@@ -392,6 +414,7 @@ impl Lifecycle {
         let state = reconcile(&mut tx, id, locked.state, phase).await?;
         let initialized = self.resume(&mut tx, id, state, phase, &*board).await? != phase;
         tx.commit().await.map_err(ApiError::internal)?;
+        drop(turn);
         if initialized {
             self.dkg.started(attempt).await;
         }
