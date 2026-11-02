@@ -290,13 +290,23 @@ async fn tally(pool: &PgPool, attempt: AttemptId, at: i64) {
 
 /// A tally attestation of `hash` by verifier `v` at `at`.
 async fn attestation(pool: &PgPool, attempt: AttemptId, v: u8, hash: [u8; 32], at: i64) {
+    attest(pool, attempt, "tally", v, hash, at).await;
+}
+
+/// A result attestation of `hash` by verifier `v` at `at`.
+async fn result_attestation(pool: &PgPool, attempt: AttemptId, v: u8, hash: [u8; 32], at: i64) {
+    attest(pool, attempt, "result", v, hash, at).await;
+}
+
+async fn attest(pool: &PgPool, attempt: AttemptId, subject: &str, v: u8, hash: [u8; 32], at: i64) {
     sqlx::query(
         "INSERT INTO tally_attestation (attempt_id, verifier, subject, attested_hash, tx_hash,
                                         block_number, created_at)
-         VALUES ($1, $2, 'tally', $3, $3, 1, to_timestamp($4))",
+         VALUES ($1, $2, $3::attestation_subject, $4, $4, 1, to_timestamp($5))",
     )
     .bind(Uuid::from(attempt))
     .bind([v; 20].as_slice())
+    .bind(subject)
     .bind(hash.as_slice())
     .bind(at as f64)
     .execute(pool)
@@ -321,10 +331,13 @@ async fn partial(pool: &PgPool, attempt: AttemptId, party: i16, at: i64) {
     .unwrap();
 }
 
+/// The result hash of [`result`].
+const RESULT: [u8; 32] = [9; 32];
+
 async fn result(pool: &PgPool, attempt: AttemptId) {
     sqlx::query("INSERT INTO result (attempt_id, result, result_hash) VALUES ($1, '{}', $2)")
         .bind(Uuid::from(attempt))
-        .bind([9u8; 32].as_slice())
+        .bind(RESULT.as_slice())
         .execute(pool)
         .await
         .unwrap();
@@ -545,32 +558,58 @@ async fn too_few_partials_fail_with_threshold_not_reached(pool: PgPool) {
     .await;
 }
 
-/// [SM-38], BA-23, ADR-0067: *t* partials but no result after the decryption window's end +
-/// `result_window_secs` fail the attempt with `invalid_partials`, only after that deadline.
+/// An attempt in `finishing` with its tally attested at `posted` + 20 and *t* partials; returns
+/// its result deadline.
+async fn decrypted(pool: &PgPool, attempt: AttemptId, posted: i64) -> i64 {
+    tally(pool, attempt, posted).await;
+    attestation(pool, attempt, 1, TALLY, posted + 10).await;
+    attestation(pool, attempt, 2, TALLY, posted + 20).await;
+    partial(pool, attempt, 2, posted + 30).await;
+    partial(pool, attempt, 1, posted + 40).await;
+    posted + 20 + 3600 + 3600
+}
+
+/// [SM-23], [SM-38], BA-23, ADR-0067: *t* partials but no result hash with *q* result
+/// attestations by the decryption window's end + `result_window_secs` (*q* − 1 of one hash, one
+/// of another, the *q*-th one late), and a `result` row does not change it, fail the attempt with
+/// `invalid_partials`, only after that deadline.
 #[sqlx::test(migrations = "db/migrations")]
-async fn no_result_after_the_result_window_fails_with_invalid_partials(pool: PgPool) {
+async fn no_attested_result_after_the_result_window_fails_with_invalid_partials(pool: PgPool) {
     let attempt = attempt_in(&pool, "finishing").await;
-    let posted = 2_000_000_000;
-    tally(&pool, attempt, posted).await;
-    attestation(&pool, attempt, 1, TALLY, posted + 10).await;
-    attestation(&pool, attempt, 2, TALLY, posted + 20).await;
-    partial(&pool, attempt, 2, posted + 30).await;
-    partial(&pool, attempt, 1, posted + 40).await;
-    let deadline = posted + 20 + 3600 + 3600;
+    let deadline = decrypted(&pool, attempt, 2_000_000_000).await;
+    result_attestation(&pool, attempt, 1, RESULT, deadline - 10).await;
+    result_attestation(&pool, attempt, 2, [0x99; 32], deadline - 10).await;
+    result_attestation(&pool, attempt, 3, RESULT, deadline + 1).await;
+    result(&pool, attempt).await;
     fails_after(&pool, attempt, deadline, deadline + 1, "invalid_partials").await;
 }
 
-/// [SM-38]: an attempt in `finishing` that met every deadline (a result is there), or has no
-/// tally yet, is never failed, however late the tick.
+/// [SM-23]: *t* partials and a result hash with *q* result attestations by the result deadline,
+/// but no `result` row yet, leave the attempt in `finishing` with no `fail` on the board, however
+/// late the tick.
+#[sqlx::test(migrations = "db/migrations")]
+async fn an_attested_result_without_its_row_is_not_failed(pool: PgPool) {
+    let attempt = attempt_in(&pool, "finishing").await;
+    let deadline = decrypted(&pool, attempt, 2_000_000_000).await;
+    result_attestation(&pool, attempt, 1, RESULT, deadline - 20).await;
+    result_attestation(&pool, attempt, 2, RESULT, deadline).await;
+
+    let s = Setup::new(&pool, Phase::Tallying);
+    assert_eq!(s.tick_at(deadline + 1_000_000).await, 0);
+    assert_eq!(outcome(&pool, attempt).await, ("finishing".into(), None));
+    assert!(rows(&pool, attempt).await.is_empty());
+    assert!(s.board.calls().is_empty());
+}
+
+/// [SM-38]: an attempt in `finishing` that met every deadline (an attested result is there), or
+/// has no tally yet, is never failed, however late the tick.
 #[sqlx::test(migrations = "db/migrations")]
 async fn finishing_on_time_or_before_the_tally_is_left_alone(pool: PgPool) {
     let on_time = attempt_in(&pool, "finishing").await;
     let posted = 2_000_000_000;
-    tally(&pool, on_time, posted).await;
-    attestation(&pool, on_time, 1, TALLY, posted + 10).await;
-    attestation(&pool, on_time, 2, TALLY, posted + 20).await;
-    partial(&pool, on_time, 2, posted + 30).await;
-    partial(&pool, on_time, 1, posted + 40).await;
+    let deadline = decrypted(&pool, on_time, posted).await;
+    result_attestation(&pool, on_time, 1, RESULT, deadline - 20).await;
+    result_attestation(&pool, on_time, 2, RESULT, deadline - 10).await;
     result(&pool, on_time).await;
     let no_tally = attempt_in(&pool, "finishing").await;
 

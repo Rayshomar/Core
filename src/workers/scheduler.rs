@@ -27,8 +27,9 @@
 //!     `attestation_window_secs`: `attestation_timeout`;
 //!   - the decryption window opens at the *q*-th of them; fewer than *t* partials by its opening
 //!     + `decryption_window_secs`: `threshold_not_reached`;
-//!   - *t* or more, but no `result` row after the decryption window's end + `result_window_secs`:
-//!     `invalid_partials` (BA-23, ADR-0067).
+//!   - *t* or more, but no result hash with *q* result attestations by the decryption window's
+//!     end + `result_window_secs`: `invalid_partials` ([SM-23], BA-23, ADR-0067). With *q* of
+//!     them and no `result` row yet, the attempt is left alone: posting the result is #42.
 //!
 //!   Each outcome is the engine's `fail` edge: board `fail(reason)` and
 //!   `election_attempt.failure_reason`.
@@ -81,7 +82,7 @@ pub const VERIFICATION_TIMEOUT: &str = "verification_timeout";
 pub const ATTESTATION_TIMEOUT: &str = "attestation_timeout";
 /// Fewer than *t* partials at the decryption deadline (BA-23).
 pub const THRESHOLD_NOT_REACHED: &str = "threshold_not_reached";
-/// *t* or more partials but no attested result at the result deadline (BA-23, ADR-0067).
+/// *t* or more partials but no attested result at the result deadline ([SM-23], BA-23, ADR-0067).
 pub const INVALID_PARTIALS: &str = "invalid_partials";
 
 /// The Scheduler worker.
@@ -247,13 +248,20 @@ impl Scheduler {
         if now <= result_deadline {
             return Ok(None);
         }
-        let result: bool =
-            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM result WHERE attempt_id = $1)")
-                .bind(d.id)
-                .fetch_one(&self.db)
-                .await
-                .map_err(ApiError::internal)?;
-        Ok((!result).then_some(INVALID_PARTIALS))
+        // [SM-23]: an attested result blocks the failure even before the `result` row exists.
+        let attested: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM tally_attestation
+                            WHERE attempt_id = $1 AND subject = 'result'
+                              AND created_at <= to_timestamp($2)
+                            GROUP BY attested_hash HAVING count(*) >= $3)",
+        )
+        .bind(d.id)
+        .bind(result_deadline as f64)
+        .bind(i64::from(d.attestations_required))
+        .fetch_one(&self.db)
+        .await
+        .map_err(ApiError::internal)?;
+        Ok((!attested).then_some(INVALID_PARTIALS))
     }
 
     /// Runs `edge` on `attempt`; returns whether it was applied. A refusal is not an error: a
