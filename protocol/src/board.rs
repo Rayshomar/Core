@@ -16,12 +16,29 @@
 //!   itself), and Core stores that signature in the entry ([DF-13]).
 //! - `publishKeys` has no entry kind of its own (ADR-0069 point 5): it is a kind-9 [`Transition`]
 //!   with action [`TransitionAction::PublishKeys`] whose `data` is `abi.encode(PublishedKeys)`.
-//!   An abort's `data` is `abi.encode(BlobRef blame)`; the other actions have empty `data`.
+//!   An abort's `data` is `abi.encode(BlobRef blame)`; a partial verification's `data` is
+//!   `abi.encode(PartialVerification)`; the other actions have empty `data`.
+//! - A ballot entry (kind 2) is [`Ballot`], with its fixed-size fields first, so a guard can read
+//!   them by offset without loading the bytes. The voter's signature is its submitter signature,
+//!   so a served log proves Core did not invent a ballot (data formats §6 lists it only for DKG
+//!   messages, partials and attestations).
+//! - A verification entry (kind 3) is one batch, [`BallotVerification`], the shape #135 proposes
+//!   for `postVerification`: a `rejected`'s reason code is in the witness slot, a `skipped`'s
+//!   witness the newer verified ballot's index, and any other witness is zero.
+//! - A cipher tally entry (kind 5) is [`CipherTally`]; `tally_hash` is the hash of its cipher
+//!   tally.
+//! - Result attestations share kind 6 with tally attestations, as data formats §6 has no kind for
+//!   them and `tally_attestation.subject` already tells them apart: [`Attestation`]. A verifier
+//!   signs `keccak256(payload)` with its account key as a kind-2 credential does ([DF-13],
+//!   [DF-21]).
+//! - A partial decryption entry (kind 7) is [`PartialDecryption`], a result entry (kind 8)
+//!   [`ElectionResult`] (not `Result`, which would shadow the prelude's in this module).
 
 use alloy_primitives::{Address, B256, Bytes, keccak256};
 use alloy_sol_types::SolValue;
 
 use crate::encoding::{BoardEntryKind, CredentialKind, Party, board_entry_hash};
+use crate::merkle::Role;
 use crate::signature::{eth_signed_message_hash, recover, verify_pop};
 
 #[allow(missing_docs)] // the documentation is the module's and the field comments
@@ -99,12 +116,109 @@ mod sol_types {
             uint8 action;
             /// Reason of an abort, a cancel or a failure; empty otherwise.
             string reason;
-            /// Action data: `abi.encode(PublishedKeys)`, `abi.encode(BlobRef blame)` or empty.
+            /// Action data: `abi.encode(PublishedKeys)`, `abi.encode(BlobRef blame)`,
+            /// `abi.encode(PartialVerification)` or empty.
             bytes data;
+        }
+
+        /// Payload of a ballot entry (kind 2).
+        #[derive(Debug, Default, PartialEq, Eq, Hash)]
+        struct Ballot {
+            /// The eligibility leaf of `role`, `kind`, `credential` and `weight`.
+            bytes32 leaf;
+            /// The ballot's index on the board: consecutive, from 0.
+            uint64 index;
+            /// `keccak256(payload)`.
+            bytes32 payloadHash;
+            /// The leaf's role code.
+            uint8 role;
+            /// The leaf's credential kind code.
+            uint8 kind;
+            /// The leaf's weight.
+            uint64 weight;
+            /// The leaf's stored credential.
+            bytes credential;
+            /// The leaf's Merkle proof.
+            bytes32[] merkleProof;
+            /// Reference to the ballot bytes.
+            BlobRef data;
+            /// The ballot bytes, always on the board (BA-11).
+            bytes payload;
+        }
+
+        /// Payload of a ballot verification entry (kind 3): one batch of equally long lists.
+        #[derive(Debug, Default, PartialEq, Eq, Hash)]
+        struct BallotVerification {
+            /// The ballots' indices.
+            uint64[] indices;
+            /// The final statuses: `BallotStatus` codes.
+            uint8[] statuses;
+            /// A `rejected`'s reason code, or a `skipped`'s witness index; zero otherwise.
+            uint64[] witnesses;
+        }
+
+        /// Payload of a cipher tally entry (kind 5).
+        #[derive(Debug, Default, PartialEq, Eq, Hash)]
+        struct CipherTally {
+            /// Number of counted ballots.
+            uint32 countedCount;
+            /// Hash of the counted-ballot list.
+            bytes32 countedListHash;
+            /// The counted-ballot list.
+            BlobRef countedList;
+            /// The cipher tally; its `hash` is `tally_hash`.
+            BlobRef cipherTally;
+        }
+
+        /// Payload of an attestation entry (kind 6), of a tally or of a result.
+        #[derive(Debug, Default, PartialEq, Eq, Hash)]
+        struct Attestation {
+            /// The attempt's `session_id` ([DF-17]).
+            bytes32 sessionId;
+            /// An `AttestationSubject` code.
+            uint8 subject;
+            /// The attesting verifier's address.
+            address verifier;
+            /// The attested `tally_hash` or `result_hash`.
+            bytes32 attestedHash;
+        }
+
+        /// Payload of a partial decryption entry (kind 7).
+        #[derive(Debug, Default, PartialEq, Eq, Hash)]
+        struct PartialDecryption {
+            /// The attempt's `session_id` ([DF-17]).
+            bytes32 sessionId;
+            /// The party's leaf; zero for Core-API.
+            bytes32 leaf;
+            /// Reference to the partial's bytes.
+            BlobRef data;
+            /// The partial's bytes under `calldata` or `storage`; empty under `offchain`.
+            bytes payload;
+        }
+
+        /// Payload of a result entry (kind 8).
+        #[derive(Debug, Default, PartialEq, Eq, Hash)]
+        struct ElectionResult {
+            /// `keccak256(result)`.
+            bytes32 resultHash;
+            /// The result bytes.
+            bytes result;
+        }
+
+        /// The `data` of a `PartialVerification` transition: Core's finding, informational.
+        #[derive(Debug, Default, PartialEq, Eq, Hash)]
+        struct PartialVerification {
+            /// The party's leaf; zero for Core-API.
+            bytes32 leaf;
+            /// Whether its partial verified.
+            bool valid;
         }
     }
 }
-pub use sol_types::{Configuration, DkgMessage, Eligibility, PublishedKeys, Transition};
+pub use sol_types::{
+    Attestation, Ballot, BallotVerification, CipherTally, Configuration, DkgMessage,
+    ElectionResult, Eligibility, PartialDecryption, PartialVerification, PublishedKeys, Transition,
+};
 
 /// The `to` of a DKG message sent to every party.
 pub const BROADCAST: u16 = u16::MAX;
@@ -127,6 +241,8 @@ pub enum TransitionAction {
     Abort = 6,
     /// `fail(reason)`: `→ Failed` under the conditions of contracts/Design.md §2.2.
     Fail = 7,
+    /// `postPartialVerification`: Core's finding on a partial, informational; the phase stays.
+    PartialVerification = 8,
 }
 
 impl TryFrom<u8> for TransitionAction {
@@ -141,6 +257,7 @@ impl TryFrom<u8> for TransitionAction {
             5 => Self::Cancel,
             6 => Self::Abort,
             7 => Self::Fail,
+            8 => Self::PartialVerification,
             _ => return Err(crate::Error::UnknownCode(code)),
         })
     }
@@ -150,6 +267,89 @@ impl From<TransitionAction> for u8 {
     fn from(action: TransitionAction) -> u8 {
         action as u8
     }
+}
+
+/// A ballot's status (BA-20): `pending` from submission, then one final status. **Proposed** codes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum BallotStatus {
+    /// Not yet flagged; never a target of `postVerification`.
+    Pending = 0,
+    /// Verified.
+    Verified = 1,
+    /// Rejected, with a reason code.
+    Rejected = 2,
+    /// Not verified as a newer ballot of the leaf is, under `last_counts` only.
+    Skipped = 3,
+}
+
+impl TryFrom<u8> for BallotStatus {
+    type Error = crate::Error;
+
+    fn try_from(code: u8) -> Result<Self, crate::Error> {
+        Ok(match code {
+            0 => Self::Pending,
+            1 => Self::Verified,
+            2 => Self::Rejected,
+            3 => Self::Skipped,
+            _ => return Err(crate::Error::UnknownCode(code)),
+        })
+    }
+}
+
+impl From<BallotStatus> for u8 {
+    fn from(status: BallotStatus) -> u8 {
+        status as u8
+    }
+}
+
+/// What an [`Attestation`] attests. **Proposed** codes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum AttestationSubject {
+    /// The posted cipher tally ([TD-15]).
+    Tally = 1,
+    /// A decrypted result ([SM-22]).
+    Result = 2,
+}
+
+impl TryFrom<u8> for AttestationSubject {
+    type Error = crate::Error;
+
+    fn try_from(code: u8) -> Result<Self, crate::Error> {
+        Ok(match code {
+            1 => Self::Tally,
+            2 => Self::Result,
+            _ => return Err(crate::Error::UnknownCode(code)),
+        })
+    }
+}
+
+impl From<AttestationSubject> for u8 {
+    fn from(subject: AttestationSubject) -> u8 {
+        subject as u8
+    }
+}
+
+/// What a voter's client submits for one ballot (ballot submission §7); the leaf is computed from
+/// `role`, `kind`, `credential` and `weight`. **Proposed.**
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BallotSubmission {
+    /// The leaf's role.
+    pub role: Role,
+    /// The leaf's credential kind.
+    pub kind: CredentialKind,
+    /// The leaf's stored credential.
+    pub credential: Bytes,
+    /// The leaf's weight.
+    pub weight: u64,
+    /// The leaf's Merkle proof ([BS-03]).
+    pub proof: Vec<B256>,
+    /// The ballot bytes.
+    pub bytes: Bytes,
+    /// The signature by the credential over the no-chain ballot signature hash ([BS-04], [DF-20],
+    /// [DF-21]); on chain, what the SAC checks instead.
+    pub signature: Bytes,
 }
 
 /// One entry of a served no-chain board log, with both signatures (data formats §6, [DF-14]).

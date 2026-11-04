@@ -37,28 +37,17 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use protocol::ids::AttemptId;
 use sqlx::PgPool;
 use tokio::sync::watch;
 use uuid::Uuid;
 
+pub use crate::clock::{Clock, system_clock};
 use crate::elections::transitions::{Actor, Edge, Lifecycle};
 use crate::error::ApiError;
 use crate::secrets::BoxFuture;
-
-/// The current time, Unix seconds.
-pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
-
-/// The system clock.
-pub fn system_clock() -> Clock {
-    Arc::new(|| {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs() as i64)
-    })
-}
 
 /// What runs once an attempt has entered `finishing`: the tally (#42).
 pub trait TallyHook: Send + Sync + fmt::Debug {

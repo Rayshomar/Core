@@ -2,28 +2,34 @@
 //! stream of its events, implemented by `EvmBoard` (#51) and by [`DbBoard`] in no-chain mode.
 //!
 //! One board is one election attempt, as one BBSC is. The trait has no SQL or `seq` arithmetic, so
-//! `EvmBoard` implements it as well; ballots, verification, tally, attestations, partials and the
-//! result come with #38.
+//! `EvmBoard` implements it as well. The operations from `submit_ballot` on are declared and their
+//! tests written (#145, `tests/board_suite/`); `DbBoard` builds them in #146–#148.
 //!
 //! **Proposed** (until `src/Design.md` §7 states them, #35):
 //! - The payloads are the structs of [`protocol::board`]; [`BoardEvent`] has one variant per entry
-//!   kind of this slice (configuration, DKG message, transition), `publishKeys` included as a
-//!   transition.
+//!   kind, `publishKeys` and `postPartialVerification` included as transitions.
 //! - Every append returns a [`Receipt`]: `seq`, `entry_hash`, the log's `head_hash` when it was
 //!   issued, and the operator's EIP-191 signature over `entry_hash`, which covers `seq` and the
 //!   whole log before it. On the no-chain board it is the entry's own signature.
 //! - [`BulletinBoard::events`] streams every event from the start, or after a [`Cursor`] it
 //!   returned before, and then waits for new ones; a cursor is opaque bytes the caller may store.
 //! - A refused call appends nothing and returns a [`BoardError`] other than `Internal`.
+//! - A ballot's index is consecutive from 0. One verifier has one attestation per subject. A
+//!   deadline is compared as the scheduler does: an action at the deadline is in time, and `fail`
+//!   is allowed only after it (`now > deadline`). The decryption deadline counts from the entry
+//!   that opened the window, and the result deadline from the decryption deadline.
 
 pub mod db;
 
 use std::fmt;
 
-use alloy_primitives::{Address, Bytes, U256};
+use alloy_primitives::{Address, B256, Bytes, U256};
 use futures_util::stream::BoxStream;
-use protocol::board::{Configuration, DkgMessage, Eligibility, PublishedKeys, Transition};
-use protocol::encoding::{B256, BlobRef, ElectionConfig, Party};
+use protocol::board::{
+    Attestation, Ballot, BallotSubmission, BallotVerification, CipherTally, Configuration,
+    DkgMessage, ElectionResult, Eligibility, PartialDecryption, PublishedKeys, Transition,
+};
+use protocol::encoding::{BlobRef, ElectionConfig, Party};
 
 use crate::error::ApiError;
 use crate::secrets::BoxFuture;
@@ -92,6 +98,48 @@ pub trait BulletinBoard: Send + Sync + fmt::Debug {
     /// `Closed`.
     fn fail(&self, reason: String) -> BoxFuture<'_, BoardResult<Receipt>>;
 
+    /// Records a `pending` ballot ([BS-03], [BS-04], [BS-13]–[BS-16], [BS-23], [SM-35]) while
+    /// `Open` and inside `[startTime, endTime)`.
+    fn submit_ballot(&self, ballot: BallotSubmission) -> BoxFuture<'_, BoardResult<Receipt>>;
+
+    /// Sets the final status of each ballot of the batch, all or nothing, while `Open` or `Closed`;
+    /// a final status never changes ([SM-36]).
+    fn post_verification(&self, batch: BallotVerification) -> BoxFuture<'_, BoardResult<Receipt>>;
+
+    /// `Closed → Tallying` (`postTally`), once no ballot is pending.
+    fn post_tally(&self, tally: CipherTally) -> BoxFuture<'_, BoardResult<Receipt>>;
+
+    /// Records a verifier's attestation of the posted tally or of a result, with its account key's
+    /// signature over `keccak256(payload)` ([TD-15], [DF-13], [SM-22]): one per verifier per
+    /// subject. The decryption window opens with *q* distinct tally attestations, if the counted
+    /// count reaches `minCounted` ([TD-04], [TD-05]).
+    fn attest(
+        &self,
+        attestation: Attestation,
+        signature: Bytes,
+    ) -> BoxFuture<'_, BoardResult<Receipt>>;
+
+    /// Records a party's partial while the window is open: Core's own (leaf zero) first, as
+    /// [`Submitter::Operator`], an authority's with its SSK signature over `keccak256(payload)` by
+    /// the party-list leaf it names ([TD-04], [TD-11]–[TD-13], [SM-21], [SM-32]–[SM-34], [DF-13]).
+    fn post_partial(
+        &self,
+        partial: PartialDecryption,
+        submitter: Submitter,
+    ) -> BoxFuture<'_, BoardResult<Receipt>>;
+
+    /// Records Core's finding on a party's partial (`postPartialVerification`); informational, it
+    /// changes no count and opens no `fail` (BA-23).
+    fn post_partial_verification(
+        &self,
+        leaf: B256,
+        valid: bool,
+    ) -> BoxFuture<'_, BoardResult<Receipt>>;
+
+    /// `Tallying → Finished`, by anyone, with *q* distinct result attestations of
+    /// `keccak256(result)` ([SM-22]).
+    fn post_result(&self, result: Bytes) -> BoxFuture<'_, BoardResult<Receipt>>;
+
     /// The board's events in order, from the start or after `from`, each with the cursor to
     /// resume after it; waits for new events instead of ending.
     fn events(&self, from: Option<Cursor>) -> BoxStream<'_, BoardResult<(Cursor, BoardEvent)>>;
@@ -118,7 +166,7 @@ pub enum Phase {
     Failed,
 }
 
-/// Who submits a DKG message.
+/// Who submits a DKG message or a partial.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Submitter {
     /// Core-API as party *n*, with its operator key; the message's leaf is zero.
@@ -150,8 +198,20 @@ pub enum BoardEvent {
     Configured(Box<Configuration>),
     /// A DKG message (kind 4).
     DkgMessage(DkgMessage),
-    /// A transition (kind 9), `publishKeys` included.
+    /// A transition (kind 9), `publishKeys` and `postPartialVerification` included.
     Transition(Transition),
+    /// A ballot (kind 2).
+    Ballot(Box<Ballot>),
+    /// A batch of final statuses (kind 3).
+    BallotVerification(BallotVerification),
+    /// The cipher tally (kind 5).
+    CipherTally(Box<CipherTally>),
+    /// An attestation of the tally or of a result (kind 6).
+    Attestation(Attestation),
+    /// A partial decryption (kind 7).
+    PartialDecryption(PartialDecryption),
+    /// The result (kind 8).
+    Result(ElectionResult),
 }
 
 /// Where an event stream resumes: opaque bytes, which the caller may store and pass back.
@@ -190,10 +250,56 @@ pub enum BoardError {
     /// The payload does not belong to this board (e.g. another attempt's `session_id`).
     #[error("invalid payload: {0}")]
     InvalidPayload(&'static str),
-    /// The log already has a DKG message with this payload's `(round, leaf, to)` ([DF-22]: told
-    /// by the payload, never by the signature bytes).
-    #[error("duplicate DKG message")]
+    /// The log already has a DKG message with this payload's `(round, leaf, to)`, a partial of
+    /// this party or an attestation of this verifier and subject ([DF-22]: told by the payload,
+    /// never by the signature bytes).
+    #[error("duplicate entry")]
     Duplicate,
+    /// The leaf is not in the eligibility tree: a bad proof or fields of another leaf ([BS-03]).
+    #[error("not eligible")]
+    NotEligible,
+    /// The ballot's leaf is in the party list ([BS-13], [SM-35]).
+    #[error("party leaves cannot vote")]
+    PartyLeaf,
+    /// The time is outside the voting window ([BS-14]), or before the end time for `close`.
+    #[error("outside the voting window")]
+    OutsideWindow,
+    /// The leaf has reached `maxBallotsPerLeaf` ([BS-15], [BS-23]).
+    #[error("ballot cap reached")]
+    CapReached,
+    /// The re-voting policy refuses a further ballot of the leaf ([BS-16]).
+    #[error("refused by the re-voting policy")]
+    RevotePolicy,
+    /// No ballot has this index.
+    #[error("unknown ballot")]
+    UnknownBallot,
+    /// The ballot's status is final, or set earlier in the same batch ([SM-36]).
+    #[error("the ballot's status is final")]
+    FinalStatus,
+    /// A ballot is still pending.
+    #[error("a ballot is pending")]
+    PendingBallots,
+    /// The caller is not in the approved verifier set ([TD-15]).
+    #[error("not an approved verifier")]
+    NotAVerifier,
+    /// The attested hash is not the posted tally's.
+    #[error("not the posted tally")]
+    NotThePostedTally,
+    /// The decryption window has not opened ([TD-04], [TD-05]).
+    #[error("the decryption window is not open")]
+    WindowNotOpen,
+    /// The deadline of this operation has passed.
+    #[error("the deadline has passed")]
+    DeadlinePassed,
+    /// Core-API's partial comes first ([TD-11], [SM-21]).
+    #[error("Core-API's partial is not recorded yet")]
+    CorePartialFirst,
+    /// The result lacks *q* distinct attestations of its hash ([SM-22]).
+    #[error("the result is not attested")]
+    NotAttested,
+    /// The reason is unknown, or its condition does not hold ([BS-24], [SM-23]).
+    #[error("failure not allowed")]
+    FailNotAllowed,
     /// The store, the chain or the signer failed. The source is logged, never returned.
     #[error("board error")]
     Internal(#[source] Box<dyn std::error::Error + Send + Sync>),
@@ -202,9 +308,27 @@ pub enum BoardError {
 impl From<BoardError> for ApiError {
     fn from(e: BoardError) -> Self {
         match e {
-            BoardError::WrongPhase(_) | BoardError::Duplicate => Self::Conflict(e.to_string()),
-            BoardError::NotAParty | BoardError::InvalidSignature => Self::Forbidden(e.to_string()),
-            BoardError::InvalidPayload(_) => Self::BadRequest(e.to_string()),
+            BoardError::WrongPhase(_)
+            | BoardError::Duplicate
+            | BoardError::OutsideWindow
+            | BoardError::CapReached
+            | BoardError::RevotePolicy
+            | BoardError::FinalStatus
+            | BoardError::PendingBallots
+            | BoardError::NotThePostedTally
+            | BoardError::WindowNotOpen
+            | BoardError::DeadlinePassed
+            | BoardError::CorePartialFirst
+            | BoardError::NotAttested
+            | BoardError::FailNotAllowed => Self::Conflict(e.to_string()),
+            BoardError::NotAParty
+            | BoardError::InvalidSignature
+            | BoardError::NotEligible
+            | BoardError::PartyLeaf
+            | BoardError::NotAVerifier => Self::Forbidden(e.to_string()),
+            BoardError::InvalidPayload(_) | BoardError::UnknownBallot => {
+                Self::BadRequest(e.to_string())
+            }
             BoardError::NotImplemented | BoardError::Internal(_) => Self::internal(e),
         }
     }

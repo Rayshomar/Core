@@ -5,6 +5,7 @@
 
 pub mod auth;
 pub mod bulletin;
+pub mod clock;
 pub mod config;
 pub mod elections;
 pub mod error;

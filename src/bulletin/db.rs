@@ -19,15 +19,17 @@
 //!   the entries agree under concurrent appends.
 
 use std::collections::{HashSet, VecDeque};
+use std::fmt;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use alloy_primitives::{Address, B256, Bytes, U256};
 use alloy_sol_types::SolValue;
 use futures_util::stream::{self, BoxStream};
 use protocol::board::{
-    BoardEntry, Configuration, DkgMessage, Eligibility, PublishedKeys, Transition,
-    TransitionAction, verify_submitter,
+    Attestation, BallotSubmission, BallotVerification, BoardEntry, CipherTally, Configuration,
+    DkgMessage, Eligibility, PartialDecryption, PublishedKeys, Transition, TransitionAction,
+    verify_submitter,
 };
 use protocol::encoding::{
     BlobRef, BoardEntryKind, ElectionConfig, Party, board_entry_hash, session_id,
@@ -40,6 +42,7 @@ use uuid::Uuid;
 use super::{
     BoardError, BoardEvent, BoardResult, BulletinBoard, Cursor, Phase, Receipt, Submitter,
 };
+use crate::clock::{Clock, system_clock};
 use crate::secrets::{BoxFuture, OperatorSigner};
 
 /// How often an event stream re-reads the log without a wake-up: appends through another
@@ -85,13 +88,23 @@ fn internal(e: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> BoardErro
 }
 
 /// The no-chain board of one attempt.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct DbBoard {
     pool: PgPool,
     signer: Arc<dyn OperatorSigner>,
     attempt: AttemptId,
     /// Bumped after every committed append, to wake this board's event streams.
     appended: Arc<watch::Sender<()>>,
+    /// The entries' `timestamp`.
+    clock: Clock,
+}
+
+impl fmt::Debug for DbBoard {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DbBoard")
+            .field("attempt", &self.attempt)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What the guards of an append need, derived from the log.
@@ -226,6 +239,7 @@ impl State {
                 TransitionAction::Stop | TransitionAction::Close => state.phase = Phase::Closed,
                 TransitionAction::Cancel => state.phase = Phase::Cancelled,
                 TransitionAction::Abort | TransitionAction::Fail => state.phase = Phase::Failed,
+                TransitionAction::PartialVerification => {}
             }
         }
         Ok(state)
@@ -242,13 +256,24 @@ impl State {
 }
 
 impl DbBoard {
-    /// The board of `attempt`, signing with `signer`.
+    /// The board of `attempt`, signing with `signer`, on the system clock.
     pub fn new(pool: PgPool, signer: Arc<dyn OperatorSigner>, attempt: AttemptId) -> Self {
+        Self::with_clock(pool, signer, attempt, system_clock())
+    }
+
+    /// The board of `attempt`, signing with `signer`, its entries' timestamps from `clock`.
+    pub fn with_clock(
+        pool: PgPool,
+        signer: Arc<dyn OperatorSigner>,
+        attempt: AttemptId,
+        clock: Clock,
+    ) -> Self {
         Self {
             pool,
             signer,
             attempt,
             appended: Arc::new(watch::Sender::new(())),
+            clock,
         }
     }
 
@@ -313,10 +338,7 @@ impl DbBoard {
         guard(&state)?;
 
         let (seq, prev_hash) = state.head.map_or((0, B256::ZERO), |(s, h)| (s + 1, h));
-        let timestamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(internal)?
-            .as_secs();
+        let timestamp = u64::try_from((self.clock)()).map_err(internal)?;
         let entry_hash = board_entry_hash(seq, prev_hash, kind.into(), &payload, timestamp);
         let signature = self.signer.sign_eip191(entry_hash).map_err(internal)?;
         sqlx::query(
@@ -363,6 +385,19 @@ impl DbBoard {
         }
         .abi_encode();
         Box::pin(self.append(BoardEntryKind::Transition, payload, None, guard))
+    }
+
+    /// shortcut: only the phase guard, so the phase tests of `tests/board_suite` run over every
+    /// operation; #146–#148 replace each call with the operation's rules.
+    fn not_built(&self, allowed: &'static [Phase]) -> BoxFuture<'_, BoardResult<Receipt>> {
+        Box::pin(async move {
+            let phase = self.phase().await?;
+            Err(if allowed.contains(&phase) {
+                BoardError::NotImplemented
+            } else {
+                BoardError::WrongPhase(phase)
+            })
+        })
     }
 }
 
@@ -531,6 +566,38 @@ impl BulletinBoard for DbBoard {
         self.transition(TransitionAction::Fail, reason, Vec::new(), |s| {
             s.expect(&[Phase::Closed, Phase::Tallying])
         })
+    }
+
+    fn submit_ballot(&self, _: BallotSubmission) -> BoxFuture<'_, BoardResult<Receipt>> {
+        self.not_built(&[Phase::Open])
+    }
+
+    fn post_verification(&self, _: BallotVerification) -> BoxFuture<'_, BoardResult<Receipt>> {
+        self.not_built(&[Phase::Open, Phase::Closed])
+    }
+
+    fn post_tally(&self, _: CipherTally) -> BoxFuture<'_, BoardResult<Receipt>> {
+        self.not_built(&[Phase::Closed])
+    }
+
+    fn attest(&self, _: Attestation, _: Bytes) -> BoxFuture<'_, BoardResult<Receipt>> {
+        self.not_built(&[Phase::Tallying])
+    }
+
+    fn post_partial(
+        &self,
+        _: PartialDecryption,
+        _: Submitter,
+    ) -> BoxFuture<'_, BoardResult<Receipt>> {
+        self.not_built(&[Phase::Tallying])
+    }
+
+    fn post_partial_verification(&self, _: B256, _: bool) -> BoxFuture<'_, BoardResult<Receipt>> {
+        self.not_built(&[Phase::Tallying])
+    }
+
+    fn post_result(&self, _: Bytes) -> BoxFuture<'_, BoardResult<Receipt>> {
+        self.not_built(&[Phase::Tallying])
     }
 
     fn events(&self, from: Option<Cursor>) -> BoxStream<'_, BoardResult<(Cursor, BoardEvent)>> {

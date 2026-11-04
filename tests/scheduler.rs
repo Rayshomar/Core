@@ -14,7 +14,10 @@ use std::time::Duration;
 use alloy_primitives::{Address, B256, Bytes, U256};
 use axum::Router;
 use futures_util::stream::{self, BoxStream};
-use protocol::board::{DkgMessage, Eligibility, PublishedKeys};
+use protocol::board::{
+    Attestation, BallotSubmission, BallotVerification, CipherTally, DkgMessage, Eligibility,
+    PartialDecryption, PublishedKeys,
+};
 use protocol::encoding::{BlobRef, ElectionConfig, Party};
 use protocol::ids::AttemptId;
 use rayshomar_core::bulletin::{
@@ -117,6 +120,38 @@ impl BulletinBoard for Recorder {
 
     fn fail(&self, reason: String) -> BoxFuture<'_, BoardResult<Receipt>> {
         self.op(format!("fail:{reason}"), Phase::Failed)
+    }
+
+    fn submit_ballot(&self, _: BallotSubmission) -> BoxFuture<'_, BoardResult<Receipt>> {
+        Box::pin(async { Err(BoardError::NotImplemented) })
+    }
+
+    fn post_verification(&self, _: BallotVerification) -> BoxFuture<'_, BoardResult<Receipt>> {
+        Box::pin(async { Err(BoardError::NotImplemented) })
+    }
+
+    fn post_tally(&self, _: CipherTally) -> BoxFuture<'_, BoardResult<Receipt>> {
+        Box::pin(async { Err(BoardError::NotImplemented) })
+    }
+
+    fn attest(&self, _: Attestation, _: Bytes) -> BoxFuture<'_, BoardResult<Receipt>> {
+        Box::pin(async { Err(BoardError::NotImplemented) })
+    }
+
+    fn post_partial(
+        &self,
+        _: PartialDecryption,
+        _: Submitter,
+    ) -> BoxFuture<'_, BoardResult<Receipt>> {
+        Box::pin(async { Err(BoardError::NotImplemented) })
+    }
+
+    fn post_partial_verification(&self, _: B256, _: bool) -> BoxFuture<'_, BoardResult<Receipt>> {
+        Box::pin(async { Err(BoardError::NotImplemented) })
+    }
+
+    fn post_result(&self, _: Bytes) -> BoxFuture<'_, BoardResult<Receipt>> {
+        Box::pin(async { Err(BoardError::NotImplemented) })
     }
 
     fn events(&self, _: Option<Cursor>) -> BoxStream<'_, BoardResult<(Cursor, BoardEvent)>> {
