@@ -73,3 +73,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Design changes start with an [ADR](docs/
 ## License
 
 See [LICENSE](LICENSE).
+
+For repository instructions and the Graphify workflow, see [AGENTS.md](AGENTS.md).
