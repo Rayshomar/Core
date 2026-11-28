@@ -12,6 +12,7 @@
 - **Chain first** ([P2](../docs/overview.md#10-design-principles)). Tables fall into two classes:
   - **Core-owned:** state that exists only in Core, such as configuration before deployment, registrations, API keys, Core's key share, the outbox and job state. It must be backed up, except Core's DSK share, which never enters a backup ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)).
   - **Mirror:** copies of on-chain data (contracts, ballots, DKG messages, tally, partials, results) that the indexer can **rebuild from the chain**. In no-chain mode, `board_entry` is the bulletin board itself and is Core-owned.
+  - **Proposed for no-chain mode.** `DbBoard` projects ballot and verification entries into the `ballot` mirror in the append transaction. These rows can be rebuilt by replaying `board_entry` in sequence (§4.8).
 - **Secrets are encrypted or hashed.** Core's DSK share is envelope-encrypted; API keys are stored as hashes.
 - **IDs:** UUID v7 primary keys ([ADR-0064](../docs/adr/0064-development-conventions-and-toolchain.md)). On-chain values are stored as raw `bytea`: addresses 20 bytes, hashes 32 bytes.
 
@@ -256,6 +257,8 @@ Every ballot of an attempt, from staging through verification ([ballot submissio
 | `created_at`, `updated_at` | timestamptz | no | |
 
 **Status flow:** `staged → submitted → on_chain → verified | rejected | skipped`. The last three mirror the BBSC's final statuses and never change ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)). With `last_counts`, a leaf's older pending ballots become `skipped`, without verification, once a newer one is verified ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)). Which ballot counts, and which are superseded, is derived and not stored. `failed` means it never reached the chain. External ballots start at `on_chain`.
+
+**Proposed for no-chain mode.** Each ballot entry writes an `external`, `on_chain` row in the same transaction, with its index, leaf, payload hash, bytes and inline BlobRef. `participant_id` comes from the frozen `eligibility` row for the leaf when available. The UUID v7 derives from the entry's timestamp and hash, and `created_at` and `updated_at` start at that timestamp. Each verification batch projects final statuses, records rejection codes as decimal text, and sets `updated_at` to the verification entry's timestamp. `skip_witness_index` is empty under `single`. The scheduler reads the mirror to find pending ballots, while board guards use `board_entry`.
 
 **Indexes:** `(attempt_id, status)` for the verifier; `(attempt_id, leaf)` for re-voting.
 

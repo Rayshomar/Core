@@ -19,9 +19,8 @@
 //!   An abort's `data` is `abi.encode(BlobRef blame)`; a partial verification's `data` is
 //!   `abi.encode(PartialVerification)`; the other actions have empty `data`.
 //! - A ballot entry (kind 2) is [`Ballot`], with its fixed-size fields first, so a guard can read
-//!   them by offset without loading the bytes. The voter's signature is its submitter signature,
-//!   so a served log proves Core did not invent a ballot (data formats §6 lists it only for DKG
-//!   messages, partials and attestations).
+//!   them by offset without loading the bytes. The board ID supplies the ballot signature's
+//!   domain when verifying the log. The voter's signature is the entry's submitter signature.
 //! - A verification entry (kind 3) is one batch, [`BallotVerification`], the shape #135 proposes
 //!   for `postVerification`: a `rejected`'s reason code is in the witness slot, a `skipped`'s
 //!   witness the newer verified ballot's index, and any other witness is zero.
@@ -34,11 +33,14 @@
 //! - A partial decryption entry (kind 7) is [`PartialDecryption`], a result entry (kind 8)
 //!   [`ElectionResult`] (not `Result`, which would shadow the prelude's in this module).
 
-use alloy_primitives::{Address, B256, Bytes, keccak256};
+use alloy_primitives::{Address, B256, Bytes, U256, keccak256};
 use alloy_sol_types::SolValue;
 
-use crate::encoding::{BoardEntryKind, CredentialKind, Party, board_entry_hash};
-use crate::merkle::Role;
+use crate::encoding::{
+    BoardEntryKind, CredentialKind, Party, ballot_metadata, board_entry_hash,
+    no_chain_ballot_signature_hash,
+};
+use crate::merkle::{Role, leaf, verify_proof};
 use crate::signature::{eth_signed_message_hash, recover, verify_pop};
 
 #[allow(missing_docs)] // the documentation is the module's and the field comments
@@ -136,6 +138,8 @@ mod sol_types {
             uint8 kind;
             /// The leaf's weight.
             uint64 weight;
+            /// The no-chain board ID used in the signature metadata ([DF-20]).
+            address boardId;
             /// The leaf's stored credential.
             bytes credential;
             /// The leaf's Merkle proof.
@@ -352,6 +356,34 @@ pub struct BallotSubmission {
     pub signature: Bytes,
 }
 
+impl Ballot {
+    /// Whether the fields identify an eligible voter in `root` ([BS-03]).
+    pub fn has_valid_proof(&self, root: B256) -> bool {
+        self.role == u8::from(Role::Voter)
+            && CredentialKind::try_from(self.kind).is_ok_and(|kind| {
+                leaf(Role::Voter, kind, &self.credential, self.weight) == self.leaf
+                    && verify_proof(root, self.leaf, &self.merkleProof)
+            })
+    }
+
+    /// Whether `signature` authenticates the recorded payload hash for this board and leaf
+    /// ([BS-04], [DF-20], [DF-21]). No-chain ballots use kinds 1 and 2.
+    pub fn has_valid_signature(&self, signature: &[u8]) -> bool {
+        CredentialKind::try_from(self.kind).is_ok_and(|kind| {
+            matches!(kind, CredentialKind::P256 | CredentialKind::Secp256k1)
+                && verify_pop(
+                    kind,
+                    &self.credential,
+                    no_chain_ballot_signature_hash(
+                        &ballot_metadata(U256::ZERO, self.boardId, self.leaf),
+                        self.payloadHash,
+                    ),
+                    signature,
+                )
+        })
+    }
+}
+
 /// One entry of a served no-chain board log, with both signatures (data formats §6, [DF-14]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoardEntry {
@@ -369,7 +401,8 @@ pub struct BoardEntry {
     pub entry_hash: B256,
     /// Core's operator signature over `entry_hash` (EIP-191, `r‖s‖v`).
     pub signature: Bytes,
-    /// The submitter's signature over `keccak256(payload)` ([DF-13]); `None` for Core's own entries.
+    /// The submitter's signature over `keccak256(payload)` ([DF-13]) or the no-chain ballot
+    /// signature hash ([DF-20]). `None` for Core's own entries.
     pub submitter_signature: Option<Bytes>,
 }
 
@@ -398,8 +431,7 @@ pub enum LogError {
         /// The entry.
         seq: u64,
     },
-    /// A DKG message's submitter signature is missing or not by the party its leaf names, or one
-    /// of Core's own entries carries one.
+    /// A submitter signature is missing or invalid for the leaf, or a Core entry carries one.
     SubmitterSignature {
         /// The entry.
         seq: u64,
@@ -419,12 +451,30 @@ pub fn verify_submitter(party: &Party, payload: &[u8], sig: &[u8]) -> bool {
 
 /// Checks a served board log from its first entry ([DF-14]): consecutive `seq` from 0, each
 /// `prev_hash` the previous `entry_hash` (zero first), each `entry_hash` the hash of its fields,
-/// each operator signature recovering to `operator`, entry 0 a configuration, and each DKG
-/// message's submitter signature valid for the party-list leaf it names ([DF-13]).
+/// each operator signature recovering to `operator`, entry 0 a configuration, and valid DKG
+/// and ballot submitter signatures ([DF-13], [BS-04], [DF-20], [DF-21]). Ballot proofs are
+/// checked against the configuration's eligibility root ([BS-03]).
 ///
-/// Only the kinds of this slice (configuration, DKG message, transition) are accepted; the others
-/// get their rules with #38.
+/// The first ballot supplies the board ID. Use [`verify_log_for_board`] to verify against an
+/// independently known board ID. Tally and later entry kinds are added by #147 and #148.
 pub fn verify_log(entries: &[BoardEntry], operator: Address) -> Result<(), LogError> {
+    verify_log_inner(entries, operator, None)
+}
+
+/// Like [`verify_log`], with the no-chain ballot signature domain fixed to the expected `board_id`.
+pub fn verify_log_for_board(
+    entries: &[BoardEntry],
+    operator: Address,
+    board_id: Address,
+) -> Result<(), LogError> {
+    verify_log_inner(entries, operator, Some(board_id))
+}
+
+fn verify_log_inner(
+    entries: &[BoardEntry],
+    operator: Address,
+    mut board_id: Option<Address>,
+) -> Result<(), LogError> {
     let Some(first) = entries.first() else {
         return Err(LogError::NoConfiguration);
     };
@@ -433,6 +483,7 @@ pub fn verify_log(entries: &[BoardEntry], operator: Address) -> Result<(), LogEr
     }
     let mut prev = B256::ZERO;
     let mut parties: Vec<Party> = Vec::new();
+    let mut root = B256::ZERO;
     for (i, e) in entries.iter().enumerate() {
         let seq = i as u64;
         if e.seq != seq || e.prev_hash != prev {
@@ -448,9 +499,40 @@ pub fn verify_log(entries: &[BoardEntry], operator: Address) -> Result<(), LogEr
         let submitter = LogError::SubmitterSignature { seq };
         match BoardEntryKind::try_from(e.kind) {
             Ok(BoardEntryKind::Configuration) if seq == 0 => {
-                parties = Configuration::abi_decode(&e.payload)
-                    .map_err(|_| payload)?
-                    .parties;
+                let configuration = Configuration::abi_decode(&e.payload).map_err(|_| payload)?;
+                root = configuration.eligibility.root;
+                parties = configuration.parties;
+                if e.submitter_signature.is_some() {
+                    return Err(submitter);
+                }
+            }
+            Ok(BoardEntryKind::Ballot) => {
+                let ballot = Ballot::abi_decode_validate(&e.payload).map_err(|_| payload)?;
+                if ballot.boardId != *board_id.get_or_insert(ballot.boardId)
+                    || ballot.leaf.is_zero()
+                    || parties.iter().any(|party| party.leaf == ballot.leaf)
+                    || !ballot.has_valid_proof(root)
+                    || ballot.payloadHash != ballot.data.hash
+                    || !ballot.data.matches(&ballot.payload)
+                {
+                    return Err(payload);
+                }
+                if !e
+                    .submitter_signature
+                    .as_ref()
+                    .is_some_and(|sig| ballot.has_valid_signature(sig))
+                {
+                    return Err(submitter);
+                }
+            }
+            Ok(BoardEntryKind::BallotVerification) => {
+                let batch =
+                    BallotVerification::abi_decode_validate(&e.payload).map_err(|_| payload)?;
+                if batch.indices.len() != batch.statuses.len()
+                    || batch.indices.len() != batch.witnesses.len()
+                {
+                    return Err(payload);
+                }
                 if e.submitter_signature.is_some() {
                     return Err(submitter);
                 }

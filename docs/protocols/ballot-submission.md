@@ -168,6 +168,9 @@ When the ballot came through Core-API's bundler endpoint, step 3 already ran bef
 - The DB is a cache of the BBSC ([P2](../overview.md#10-design-principles)); the indexer can rebuild it. See [db/Design.md](../../db/Design.md).
 
 ## 7. No-chain mode
+
+> **Status:** 🚧 Partly implemented. [`DbBoard`](../../src/Design.md#7-bulletin-board-abstraction) checks voter role, party-list exclusion, Merkle proof, signature, voting window, cap and the `single` policy before appending. It appends write-once verification batches. The intake endpoint, ciphertext proof check and size limit are #41. `last_counts` is #61.
+
 For development and tests only ([BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)).
 - The voter's client sends `ct` with an SSK signature over `keccak256(abi.encode(bytes metadata, bytes32 payload_hash))` ([ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md); untagged by exception, [data formats §3](data-formats.md#3-hashing-and-domain-separation), [DF-20]) and their Merkle proof to Core-API.
 - Core-API performs the SAC + BBSC checks itself, verifies the proof, and appends an entry to the DB board ([data formats §6](data-formats.md#6-no-chain-board-entries)).

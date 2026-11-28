@@ -161,7 +161,7 @@ Off-chain objects stay available beyond Core-API's own pinning ([BA-11](../adr/B
 
 ## 6. No-chain board entries
 
-> **Status:** 🚧 Partly implemented: the entry hash and the kind codes are in [`protocol::encoding`](../../protocol/src/encoding.rs). The `board_entry` table exists, append-only by trigger ([db/Design.md §4.16](../../db/Design.md#416-board_entry-core-owned-no-chain-mode-only), [ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md) point 4). Core-API's `DbBoard` ([Core-API §7](../../src/Design.md#7-bulletin-board-abstraction)) appends the signed, hash-chained log with receipts, appends an authority's DKG message only with its party's signature and stores it ([DF-13], DKG messages), and marks its configuration entry as a test election ([DF-15]); Core-API serves the log with every signature and `test_election: true` at `GET /v1/attempts/{attempt_id}/board` ([DF-14], [DF-15]); `protocol::board::verify_log` checks a served log. **Proposed:** a receipt's signature is the entry's own operator signature, since the new entry is the head when the receipt is issued. Remaining: partials and attestations ([DF-13], #38).
+> **Status:** 🚧 Partly implemented: the entry hash and the kind codes are in [`protocol::encoding`](../../protocol/src/encoding.rs). The `board_entry` table exists, append-only by trigger ([db/Design.md §4.16](../../db/Design.md#416-board_entry-core-owned-no-chain-mode-only), [ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md) point 4). Core-API's `DbBoard` ([Core-API §7](../../src/Design.md#7-bulletin-board-abstraction)) appends the signed, hash-chained log with receipts, stores authority DKG signatures ([DF-13]) and voter ballot signatures ([DF-20], [DF-21]), and marks its configuration entry as a test election ([DF-15]). Core-API serves the log with every signature and `test_election: true` at `GET /v1/attempts/{attempt_id}/board` ([DF-14], [DF-15]). [`protocol::board`](../../protocol/src/board.rs) verifies served logs through the ballot and verification kinds. **Proposed:** a receipt's signature is the entry's own operator signature, since the new entry is the head when the receipt is issued. Remaining: tally, partials, attestations and result (#38).
 
 In no-chain mode, which is for development and tests only ([BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)), the bulletin board is an append-only, hash-chained log in the Core DB ([BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)):
 
@@ -174,7 +174,12 @@ In no-chain mode, which is for development and tests only ([BA-10](../adr/Base_A
 | `timestamp` | `uint64`: Core's clock |
 | `entry_hash` | `keccak256(abi.encode("rayshomar/board/v1", seq, prev_hash, kind, payload, timestamp))` ([DF-17]) |
 | `signature` | Core's operator key over `entry_hash` (secp256k1, EIP-191) |
-| Submitter signature | For DKG messages and partials, the authority's SSK signature over `keccak256(payload)`, whose payload names the authority's leaf; for attestations, the verifier's account-key signature. Empty for Core's own entries |
+| Submitter signature | DKG messages and partials carry the named authority's SSK signature over `keccak256(payload)`. Attestations carry the verifier's account-key signature. Ballots carry the voter's signature as specified in the proposed payload below. Core's own entries leave it empty. |
+
+The ABI layouts of the **Proposed** ballot payloads are in [`protocol::board`](../../protocol/src/board.rs).
+
+- Kind 2 (`Ballot`) carries the leaf, consecutive index, payload hash, role, credential kind, weight, board ID, credential, Merkle proof, BlobRef and inline bytes. Its submitter signature is the voter's signature over [DF-20], in the format of [DF-21]. The verifier checks the proof against the configuration's eligibility root. Clients with an independently known board ID use `verify_log_for_board` to bind the ballot signature checks to that board.
+- Kind 3 (`BallotVerification`) carries one batch of parallel index, status and witness lists. The witness slot carries the reason code for a rejection, the newer verified index for a skip, or zero for verification. `DbBoard` accepts verified and rejected under `single`. Core signs the entry with its operator key.
 
 - Core returns `(seq, entry_hash, head_hash)` as a signed receipt for every submission.
 - Anyone given the log can verify the chain of hashes and signatures.

@@ -82,10 +82,10 @@ pub trait BulletinBoard: Send + Sync + fmt::Debug {
     /// `Locked → Open`, once the keys are published.
     fn unlock(&self) -> BoxFuture<'_, BoardResult<Receipt>>;
 
-    /// `Open → Closed` before the end time.
+    /// `Open → Closed` on the operator's request.
     fn stop(&self) -> BoxFuture<'_, BoardResult<Receipt>>;
 
-    /// `Open → Closed` at the end time.
+    /// `Open → Closed` at or after the end time.
     fn close(&self) -> BoxFuture<'_, BoardResult<Receipt>>;
 
     /// `Locked` or `Open → Cancelled`.
@@ -99,7 +99,8 @@ pub trait BulletinBoard: Send + Sync + fmt::Debug {
     fn fail(&self, reason: String) -> BoxFuture<'_, BoardResult<Receipt>>;
 
     /// Records a `pending` ballot ([BS-03], [BS-04], [BS-13]–[BS-16], [BS-23], [SM-35]) while
-    /// `Open` and inside `[startTime, endTime)`.
+    /// `Open` and inside `[startTime, endTime)`. `DbBoard` uses the signature format of [DF-20]
+    /// and [DF-21].
     fn submit_ballot(&self, ballot: BallotSubmission) -> BoxFuture<'_, BoardResult<Receipt>>;
 
     /// Sets the final status of each ballot of the batch, all or nothing, while `Open` or `Closed`;

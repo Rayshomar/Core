@@ -361,70 +361,60 @@ async fn resealing_keeps_a_log_valid(pool: PgPool) {
 
 /// [BS-03] Eligibility.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn eligibility(pool: PgPool) {
     generic_eligibility(&DbHarness::new(pool).await).await;
 }
 
 /// [BS-13] [SM-35] Party leaves cannot vote.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn party_leaves_cannot_vote(pool: PgPool) {
     generic_party_leaves_cannot_vote(&DbHarness::new(pool).await).await;
 }
 
 /// [BS-14] The voting window.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn ballot_window(pool: PgPool) {
     generic_ballot_window(&DbHarness::new(pool).await).await;
 }
 
 /// [BS-15] [BS-23] The ballot cap.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn ballot_cap(pool: PgPool) {
     generic_ballot_cap(&DbHarness::new(pool).await).await;
 }
 
 /// [BS-16] Re-voting under `single`.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn revote_single(pool: PgPool) {
     generic_revote_single(&DbHarness::new(pool).await).await;
 }
 
 /// (Contracts §2.1) The ballot records and their events.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn ballot_records(pool: PgPool) {
     generic_ballot_records(&DbHarness::new(pool).await).await;
 }
 
 /// [SM-36] The phases of `post_verification`.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn status_phases(pool: PgPool) {
     generic_status_phases(&DbHarness::new(pool).await).await;
 }
 
 /// [SM-36] Final statuses never change.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn final_statuses_never_change(pool: PgPool) {
     generic_final_statuses_never_change(&DbHarness::new(pool).await).await;
 }
 
 /// [SM-36] Batches are all or nothing.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn status_batches(pool: PgPool) {
     generic_status_batches(&DbHarness::new(pool).await).await;
 }
 
 /// (Contracts §2.2) The times of `close` and `stop`.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn close_and_stop_times(pool: PgPool) {
     generic_close_and_stop_times(&DbHarness::new(pool).await).await;
 }
@@ -660,7 +650,6 @@ async fn assert_stored(board: &DbBoard, sent: &BallotSubmission, index: u64, cas
 /// signature over `no_chain_ballot_signature_hash(ballot_metadata(0, board_id, leaf),
 /// keccak256(bytes))`, and the entry keeps it byte for byte.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn ballots_are_accepted_with_each_signature_kind(pool: PgPool) {
     let h = DbHarness::new(pool).await;
     let cast = h.cast();
@@ -688,7 +677,6 @@ async fn ballots_are_accepted_with_each_signature_kind(pool: PgPool) {
 /// [BS-04] [DF-20] [DF-21] A ballot is refused without a signature, with another key's, over another
 /// payload hash, and over the metadata of another board or another leaf.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn ballots_without_the_voters_signature_are_refused(pool: PgPool) {
     let h = DbHarness::new(pool).await;
     let cast = h.cast();
@@ -767,7 +755,6 @@ async fn ballots_without_the_voters_signature_are_refused(pool: PgPool) {
 /// [DF-21] [BS-04] A kind-3 leaf of the tree has no ballot signature in no-chain mode: its EIP-191
 /// signature and a raw one are both refused (❓ in #38's comment).
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn kind_3_voters_have_no_ballot_signature(pool: PgPool) {
     let h = DbHarness::new(pool).await;
     let cast = h.cast();
@@ -805,7 +792,6 @@ async fn kind_3_voters_have_no_ballot_signature(pool: PgPool) {
 /// bytes: another encoding of the same assertion is not a new ballot under `single`, a byte-identical
 /// resubmission after a rejection is a new one, and each counts against the cap.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn ballot_rules_never_read_signature_bytes(pool: PgPool) {
     let h = DbHarness::new(pool).await;
     let cast = h.cast();
@@ -992,7 +978,6 @@ fn first_of(log: &[BoardEntry], kind: BoardEntryKind) -> usize {
 /// rejects a ballot whose signature, proof or signer is wrong, and a submitter signature on a
 /// verification.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn verify_log_checks_ballots(pool: PgPool) {
     let h = DbHarness::new(pool).await;
     let cast = h.cast();

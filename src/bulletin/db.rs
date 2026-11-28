@@ -7,9 +7,9 @@
 //!   entry's `timestamp`, Core's clock in whole seconds; `kind` holds the snake_case name of its
 //!   `BoardEntryKind` (`configuration`, `dkg_message`, `transition`, …).
 //! - `signature` is the operator's EIP-191 signature over `entry_hash`; `submitter_signature` is
-//!   the authority's signature exactly as submitted, NULL for Core's own entries ([DF-13]).
-//! - The phase and the party list are derived from the board's own log, never from
-//!   `election_attempt`, so the DB stays rebuildable from the board (P2).
+//!   the authority's or voter's signature exactly as submitted ([DF-13], [DF-20]).
+//! - Phase, configuration and ballot status guards use the board log. Ballot appends project to
+//!   the scheduler's `ballot` mirror in the same transaction (P2).
 //! - The configuration entry always has `testElection = true` ([DF-15]).
 //! - Event streams read the log by `seq`; an append wakes the streams of the same `DbBoard` (and
 //!   its clones) at once, and every stream also re-reads the log each [`POLL`].
@@ -27,14 +27,15 @@ use alloy_primitives::{Address, B256, Bytes, U256};
 use alloy_sol_types::SolValue;
 use futures_util::stream::{self, BoxStream};
 use protocol::board::{
-    Attestation, BallotSubmission, BallotVerification, BoardEntry, CipherTally, Configuration,
-    DkgMessage, Eligibility, PartialDecryption, PublishedKeys, Transition, TransitionAction,
-    verify_submitter,
+    Attestation, Ballot, BallotStatus, BallotSubmission, BallotVerification, BoardEntry,
+    CipherTally, Configuration, DkgMessage, Eligibility, PartialDecryption, PublishedKeys,
+    Transition, TransitionAction, verify_submitter,
 };
 use protocol::encoding::{
     BlobRef, BoardEntryKind, ElectionConfig, Party, board_entry_hash, session_id,
 };
 use protocol::ids::AttemptId;
+use protocol::merkle::{Role, leaf};
 use sqlx::{PgConnection, PgPool};
 use tokio::sync::watch;
 use uuid::Uuid;
@@ -45,12 +46,18 @@ use super::{
 use crate::clock::{Clock, system_clock};
 use crate::secrets::{BoxFuture, OperatorSigner};
 
+mod ballots;
+use ballots::{BallotRecord, apply_verification};
+
 /// How often an event stream re-reads the log without a wake-up: appends through another
 /// `DbBoard` of the attempt, or by another Core-API instance.
 const POLL: Duration = Duration::from_secs(1);
 
 /// How many entries an event stream reads at once.
 const PAGE: i64 = 256;
+
+/// The `single` re-voting policy code (`ElectionConfig.sol`).
+const SINGLE: u8 = 1;
 
 /// Where `abi.encode(DkgMessage)` holds `round`, `leaf` and `to`: after the tuple's offset word and
 /// `sessionId`, one 32-byte word each.
@@ -111,12 +118,13 @@ impl fmt::Debug for DbBoard {
 struct State {
     phase: Phase,
     keys_published: bool,
-    /// The configuration entry's party list.
-    parties: Vec<Party>,
+    configuration: Option<Configuration>,
     /// `seq` and `entry_hash` of the last entry.
     head: Option<(u64, B256)>,
     /// The [`DKG_KEY`] bytes of every DKG message.
     dkg_keys: HashSet<Vec<u8>>,
+    /// Ballot records in index order, read for ballot and verification appends.
+    ballots: Vec<BallotRecord>,
 }
 
 /// `seq` and `entry_hash` of the last entry of `attempt`'s log.
@@ -220,15 +228,14 @@ impl State {
         let mut state = Self {
             phase: Phase::Uninitialized,
             keys_published: false,
-            parties: Vec::new(),
+            configuration: None,
             head: head(conn, attempt).await?,
             dkg_keys: dkg_keys.into_iter().map(|(k,)| k).collect(),
+            ballots: Vec::new(),
         };
         for (kind, payload) in rows {
             if kind == kind_name(BoardEntryKind::Configuration) {
-                state.parties = Configuration::abi_decode(&payload)
-                    .map_err(internal)?
-                    .parties;
+                state.configuration = Some(Configuration::abi_decode(&payload).map_err(internal)?);
                 state.phase = Phase::Locked;
                 continue;
             }
@@ -243,6 +250,12 @@ impl State {
             }
         }
         Ok(state)
+    }
+
+    fn configuration(&self) -> BoardResult<&Configuration> {
+        self.configuration
+            .as_ref()
+            .ok_or_else(|| internal("board configuration missing"))
     }
 
     /// Refuses the call unless the phase is one of `allowed`.
@@ -319,14 +332,28 @@ impl DbBoard {
         })
     }
 
-    /// Appends one entry if `guard` accepts the log's state: one transaction, serialized per
-    /// attempt, so a refusal appends nothing and `seq` has no gaps.
+    /// Appends a prepared payload if `guard` accepts the log state and timestamp.
     async fn append(
         &self,
         kind: BoardEntryKind,
         payload: Vec<u8>,
         submitter_signature: Option<Bytes>,
-        guard: impl FnOnce(&State) -> BoardResult<()> + Send,
+        guard: impl FnOnce(&State, u64) -> BoardResult<()> + Send,
+    ) -> BoardResult<Receipt> {
+        self.append_with(kind, submitter_signature, move |state, timestamp| {
+            guard(state, timestamp)?;
+            Ok(payload)
+        })
+        .await
+    }
+
+    /// Builds and appends one entry in a transaction serialized per attempt. Guards and the
+    /// receipt use the same timestamp. A refused call rolls back the log and its projections.
+    async fn append_with(
+        &self,
+        kind: BoardEntryKind,
+        submitter_signature: Option<Bytes>,
+        build: impl FnOnce(&mut State, u64) -> BoardResult<Vec<u8>> + Send,
     ) -> BoardResult<Receipt> {
         let mut tx = self.pool.begin().await.map_err(internal)?;
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
@@ -334,11 +361,16 @@ impl DbBoard {
             .execute(&mut *tx)
             .await
             .map_err(internal)?;
-        let state = State::read(&mut tx, self.id()).await?;
-        guard(&state)?;
-
+        let mut state = State::read(&mut tx, self.id()).await?;
+        if matches!(
+            kind,
+            BoardEntryKind::Ballot | BoardEntryKind::BallotVerification
+        ) {
+            state.ballots = ballots::read(&mut tx, self.id()).await?;
+        }
         let (seq, prev_hash) = state.head.map_or((0, B256::ZERO), |(s, h)| (s + 1, h));
         let timestamp = u64::try_from((self.clock)()).map_err(internal)?;
+        let payload: Bytes = build(&mut state, timestamp)?.into();
         let entry_hash = board_entry_hash(seq, prev_hash, kind.into(), &payload, timestamp);
         let signature = self.signer.sign_eip191(entry_hash).map_err(internal)?;
         sqlx::query(
@@ -350,14 +382,31 @@ impl DbBoard {
         .bind(i64::try_from(seq).map_err(internal)?)
         .bind(prev_hash.as_slice())
         .bind(kind_name(kind))
-        .bind(&payload)
+        .bind(payload.as_ref())
         .bind(i64::try_from(timestamp).map_err(internal)?)
         .bind(entry_hash.as_slice())
         .bind(&signature[..])
-        .bind(submitter_signature.map(|s| s.to_vec()))
+        .bind(submitter_signature.as_ref().map(AsRef::<[u8]>::as_ref))
         .execute(&mut *tx)
         .await
         .map_err(internal)?;
+        let entry = BoardEntry {
+            seq,
+            prev_hash,
+            kind: kind.into(),
+            payload,
+            timestamp,
+            entry_hash,
+            signature: signature.to_vec().into(),
+            submitter_signature,
+        };
+        match kind {
+            BoardEntryKind::Ballot => ballots::mirror_ballot(&mut tx, self.id(), &entry).await?,
+            BoardEntryKind::BallotVerification => {
+                ballots::mirror_verification(&mut tx, self.id(), &entry).await?
+            }
+            _ => {}
+        }
         tx.commit().await.map_err(internal)?;
         self.appended.send_modify(|_| ());
 
@@ -366,7 +415,7 @@ impl DbBoard {
             entry_hash,
             // The new entry is the head when the receipt is issued.
             head_hash: entry_hash,
-            signature: signature.to_vec().into(),
+            signature: entry.signature,
         })
     }
 
@@ -376,7 +425,7 @@ impl DbBoard {
         action: TransitionAction,
         reason: String,
         data: Vec<u8>,
-        guard: impl FnOnce(&State) -> BoardResult<()> + Send + 'static,
+        guard: impl FnOnce(&State, u64) -> BoardResult<()> + Send + 'static,
     ) -> BoxFuture<'_, BoardResult<Receipt>> {
         let payload = Transition {
             action: action.into(),
@@ -388,7 +437,7 @@ impl DbBoard {
     }
 
     /// shortcut: only the phase guard, so the phase tests of `tests/board_suite` run over every
-    /// operation; #146–#148 replace each call with the operation's rules.
+    /// operation; #147 and #148 replace the remaining calls with the operation's rules.
     fn not_built(&self, allowed: &'static [Phase]) -> BoxFuture<'_, BoardResult<Receipt>> {
         Box::pin(async move {
             let phase = self.phase().await?;
@@ -410,6 +459,12 @@ fn event(entry: &BoardEntry) -> BoardResult<BoardEvent> {
             .map_err(internal),
         Ok(BoardEntryKind::DkgMessage) => DkgMessage::abi_decode(payload)
             .map(BoardEvent::DkgMessage)
+            .map_err(internal),
+        Ok(BoardEntryKind::Ballot) => Ballot::abi_decode(payload)
+            .map(|b| BoardEvent::Ballot(Box::new(b)))
+            .map_err(internal),
+        Ok(BoardEntryKind::BallotVerification) => BallotVerification::abi_decode(payload)
+            .map(BoardEvent::BallotVerification)
             .map_err(internal),
         Ok(BoardEntryKind::Transition) => Transition::abi_decode(payload)
             .map(BoardEvent::Transition)
@@ -454,7 +509,7 @@ impl BulletinBoard for DbBoard {
         }
         .abi_encode();
         Box::pin(
-            self.append(BoardEntryKind::Configuration, payload, None, move |s| {
+            self.append(BoardEntryKind::Configuration, payload, None, move |s, _| {
                 s.expect(&[Phase::Uninitialized])?;
                 if !core_last {
                     return Err(BoardError::InvalidPayload("Core-API is not the last party"));
@@ -488,7 +543,7 @@ impl BulletinBoard for DbBoard {
             BoardEntryKind::DkgMessage,
             payload,
             submitter_signature,
-            move |s| {
+            move |s, _| {
                 s.expect(&[Phase::Locked])?;
                 if message.sessionId != own_session {
                     return Err(BoardError::InvalidPayload("session_id of another board"));
@@ -499,6 +554,7 @@ impl BulletinBoard for DbBoard {
                     Submitter::Operator => return Err(BoardError::NotAParty),
                     Submitter::Party { signature } => {
                         let party = s
+                            .configuration()?
                             .parties
                             .iter()
                             .find(|p| !message.leaf.is_zero() && p.leaf == message.leaf)
@@ -522,58 +578,146 @@ impl BulletinBoard for DbBoard {
             TransitionAction::PublishKeys,
             String::new(),
             keys.abi_encode(),
-            |s| s.expect(&[Phase::Locked]),
+            |s, _| s.expect(&[Phase::Locked]),
         )
     }
 
     fn unlock(&self) -> BoxFuture<'_, BoardResult<Receipt>> {
-        self.transition(TransitionAction::Unlock, String::new(), Vec::new(), |s| {
-            s.expect(&[Phase::Locked])?;
-            if s.keys_published {
-                Ok(())
-            } else {
-                Err(BoardError::WrongPhase(s.phase))
-            }
-        })
+        self.transition(
+            TransitionAction::Unlock,
+            String::new(),
+            Vec::new(),
+            |s, _| {
+                s.expect(&[Phase::Locked])?;
+                if s.keys_published {
+                    Ok(())
+                } else {
+                    Err(BoardError::WrongPhase(s.phase))
+                }
+            },
+        )
     }
 
     fn stop(&self) -> BoxFuture<'_, BoardResult<Receipt>> {
-        self.transition(TransitionAction::Stop, String::new(), Vec::new(), |s| {
+        self.transition(TransitionAction::Stop, String::new(), Vec::new(), |s, _| {
             s.expect(&[Phase::Open])
         })
     }
 
     fn close(&self) -> BoxFuture<'_, BoardResult<Receipt>> {
-        self.transition(TransitionAction::Close, String::new(), Vec::new(), |s| {
-            s.expect(&[Phase::Open])
-        })
+        self.transition(
+            TransitionAction::Close,
+            String::new(),
+            Vec::new(),
+            |s, timestamp| {
+                s.expect(&[Phase::Open])?;
+                if timestamp < s.configuration()?.config.endTime {
+                    return Err(BoardError::OutsideWindow);
+                }
+                Ok(())
+            },
+        )
     }
 
     fn cancel(&self) -> BoxFuture<'_, BoardResult<Receipt>> {
-        self.transition(TransitionAction::Cancel, String::new(), Vec::new(), |s| {
-            s.expect(&[Phase::Locked, Phase::Open])
-        })
+        self.transition(
+            TransitionAction::Cancel,
+            String::new(),
+            Vec::new(),
+            |s, _| s.expect(&[Phase::Locked, Phase::Open]),
+        )
     }
 
     fn abort(&self, reason: String, blame: BlobRef) -> BoxFuture<'_, BoardResult<Receipt>> {
-        self.transition(TransitionAction::Abort, reason, blame.abi_encode(), |s| {
-            s.expect(&[Phase::Locked])
-        })
+        self.transition(
+            TransitionAction::Abort,
+            reason,
+            blame.abi_encode(),
+            |s, _| s.expect(&[Phase::Locked]),
+        )
     }
 
     fn fail(&self, reason: String) -> BoxFuture<'_, BoardResult<Receipt>> {
         // shortcut: only the phases; the deadline and partial conditions come with #38.
-        self.transition(TransitionAction::Fail, reason, Vec::new(), |s| {
+        self.transition(TransitionAction::Fail, reason, Vec::new(), |s, _| {
             s.expect(&[Phase::Closed, Phase::Tallying])
         })
     }
 
-    fn submit_ballot(&self, _: BallotSubmission) -> BoxFuture<'_, BoardResult<Receipt>> {
-        self.not_built(&[Phase::Open])
+    /// Verifies the voter and applies the window and re-voting rules before appending
+    /// ([BS-03], [BS-04], [BS-13], [BS-14], [BS-15], [BS-16], [BS-23], [DF-20], [DF-21], [SM-35]).
+    ///
+    /// **Proposed:** `RevotePolicy` also means the configured policy is unsupported.
+    /// shortcut: only `single` accepts submissions until #61 implements `last_counts`.
+    fn submit_ballot(&self, submission: BallotSubmission) -> BoxFuture<'_, BoardResult<Receipt>> {
+        let board_id = self.address();
+        Box::pin(self.append_with(
+            BoardEntryKind::Ballot,
+            Some(submission.signature.clone()),
+            move |s, timestamp| {
+                s.expect(&[Phase::Open])?;
+                let c = s.configuration()?;
+                let voter = leaf(
+                    submission.role,
+                    submission.kind,
+                    &submission.credential,
+                    submission.weight,
+                );
+                if submission.role != Role::Voter
+                    || voter.is_zero()
+                    || c.parties.iter().any(|party| party.leaf == voter)
+                {
+                    return Err(BoardError::PartyLeaf);
+                }
+                // The ballot bytes are carried by the log entry itself (BlobRef strategy 1).
+                let data = crate::registry::freeze::blob(1, &submission.bytes);
+                let ballot = Ballot {
+                    leaf: voter,
+                    index: s.ballots.len() as u64,
+                    payloadHash: data.hash,
+                    role: submission.role.into(),
+                    kind: submission.kind.into(),
+                    weight: submission.weight,
+                    boardId: board_id,
+                    credential: submission.credential,
+                    merkleProof: submission.proof,
+                    data,
+                    payload: submission.bytes,
+                };
+                if !ballot.has_valid_proof(c.eligibility.root) {
+                    return Err(BoardError::NotEligible);
+                }
+                if !ballot.has_valid_signature(&submission.signature) {
+                    return Err(BoardError::InvalidSignature);
+                }
+                let config = &c.config;
+                if !(config.startTime..config.endTime).contains(&timestamp) {
+                    return Err(BoardError::OutsideWindow);
+                }
+                if config.revotePolicy != SINGLE {
+                    return Err(BoardError::RevotePolicy);
+                }
+                let mut earlier = s.ballots.iter().filter(|record| record.leaf == voter);
+                if earlier.clone().count() >= usize::from(config.maxBallotsPerLeaf) {
+                    return Err(BoardError::CapReached);
+                }
+                if !earlier.all(|record| record.status == BallotStatus::Rejected) {
+                    return Err(BoardError::RevotePolicy);
+                }
+                Ok(ballot.abi_encode())
+            },
+        ))
     }
 
-    fn post_verification(&self, _: BallotVerification) -> BoxFuture<'_, BoardResult<Receipt>> {
-        self.not_built(&[Phase::Open, Phase::Closed])
+    /// Appends a batch of write-once status changes atomically ([SM-36]).
+    fn post_verification(&self, batch: BallotVerification) -> BoxFuture<'_, BoardResult<Receipt>> {
+        Box::pin(
+            self.append_with(BoardEntryKind::BallotVerification, None, move |s, _| {
+                s.expect(&[Phase::Open, Phase::Closed])?;
+                apply_verification(&mut s.ballots, &batch)?;
+                Ok(batch.abi_encode())
+            }),
+        )
     }
 
     fn post_tally(&self, _: CipherTally) -> BoxFuture<'_, BoardResult<Receipt>> {
