@@ -421,77 +421,66 @@ async fn close_and_stop_times(pool: PgPool) {
 
 /// (Contracts §2.2–2.3) [SM-36] `post_tally`.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn post_tally(pool: PgPool) {
     generic_post_tally(&DbHarness::new(pool).await).await;
 }
 
 /// [TD-15] [DF-13] Tally attestations.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn tally_attestations(pool: PgPool) {
     generic_tally_attestations(&DbHarness::new(pool).await).await;
 }
 
 /// [TD-15] The times of a tally attestation.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn tally_attestation_times(pool: PgPool) {
     generic_tally_attestation_times(&DbHarness::new(pool).await).await;
 }
 
 /// [TD-04] The gate needs *q* distinct attestations.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn gate_needs_q_attestations(pool: PgPool) {
     generic_gate_needs_q_attestations(&DbHarness::new(pool).await).await;
 }
 
 /// [TD-05] The gate needs `min_counted`.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn gate_needs_min_counted(pool: PgPool) {
     generic_gate_needs_min_counted(&DbHarness::new(pool).await).await;
 }
 
 /// [TD-11] [SM-21] Core-API's partial comes first.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn core_partial_first(pool: PgPool) {
     generic_core_partial_first(&DbHarness::new(pool).await).await;
 }
 
 /// [TD-12] [SM-33] [TD-13] [SM-34] One partial per party.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn one_partial_per_party(pool: PgPool) {
     generic_one_partial_per_party(&DbHarness::new(pool).await).await;
 }
 
 /// [SM-32] [DF-13] The party checks of a partial.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn partial_party_checks(pool: PgPool) {
     generic_partial_party_checks(&DbHarness::new(pool).await).await;
 }
 
 /// [SM-32] [DF-21] A kind-3 party has no partial.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn kind_3_party_cannot_post_a_partial(pool: PgPool) {
     generic_kind_3_party_cannot_post_a_partial(&DbHarness::new(pool).await).await;
 }
 
 /// (BA-23) The decryption deadline of a partial.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn partial_deadline(pool: PgPool) {
     generic_partial_deadline(&DbHarness::new(pool).await).await;
 }
 
 /// [SM-32] The party list is the board's own.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn partial_party_list_is_the_boards(pool: PgPool) {
     generic_partial_party_list_is_the_boards(&DbHarness::new(pool).await).await;
 }
@@ -850,7 +839,6 @@ fn of_kind(log: &[BoardEntry], kind: BoardEntryKind) -> Vec<&BoardEntry> {
 /// [DF-13] Partials and tally attestations keep their submitter signatures byte for byte; Core's own
 /// entries have none.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn partials_and_attestations_keep_their_signatures(pool: PgPool) {
     let h = DbHarness::new(pool).await;
     let cast = h.cast();
@@ -1063,7 +1051,6 @@ async fn verify_log_checks_ballots(pool: PgPool) {
 /// partials, and rejects a partial or attestation whose signature or signer is wrong, an attestation
 /// by an unapproved verifier, and a submitter signature on the tally or on a partial verification.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn verify_log_checks_partials_and_attestations(pool: PgPool) {
     let h = DbHarness::new(pool).await;
     let cast = h.cast();

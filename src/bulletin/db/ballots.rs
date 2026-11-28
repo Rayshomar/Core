@@ -5,9 +5,9 @@ use alloy_sol_types::{SolType, sol_data};
 use protocol::board::{Ballot, BallotStatus, BallotVerification, BoardEntry};
 use serde_json::json;
 use sqlx::PgConnection;
-use uuid::{Builder, Uuid};
+use uuid::Uuid;
 
-use super::{BoardError, BoardResult, internal};
+use super::{BoardError, BoardResult, internal, mirror_id};
 
 #[cfg(test)]
 mod tests;
@@ -101,13 +101,7 @@ pub(super) async fn mirror_ballot(
     entry: &BoardEntry,
 ) -> BoardResult<()> {
     let ballot = Ballot::abi_decode(&entry.payload).map_err(internal)?;
-    let mut random_bytes = [0; 10];
-    random_bytes.copy_from_slice(&entry.entry_hash[..10]);
-    let millis = entry
-        .timestamp
-        .checked_mul(1_000)
-        .ok_or_else(|| internal("ballot timestamp overflows milliseconds"))?;
-    let id = Builder::from_unix_timestamp_millis(millis, &random_bytes).into_uuid();
+    let id = mirror_id(entry)?;
     let payload_ref = json!({
         "strategy": ballot.data.strategy,
         "hash": ballot.data.hash,

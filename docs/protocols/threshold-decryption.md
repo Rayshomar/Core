@@ -49,6 +49,8 @@ sequenceDiagram
 
 ## 3. Tally attestations
 
+> **Status:** 🚧 `DbBoard` authenticates tally attestations from the configured verifier set and opens the decryption window at the *q*-th distinct attestation of the posted tally if the counted count reaches `min_counted` ([TD-04], [TD-05], [TD-15]). The BBSC is #28 and verifier and agent commands are #44 and #45.
+
 A threshold decryption service can be misused as a **decryption oracle**. If the coordinator posted an individual ballot (or a "tally" of a single ballot) as $\mathbf{c}_{\text{tally}}$, honest key holders would decrypt that voter's choices ([security model T18](../security-model.md#4-threats-and-mitigations)). Core-API is the coordinator *and* holds a share, and it also posts the verification flags that decide which ballots are counted (T22). So the check is delegated to **verifiers** and enforced on chain:
 
 - **Verifier set.** The Interface proposes the verifier set (addresses), *q* and `min_counted`. They are DKG session parameters, and every authority approves them in DKG round 0 ([BA-21](../adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters), [key generation §1](key-generation.md#1-parties-and-parameters)). **[TD-02]** *q* MUST be at least 2; *q* = 1 is allowed only with the `insecure-dev` backend ([ADR-0066](../adr/0066-cryptographic-building-blocks.md)). **[TD-03]** Core-API MUST NOT be a verifier. 🚧 Core-API checks both on every election create and edit, comparing addresses as bytes ([`elections::guards`](../../src/elections/guards.rs)); the contracts remain.
@@ -74,6 +76,8 @@ A threshold decryption service can be misused as a **decryption oracle**. If the
 - If all *q* attesting verifiers collude with Core, the protection fails ([security model T19](../security-model.md#4-threats-and-mitigations)). Anyone can recompute the tally later and detect it.
 
 ## 4. Result attestation and failure
+
+> **Status:** 🚧 `DbBoard` accepts partials within the decryption window, with Core first, and counts each configured party once ([TD-11], [TD-12], [TD-13]). Findings update the mirror status without affecting the count. Result attestations, posting and the failure rules are #148. The BBSC is #28.
 
 Core-API holds one share and could otherwise see the result first and then turn the attempt into a failure ([security model T24](../security-model.md#4-threats-and-mitigations)). So ([BA-23](../adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results)):
 
