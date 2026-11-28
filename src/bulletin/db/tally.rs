@@ -63,16 +63,18 @@ pub(super) async fn mirror_attestation(
     entry: &BoardEntry,
 ) -> BoardResult<()> {
     let attestation = Attestation::abi_decode(&entry.payload).map_err(internal)?;
-    if attestation.subject != u8::from(AttestationSubject::Tally) {
-        return Err(internal("unexpected subject in tally attestation mirror"));
-    }
+    let subject = match AttestationSubject::try_from(attestation.subject).map_err(internal)? {
+        AttestationSubject::Tally => "tally",
+        AttestationSubject::Result => "result",
+    };
     sqlx::query(
         "INSERT INTO tally_attestation (attempt_id, verifier, subject, attested_hash,
                                         tx_hash, block_number, created_at)
-         VALUES ($1, $2, 'tally', $3, $4, $5, to_timestamp($6))",
+         VALUES ($1, $2, $3::text::attestation_subject, $4, $5, $6, to_timestamp($7))",
     )
     .bind(attempt)
     .bind(attestation.verifier.as_slice())
+    .bind(subject)
     .bind(attestation.attestedHash.as_slice())
     .bind(entry.entry_hash.as_slice())
     .bind(i64::try_from(entry.seq).map_err(internal)?)

@@ -84,6 +84,8 @@ The BBSC mirrors the attempt's state ([overview §8](../docs/overview.md#8-elect
 | `Cancelled` | Cancelled | `cancel()` by the operator from `Locked` or `Open` only, never after voting ends ([BA-15](../docs/adr/Base_Architecture.md#ba-15-election-attempts-and-transitions)) |
 | `Failed` | Failed | `abort(reason)` by the operator from `Locked` when the DKG cannot complete ([BA-15](../docs/adr/Base_Architecture.md#ba-15-election-attempts-and-transitions)); `fail(reason)` by the operator from `Tallying` after the attestation deadline, or after the decryption deadline if fewer than *t* partials were posted ([BA-15](../docs/adr/Base_Architecture.md#ba-15-election-attempts-and-transitions), [BA-23](../docs/adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results)). `fail(verification_timeout)` from `Closed` when a ballot is still pending at the end of the verification window, and `fail(invalid_partials)` from `Tallying` when *t* or more partials were posted but no result has *q* attestations at the end of the result window ([BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule), [ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)) |
 
+**Proposed (#28):** `attestation_timeout` also covers a tally below `min_counted` after the tally attestation deadline. Even with *q* attestations, that tally leaves the decryption window closed. The no-chain board and scheduler exercise this outcome (S12).
+
 ### 2.3 Functions (conceptual)
 | Function | Caller | Phase | Effect |
 |---|---|---|---|

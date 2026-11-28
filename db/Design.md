@@ -488,7 +488,7 @@ Verifier attestations of the cipher tally and of the result ([BA-22](../docs/adr
 
 **Life cycle:** Finishing; kept forever.
 
-**Proposed** for no-chain mode. Each kind-6 tally attestation is mirrored in its append transaction with subject `tally`. The non-null `tx_hash` and `block_number` store the entry hash and sequence. `created_at` is the entry's timestamp. These fields let a replay rebuild the same rows.
+**Proposed** for no-chain mode. Each kind-6 attestation is mirrored in its append transaction with subject `tally` or `result`, as identified by its payload. The non-null `tx_hash` and `block_number` store the entry hash and sequence. `created_at` is the entry's timestamp. These fields let a replay rebuild the same rows.
 
 ## 5. Data across the life cycle
 

@@ -2,8 +2,7 @@
 //! stream of its events, implemented by `EvmBoard` (#51) and by [`DbBoard`] in no-chain mode.
 //!
 //! One board is one election attempt, as one BBSC is. The trait has no SQL or `seq` arithmetic, so
-//! `EvmBoard` implements it as well. The operations from `submit_ballot` on are declared and their
-//! tests written (#145, `tests/board_suite/`); `DbBoard` builds them in #146–#148.
+//! the shared conformance suite in `tests/board_suite/` can run against either implementation.
 //!
 //! **Proposed** (until `src/Design.md` §7 states them, #35):
 //! - The payloads are the structs of [`protocol::board`]; [`BoardEvent`] has one variant per entry
@@ -38,6 +37,16 @@ pub use db::{DbBoard, LogPage};
 
 /// A board's result type.
 pub type BoardResult<T> = Result<T, BoardError>;
+
+/// A ballot is pending past the verification deadline ([BS-19], [BS-24], ADR-0067).
+pub const VERIFICATION_TIMEOUT: &str = "verification_timeout";
+/// The decryption window has not opened by the tally attestation deadline (BA-16).
+pub const ATTESTATION_TIMEOUT: &str = "attestation_timeout";
+/// Fewer than *t* parties posted partials by the decryption deadline ([SM-23], BA-23).
+pub const THRESHOLD_NOT_REACHED: &str = "threshold_not_reached";
+/// At least *t* parties posted partials, but no result reached *q* attestations by its
+/// deadline ([SM-23], BA-23, ADR-0067).
+pub const INVALID_PARTIALS: &str = "invalid_partials";
 
 /// The bulletin board of one election attempt: a BBSC, or the no-chain board.
 ///
@@ -94,8 +103,8 @@ pub trait BulletinBoard: Send + Sync + fmt::Debug {
     /// `Locked → Failed`: the DKG cannot complete; records the reason and the blame output.
     fn abort(&self, reason: String, blame: BlobRef) -> BoxFuture<'_, BoardResult<Receipt>>;
 
-    /// `→ Failed` under the conditions of `contracts/Design.md` §2.2 (#38); refused before
-    /// `Closed`.
+    /// `Closed` or `Tallying → Failed` once the reason's deadline has passed and its condition
+    /// holds ([BS-24], [SM-23], `contracts/Design.md` §2.2).
     fn fail(&self, reason: String) -> BoxFuture<'_, BoardResult<Receipt>>;
 
     /// Records a `pending` ballot ([BS-03], [BS-04], [BS-13]–[BS-16], [BS-23], [SM-35]) while
@@ -113,7 +122,8 @@ pub trait BulletinBoard: Send + Sync + fmt::Debug {
     /// Records a verifier's attestation of the posted tally or of a result, with its account key's
     /// signature over `keccak256(payload)` ([TD-15], [DF-13], [SM-22]): one per verifier per
     /// subject. The decryption window opens with *q* distinct tally attestations, if the counted
-    /// count reaches `minCounted` ([TD-04], [TD-05]).
+    /// count reaches `minCounted` ([TD-04], [TD-05]). Result attestations are accepted once that
+    /// window opens and through the result deadline.
     fn attest(
         &self,
         attestation: Attestation,

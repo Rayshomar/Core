@@ -487,70 +487,60 @@ async fn partial_party_list_is_the_boards(pool: PgPool) {
 
 /// [TD-13] [SM-34] Partials count by party.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn partials_count_by_party(pool: PgPool) {
     generic_partials_count_by_party(&DbHarness::new(pool).await).await;
 }
 
 /// [SM-22] [TD-15] [DF-13] Result attestations.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn result_attestations(pool: PgPool) {
     generic_result_attestations(&DbHarness::new(pool).await).await;
 }
 
 /// [SM-22] The result deadline.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn result_attestation_deadline(pool: PgPool) {
     generic_result_attestation_deadline(&DbHarness::new(pool).await).await;
 }
 
 /// [SM-22] `post_result`.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn post_result(pool: PgPool) {
     generic_post_result(&DbHarness::new(pool).await).await;
 }
 
 /// (Contracts §2.2, §2.4) An unknown failure reason.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn fail_unknown_reason(pool: PgPool) {
     generic_fail_unknown_reason(&DbHarness::new(pool).await).await;
 }
 
 /// [BS-24] `verification_timeout`.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn fail_verification_timeout(pool: PgPool) {
     generic_fail_verification_timeout(&DbHarness::new(pool).await).await;
 }
 
 /// (BA-16) `attestation_timeout`.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn fail_attestation_timeout(pool: PgPool) {
     generic_fail_attestation_timeout(&DbHarness::new(pool).await).await;
 }
 
 /// [SM-23] `threshold_not_reached`.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn fail_threshold_not_reached(pool: PgPool) {
     generic_fail_threshold_not_reached(&DbHarness::new(pool).await).await;
 }
 
 /// [SM-23] `invalid_partials`.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn fail_invalid_partials(pool: PgPool) {
     generic_fail_invalid_partials(&DbHarness::new(pool).await).await;
 }
 
 /// (BA-23) `post_partial_verification` opens no `fail`.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn partial_verification_opens_no_fail(pool: PgPool) {
     generic_partial_verification_opens_no_fail(&DbHarness::new(pool).await).await;
 }
@@ -1173,7 +1163,6 @@ async fn verify_log_checks_partials_and_attestations(pool: PgPool) {
 /// [DF-14] `verify_log` accepts the full log of an election through every kind, and rejects a result
 /// attestation by an unapproved verifier and a submitter signature on the result.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn verify_log_accepts_a_full_election(pool: PgPool) {
     let h = DbHarness::new(pool).await;
     let cast = h.cast();

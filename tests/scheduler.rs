@@ -2,34 +2,45 @@
 //! end time, the verification window ([BS-19]) and the Finishing deadlines (BA-16, BA-23,
 //! ADR-0067), each acted on only once passed ([SM-38]), and a repeated or concurrent tick applying
 //! one transition. The ticks run on a settable clock and a recording `BulletinBoard` double; the
-//! ballot, tally, attestation, partial and result rows are inserted directly. Needs
+//! ballot, tally, attestation, partial and result rows are inserted directly in the double-based
+//! scenarios. The lifecycle scenarios exercise the signed DB board and its mirrors. Needs
 //! `DATABASE_URL` (a role that may `CREATE DATABASE`).
 
+mod board_suite;
 mod common;
 
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use alloy_primitives::{Address, B256, Bytes, U256};
+use alloy_primitives::{Address, B256, Bytes, U256, keccak256};
+use alloy_sol_types::SolValue;
 use axum::Router;
 use futures_util::stream::{self, BoxStream};
 use protocol::board::{
-    Attestation, BallotSubmission, BallotVerification, CipherTally, DkgMessage, Eligibility,
-    PartialDecryption, PublishedKeys,
+    Attestation, AttestationSubject, BallotStatus, BallotSubmission, BallotVerification,
+    CipherTally, DkgMessage, Eligibility, PartialDecryption, PublishedKeys, Transition,
+    TransitionAction, verify_log,
 };
-use protocol::encoding::{BlobRef, ElectionConfig, Party};
+use protocol::encoding::{
+    BlobRef, BoardEntryKind, CredentialKind, ElectionConfig, Party, ballot_metadata,
+    no_chain_ballot_signature_hash,
+};
 use protocol::ids::AttemptId;
+use protocol::merkle::{Role, leaf};
 use rayshomar_core::bulletin::{
-    BoardError, BoardEvent, BoardResult, BulletinBoard, Cursor, Phase, Receipt, Submitter,
+    ATTESTATION_TIMEOUT, BoardError, BoardEvent, BoardResult, BulletinBoard, Cursor, DbBoard,
+    INVALID_PARTIALS, Phase, Receipt, Submitter, THRESHOLD_NOT_REACHED, VERIFICATION_TIMEOUT,
 };
-use rayshomar_core::elections::transitions::{Boards, Lifecycle, NoDkg};
-use rayshomar_core::secrets::BoxFuture;
-use rayshomar_core::workers::scheduler::{Clock, Scheduler, TallyHook, system_clock};
+use rayshomar_core::elections::transitions::{Actor, AttemptState, Boards, Edge, Lifecycle, NoDkg};
+use rayshomar_core::secrets::{BoxFuture, OperatorSigner};
+use rayshomar_core::workers::scheduler::{Clock, NoTally, Scheduler, TallyHook, system_clock};
 use serde_json::Value;
 use sqlx::PgPool;
 use tokio::sync::watch;
 use uuid::Uuid;
+
+use board_suite::rules::{self, Cast};
 
 // ---- the doubles ----
 
@@ -655,6 +666,263 @@ async fn finishing_on_time_or_before_the_tally_is_left_alone(pool: PgPool) {
         assert!(rows(&pool, attempt).await.is_empty());
     }
     assert!(s.board.calls().is_empty());
+}
+
+// ---- board and scheduler together ----
+
+async fn registered_election(pool: &PgPool, cast: &Cast, min_counted: i32) -> (AttemptId, Uuid) {
+    let attempt = attempt_in(pool, "ready").await;
+    let election = election_of(pool, attempt.into()).await;
+    let verifiers: Vec<_> = cast.verifiers.iter().map(|v| v.address()).collect();
+    sqlx::query("UPDATE election SET verifier_set = $2, min_counted = $3 WHERE id = $1")
+        .bind(election)
+        .bind(sqlx::types::Json(verifiers))
+        .bind(min_counted)
+        .execute(pool)
+        .await
+        .unwrap();
+    let authority = cast.f.k1.address();
+    common::try_participant(
+        pool,
+        election,
+        "a2",
+        "authority",
+        Some(("secp256k1", authority.as_slice())),
+    )
+    .await
+    .unwrap();
+    let voter = cast.voters[0].address();
+    let voter_id = common::try_participant(
+        pool,
+        election,
+        "v1",
+        "voter",
+        Some(("secp256k1", voter.as_slice())),
+    )
+    .await
+    .unwrap();
+    (attempt, voter_id)
+}
+
+async fn submit_frozen_ballot(pool: &PgPool, board: &DbBoard, voter_id: Uuid, cast: &Cast) {
+    let (leaf, proof): (Vec<u8>, Vec<Vec<u8>>) =
+        sqlx::query_as("SELECT leaf, proof FROM eligibility WHERE participant_id = $1")
+            .bind(voter_id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    let leaf = B256::try_from(leaf.as_slice()).unwrap();
+    let proof = proof
+        .iter()
+        .map(|p| B256::try_from(p.as_slice()).unwrap())
+        .collect();
+    let mut ballot = rules::draft(cast, rules::Actor::Voter(0), proof, b"counted ballot");
+    let metadata = ballot_metadata(board.chain_id(), board.address(), leaf);
+    let hash = no_chain_ballot_signature_hash(&metadata, keccak256(&ballot.bytes));
+    ballot.signature = cast.voters[0].sign_hash(hash).unwrap().to_vec().into();
+    board.submit_ballot(ballot).await.unwrap();
+}
+
+async fn signed_attestation(
+    board: &DbBoard,
+    verifier: &dyn OperatorSigner,
+    subject: AttestationSubject,
+    hash: B256,
+) {
+    let attestation = rules::attestation(board, verifier.address(), subject, hash);
+    let signature = verifier
+        .sign_hash(keccak256(attestation.abi_encode()))
+        .unwrap();
+    board
+        .attest(attestation, signature.to_vec().into())
+        .await
+        .unwrap();
+}
+
+async fn assert_board_state(
+    pool: &PgPool,
+    attempt: AttemptId,
+    board: &DbBoard,
+    state: AttemptState,
+    phase: Phase,
+    reason: Option<&str>,
+) {
+    assert_eq!(
+        outcome(pool, attempt).await,
+        (state.to_string(), reason.map(str::to_owned))
+    );
+    assert_eq!(board.phase().await.unwrap(), phase);
+}
+
+/// [BS-19], [BS-24], [SM-22], [SM-23], [SM-38] The scheduler and the real board agree at each
+/// deadline. A quorum on a single result hash prevents failure and lets the engine reconcile
+/// the posted result, even after the result window.
+#[sqlx::test(migrations = "db/migrations")]
+async fn real_board_and_scheduler_agree_on_failure_and_completion(pool: PgPool) {
+    use AttemptState as State;
+    const WINDOW: i64 = 3600;
+    let cast = Cast::new().await;
+    let authority_leaf = leaf(
+        Role::Authority,
+        CredentialKind::Secp256k1,
+        cast.f.k1.address().as_slice(),
+        0,
+    );
+    let now = Arc::new(AtomicI64::new(0));
+    let clock: Clock = {
+        let now = now.clone();
+        Arc::new(move || now.load(Ordering::SeqCst))
+    };
+    let set_time = |at| now.store(at, Ordering::SeqCst);
+    let operator = cast.f.operator.clone();
+    let engine =
+        Lifecycle::no_chain_with_clock(pool.clone(), operator.clone(), B256::ZERO, clock.clone());
+    let scheduler = Scheduler::new(
+        pool.clone(),
+        engine.clone(),
+        clock.clone(),
+        Arc::new(NoTally),
+    );
+
+    for failure in [
+        Some(VERIFICATION_TIMEOUT),
+        Some(ATTESTATION_TIMEOUT),
+        Some(THRESHOLD_NOT_REACHED),
+        Some(INVALID_PARTIALS),
+        None,
+    ] {
+        let min_counted = if failure == Some(ATTESTATION_TIMEOUT) {
+            2
+        } else {
+            1
+        };
+        let (attempt, voter) = registered_election(&pool, &cast, min_counted).await;
+        let board = DbBoard::with_clock(pool.clone(), operator.clone(), attempt, clock.clone());
+        let assert_state = async |state, phase, reason| {
+            assert_board_state(&pool, attempt, &board, state, phase, reason).await;
+        };
+        let (start, end) = times(&pool, attempt).await;
+        assert_state(State::Ready, Phase::Uninitialized, None).await;
+        set_time(start);
+        assert_eq!(scheduler.tick().await.unwrap(), 1);
+        assert_state(State::Starting, Phase::Locked, None).await;
+        board.publish_keys(PublishedKeys::default()).await.unwrap();
+        engine
+            .run(attempt, Edge::Unlock, Actor::Core)
+            .await
+            .unwrap();
+        assert_state(State::InProgress, Phase::Open, None).await;
+        submit_frozen_ballot(&pool, &board, voter, &cast).await;
+
+        set_time(end);
+        assert_eq!(scheduler.tick().await.unwrap(), 0);
+        assert_state(State::InProgress, Phase::Open, None).await;
+        set_time(end + 1);
+        assert_eq!(scheduler.tick().await.unwrap(), 1);
+        assert_state(State::Stopped, Phase::Closed, None).await;
+
+        let (deadline, state, phase) = if failure == Some(VERIFICATION_TIMEOUT) {
+            (end + WINDOW, State::Stopped, Phase::Closed)
+        } else {
+            board
+                .post_verification(rules::batch(&[(0, BallotStatus::Verified, 0)]))
+                .await
+                .unwrap();
+            assert_eq!(scheduler.tick().await.unwrap(), 1);
+            // Give the tally its own post time after the attempt enters Finishing.
+            let posted = end + 2;
+            set_time(posted);
+            board.post_tally(rules::tally(1)).await.unwrap();
+            assert_state(State::Finishing, Phase::Tallying, None).await;
+            for (offset, verifier) in [1, 2].into_iter().zip(&cast.verifiers) {
+                set_time(posted + offset);
+                signed_attestation(
+                    &board,
+                    &**verifier,
+                    AttestationSubject::Tally,
+                    rules::tally_hash(),
+                )
+                .await;
+            }
+            let opened = posted + 2;
+            let deadline = match failure {
+                Some(ATTESTATION_TIMEOUT) => posted + WINDOW,
+                Some(THRESHOLD_NOT_REACHED) => {
+                    rules::core_partial(&board, 0).await.unwrap();
+                    opened + WINDOW
+                }
+                _ => {
+                    rules::core_partial(&board, 0).await.unwrap();
+                    let partial = rules::partial(&board, authority_leaf, 0);
+                    let signature = cast
+                        .f
+                        .k1
+                        .sign_hash(keccak256(partial.abi_encode()))
+                        .unwrap();
+                    board
+                        .post_partial(
+                            partial,
+                            Submitter::Party {
+                                signature: signature.to_vec().into(),
+                            },
+                        )
+                        .await
+                        .unwrap();
+                    opened + 2 * WINDOW
+                }
+            };
+            (deadline, State::Finishing, Phase::Tallying)
+        };
+
+        let result = Bytes::from_static(b"the result");
+        set_time(deadline);
+        if matches!(failure, Some(INVALID_PARTIALS) | None) {
+            let hash = keccak256(&result);
+            let second_hash = if failure.is_some() {
+                keccak256(b"another result")
+            } else {
+                hash
+            };
+            for (verifier, hash) in cast.verifiers.iter().zip([hash, second_hash]) {
+                signed_attestation(&board, &**verifier, AttestationSubject::Result, hash).await;
+            }
+        }
+        assert_eq!(
+            scheduler.tick().await.unwrap(),
+            0,
+            "{failure:?} at deadline"
+        );
+        assert_state(state, phase, None).await;
+
+        set_time(deadline + 1);
+        if let Some(reason) = failure {
+            assert_eq!(
+                scheduler.tick().await.unwrap(),
+                1,
+                "{reason} after deadline"
+            );
+            assert_state(State::Failed, Phase::Failed, failure).await;
+            let log = board.log(0).await.unwrap();
+            let last = log.last().unwrap();
+            assert_eq!(last.kind, u8::from(BoardEntryKind::Transition));
+            assert_eq!(last.timestamp, (deadline + 1) as u64);
+            let transition = Transition::abi_decode(&last.payload).unwrap();
+            assert_eq!(transition.action, u8::from(TransitionAction::Fail));
+            assert_eq!(transition.reason, reason);
+        } else {
+            assert_eq!(
+                scheduler.tick().await.unwrap(),
+                0,
+                "the attested result can still be posted"
+            );
+            assert_state(State::Finishing, Phase::Tallying, None).await;
+            board.post_result(result).await.unwrap();
+            assert!(engine.reconcile(attempt).await.unwrap());
+            assert_state(State::Finished, Phase::Finished, None).await;
+        }
+        assert_eq!(scheduler.tick().await.unwrap(), 0, "terminal attempt");
+        verify_log(&board.log(0).await.unwrap(), operator.address()).unwrap();
+    }
 }
 
 // ---- restart safety ----

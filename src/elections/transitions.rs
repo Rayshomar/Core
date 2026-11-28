@@ -60,6 +60,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::bulletin::{BoardResult, BulletinBoard, DbBoard, Phase};
+use crate::clock::{Clock, system_clock};
 use crate::elections::configuration;
 use crate::error::ApiError;
 use crate::registry::freeze::freeze;
@@ -346,10 +347,25 @@ impl Lifecycle {
     /// The engine of no-chain attempts: each attempt's [`DbBoard`], signed by `signer`, and
     /// [`NoDkg`].
     pub fn no_chain(db: PgPool, signer: Arc<dyn OperatorSigner>, core_instance_id: B256) -> Self {
+        Self::no_chain_with_clock(db, signer, core_instance_id, system_clock())
+    }
+
+    /// The no-chain engine with the given clock for every board append.
+    pub fn no_chain_with_clock(
+        db: PgPool,
+        signer: Arc<dyn OperatorSigner>,
+        core_instance_id: B256,
+        clock: Clock,
+    ) -> Self {
         let pool = db.clone();
         let operator = signer.address();
         let boards: Boards = Arc::new(move |attempt| {
-            Arc::new(DbBoard::new(pool.clone(), signer.clone(), attempt)) as Arc<dyn BulletinBoard>
+            Arc::new(DbBoard::with_clock(
+                pool.clone(),
+                signer.clone(),
+                attempt,
+                clock.clone(),
+            ))
         });
         Self::new(db, boards, Arc::new(NoDkg), operator, core_instance_id)
     }

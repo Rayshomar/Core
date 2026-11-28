@@ -469,17 +469,18 @@ fn has_party_signature(parties: &[Party], leaf: B256, entry: &BoardEntry) -> boo
 /// Checks a served board log from its first entry ([DF-14]): consecutive `seq` from 0, each
 /// `prev_hash` the previous `entry_hash` (zero first), each `entry_hash` the hash of its fields,
 /// each operator signature recovering to `operator`, entry 0 a configuration, and valid DKG,
-/// ballot, tally attestation and partial submitter signatures ([DF-13], [BS-04], [DF-20], [DF-21]).
+/// ballot, attestation and partial submitter signatures ([DF-13], [BS-04], [DF-20], [DF-21]).
 /// Ballot proofs are checked against the configuration's eligibility root ([BS-03]).
+/// The result entry's hash is checked against its bytes.
 ///
 /// The first ballot supplies the board ID. Use [`verify_log_for_board`] to verify against an
-/// independently known board ID. With a board ID the tally attestations and partials are also
+/// independently known board ID. With a board ID attestations and partials are also
 /// checked against its session. Without one, their signed session IDs must agree.
 pub fn verify_log(entries: &[BoardEntry], operator: Address) -> Result<(), LogError> {
     verify_log_inner(entries, operator, None)
 }
 
-/// Like [`verify_log`], with the ballot signature domain and the tally attestation and partial
+/// Like [`verify_log`], with the ballot signature domain and the attestation and partial
 /// session fixed to the expected `board_id`.
 pub fn verify_log_for_board(
     entries: &[BoardEntry],
@@ -504,7 +505,7 @@ fn verify_log_inner(
     let mut parties: Vec<Party> = Vec::new();
     let mut verifiers = Vec::new();
     let mut root = B256::ZERO;
-    let mut tally_session = board_id.map(|id| session_id(U256::ZERO, id));
+    let mut expected_session = board_id.map(|id| session_id(U256::ZERO, id));
     for (i, e) in entries.iter().enumerate() {
         let seq = i as u64;
         if e.seq != seq || e.prev_hash != prev {
@@ -532,7 +533,7 @@ fn verify_log_inner(
                 let ballot = Ballot::abi_decode_validate(&e.payload).map_err(|_| payload)?;
                 if board_id.is_none() {
                     let session = session_id(U256::ZERO, ballot.boardId);
-                    if *tally_session.get_or_insert(session) != session {
+                    if *expected_session.get_or_insert(session) != session {
                         return Err(payload);
                     }
                 }
@@ -579,8 +580,8 @@ fn verify_log_inner(
             }
             Ok(BoardEntryKind::TallyAttestation) => {
                 let a = Attestation::abi_decode_validate(&e.payload).map_err(|_| payload)?;
-                if a.subject != u8::from(AttestationSubject::Tally)
-                    || a.sessionId != *tally_session.get_or_insert(a.sessionId)
+                if AttestationSubject::try_from(a.subject).is_err()
+                    || a.sessionId != *expected_session.get_or_insert(a.sessionId)
                 {
                     return Err(payload);
                 }
@@ -596,10 +597,20 @@ fn verify_log_inner(
             }
             Ok(BoardEntryKind::PartialDecryption) => {
                 let p = PartialDecryption::abi_decode_validate(&e.payload).map_err(|_| payload)?;
-                if p.sessionId != *tally_session.get_or_insert(p.sessionId) {
+                if p.sessionId != *expected_session.get_or_insert(p.sessionId) {
                     return Err(payload);
                 }
                 if !has_party_signature(&parties, p.leaf, e) {
+                    return Err(submitter);
+                }
+            }
+            Ok(BoardEntryKind::Result) => {
+                let result =
+                    ElectionResult::abi_decode_validate(&e.payload).map_err(|_| payload)?;
+                if result.resultHash != keccak256(&result.result) {
+                    return Err(payload);
+                }
+                if e.submitter_signature.is_some() {
                     return Err(submitter);
                 }
             }
