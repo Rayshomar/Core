@@ -172,6 +172,10 @@ mod sol_types {
             BlobRef countedList;
             /// The cipher tally; its `hash` is `tally_hash`.
             BlobRef cipherTally;
+            /// The counted ballot indices, in ascending board index order.
+            uint64[] countedIndices;
+            /// The cipher tally bytes under calldata or storage; empty under off-chain DA.
+            bytes cipherTallyBytes;
         }
 
         /// Payload of an attestation entry (kind 6), of a tally or of a result.

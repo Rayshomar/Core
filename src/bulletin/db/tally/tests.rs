@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use alloy_primitives::{Bytes, keccak256};
+use alloy_sol_types::SolValue;
 use protocol::board::{
     BallotStatus, BallotSubmission, BallotVerification, Configuration, Eligibility, PublishedKeys,
 };
@@ -146,7 +147,8 @@ async fn tally_mirrors_replay_from_the_signed_log(pool: PgPool) {
 
     let posted_at = END + 5;
     advance(posted_at);
-    let counted_list = inline_blob(b"counted list");
+    let counted_indices = vec![0u64];
+    let counted_list = inline_blob(&counted_indices.abi_encode());
     let cipher_tally = inline_blob(b"cipher tally");
     board
         .post_tally(CipherTally {
@@ -154,6 +156,8 @@ async fn tally_mirrors_replay_from_the_signed_log(pool: PgPool) {
             countedListHash: counted_list.hash,
             countedList: counted_list.clone(),
             cipherTally: cipher_tally.clone(),
+            countedIndices: counted_indices,
+            cipherTallyBytes: Bytes::from_static(b"cipher tally"),
         })
         .await
         .unwrap();
