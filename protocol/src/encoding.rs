@@ -174,21 +174,35 @@ impl BlobRef {
         bytes.len() as u64 == self.size && keccak256(bytes) == self.hash
     }
 
-    /// Checks an inline object's size and hash ([DF-05]), or the shape of an off-chain
-    /// reference. An off-chain object's fetched bytes still need a separate `matches` check.
+    /// Checks the placement and reference of a board object (BA-11). For inline objects it
+    /// checks the size and hash ([DF-05]); for off-chain ones it checks the IPFS CID syntax.
+    /// Fetched off-chain bytes still need a separate `matches` check.
     pub(crate) fn matches_board_payload(&self, bytes: &[u8]) -> bool {
         match self.strategy {
             1 | 2 => self.uri.is_empty() && self.matches(bytes),
-            3 => {
-                bytes.is_empty()
-                    && self
-                        .uri
-                        .strip_prefix("ipfs://")
-                        .is_some_and(|cid| !cid.is_empty())
-            }
+            3 => bytes.is_empty() && self.uri.strip_prefix("ipfs://").is_some_and(valid_cid),
             _ => false,
         }
     }
+}
+
+/// Accepts a bare CID in the URI authority, excluding gateway paths and trailing bytes.
+fn valid_cid(text: &str) -> bool {
+    // A 64-byte multihash plus CID headers fits under this bound even in base2.
+    if text.len() > 1_024 || text.contains(['/', '?', '#', '@']) {
+        return false;
+    }
+    if text.len() == 46 && text.starts_with("Qm") {
+        return text
+            .parse::<cid::Cid>()
+            .is_ok_and(|cid| cid.to_string() == text);
+    }
+    let Ok((_, decoded)) = cid::multibase::decode(text) else {
+        return false;
+    };
+    let mut bytes = decoded.as_slice();
+    cid::Cid::read_bytes(&mut bytes).is_ok_and(|cid| cid.version() == cid::Version::V1)
+        && bytes.is_empty()
 }
 
 /// Credential kind code of eligibility §1: the `kind` of `reg_msg` and of a [`Party`] ([DF-17],

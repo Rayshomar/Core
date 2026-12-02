@@ -528,7 +528,8 @@ impl DbBoard {
     }
 
     /// Builds and appends one entry in a transaction serialized per attempt. Guards and the
-    /// receipt use the same timestamp. A refused call rolls back the log and its projections.
+    /// receipt use the same timestamp. A refused call leaves the log and ballot mirror
+    /// unchanged. Restoring derived ballot guards can commit independently of a refused ballot.
     async fn append_with(
         &self,
         kind: BoardEntryKind,
@@ -549,7 +550,18 @@ impl DbBoard {
         let state = State::read(&mut tx, self.id()).await?;
         let (seq, prev_hash) = state.head.map_or((0, B256::ZERO), |(s, h)| (s + 1, h));
         let timestamp = u64::try_from((self.clock)()).map_err(internal)?;
-        let payload: Bytes = build(&mut tx, &state, timestamp).await?.into();
+        let payload: Bytes = match build(&mut tx, &state, timestamp).await {
+            Ok(bytes) => bytes.into(),
+            Err(refusal @ (BoardError::CapReached | BoardError::RevotePolicy))
+                if kind == BoardEntryKind::Ballot =>
+            {
+                // Ballot admission only reads the guard rows after rebuilding them. Keep the
+                // recovery transaction even when those reads refuse the requested append.
+                tx.commit().await.map_err(internal)?;
+                return Err(refusal);
+            }
+            Err(error) => return Err(error),
+        };
         let log_seq = i64::try_from(seq).map_err(internal)?;
         let tally_guard = if kind == BoardEntryKind::CipherTally {
             Some(tally::Guard::validate_payload(&payload)?.encode())

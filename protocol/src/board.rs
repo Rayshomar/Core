@@ -620,7 +620,7 @@ fn verify_log_inner(
                     || !ballot.has_valid_proof(root)
                     || ballot.data.strategy != inline_strategy(storage_strategy)
                     || ballot.payloadHash != ballot.data.hash
-                    || !ballot.data.matches(&ballot.payload)
+                    || !ballot.data.matches_board_payload(&ballot.payload)
                 {
                     return Err(payload);
                 }

@@ -493,7 +493,7 @@ Verifier attestations of the cipher tally and of the result ([BA-22](../docs/adr
 
 ### 4.20 `db_board_ballot_state` and `db_board_ballot_checkpoint` (no-chain projections)
 
-`DbBoard` updates both projections in the transaction that appends a ballot or verification batch. The guard state is independent of the application `ballot` mirror. It has indexed lookups by leaf for the ballot cap and re-voting, by ballot index for write-once verification, and by status for pending and counted ballots ([BS-15], [BS-16], [BS-23], [SM-36]). When the checkpoint is absent or behind the latest ballot or verification entry, the next operation that uses the guard state rebuilds it from the signed log under the attempt lock.
+`DbBoard` updates both projections in the transaction that appends a ballot or verification batch. The guard state is independent of the application `ballot` mirror. It has indexed lookups by leaf for the ballot cap and re-voting, by ballot index for write-once verification, and by status for pending and counted ballots ([BS-15], [BS-16], [BS-23], [SM-36]). When the checkpoint is absent or behind the latest ballot or verification entry, the next operation that uses the guard state rebuilds it from the signed log under the attempt lock. If an authenticated ballot is then refused by the cap or re-voting guard, the rebuilt checkpoint persists without an append or change to the application mirror.
 
 | Table | Columns | Meaning |
 |---|---|---|

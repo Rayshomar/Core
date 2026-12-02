@@ -1577,7 +1577,6 @@ async fn verification_at_the_deadline_succeeds_but_late_verification_cannot_clea
 
 /// [TD-12] [DF-05]: a malformed IPFS reference leaves the signed partial slot available.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn offchain_partial_requires_a_cid(pool: PgPool) {
     let h = DbHarness::new(pool).await;
     let mut e = Election::new(h.cast(), Rules::default());
@@ -1650,7 +1649,6 @@ async fn offchain_partial_requires_a_cid(pool: PgPool) {
 
 /// [DF-05] [DF-14]: an inline storage ballot carries no URI even if its bytes and signature match.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn log_refuses_a_uri_on_an_inline_storage_ballot(pool: PgPool) {
     let h = DbHarness::new(pool).await;
     let mut e = Election::new(h.cast(), Rules::default());
@@ -1674,7 +1672,6 @@ async fn log_refuses_a_uri_on_an_inline_storage_ballot(pool: PgPool) {
 
 /// [BS-15] [BS-16]: a refused re-vote can repair derived state without writing to the board.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn refused_revote_preserves_the_rebuilt_ballot_checkpoint(pool: PgPool) {
     let h = DbHarness::new(pool.clone()).await;
     let e = Election::new(h.cast(), Rules::default());
