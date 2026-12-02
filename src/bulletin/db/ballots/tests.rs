@@ -58,6 +58,7 @@ async fn ballot_mirror_replays_and_drives_the_scheduler(pool: PgPool) {
                 startTime: START as u64,
                 endTime: END as u64,
                 revotePolicy: 1,
+                storageStrategy: 1,
                 maxBallotsPerLeaf: 2,
                 coreOperator: operator.address(),
                 ..Default::default()

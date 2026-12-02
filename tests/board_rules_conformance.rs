@@ -1468,7 +1468,6 @@ async fn false_inline_partial_reference_is_refused_and_leaves_party_slot_free(po
 /// BA-11 [DF-05] [TD-12]: a storage election carries storage ballots and only its frozen
 /// object placement is accepted for the tally and for a party's partial.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn frozen_storage_strategy_applies_to_ballots_tallies_and_partials(pool: PgPool) {
     let h = DbHarness::new(pool).await;
     let mut e = Election::new(h.cast(), Rules::default());
@@ -1539,7 +1538,6 @@ async fn frozen_storage_strategy_applies_to_ballots_tallies_and_partials(pool: P
 
 /// [BS-19] [BS-24]: a late status cannot prevent the required verification timeout.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn verification_at_the_deadline_succeeds_but_late_verification_cannot_clear_timeout(
     pool: PgPool,
 ) {

@@ -11,13 +11,53 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::{BoardResult, internal, mirror_id};
+use super::{BoardError, BoardResult, internal, mirror_id};
 
 #[cfg(test)]
 mod tests;
 
 fn blob_ref(data: &BlobRef) -> Value {
     json!({"strategy": data.strategy, "hash": data.hash, "size": data.size, "uri": data.uri})
+}
+
+/// The fixed-size metadata stored on the signed entry after checking its commitments
+/// ([TD-05], [DF-05]). The signed payload remains the source for independent verification.
+pub(super) struct Guard {
+    pub(super) count: u32,
+    pub(super) hash: B256,
+}
+
+impl Guard {
+    pub(super) fn validate_payload(bytes: &[u8]) -> BoardResult<Self> {
+        let (tally, count) = CipherTally::decode_logged(bytes).map_err(internal)?;
+        let count = count.ok_or(BoardError::InvalidPayload(
+            "invalid counted list or cipher tally commitment",
+        ))?;
+        Ok(Self {
+            count,
+            hash: tally.cipherTally.hash,
+        })
+    }
+
+    pub(super) fn encode(&self) -> [u8; 36] {
+        let mut bytes = [0; 36];
+        bytes[..4].copy_from_slice(&self.count.to_be_bytes());
+        bytes[4..].copy_from_slice(self.hash.as_slice());
+        bytes
+    }
+
+    pub(super) fn decode(bytes: &[u8]) -> BoardResult<Option<Self>> {
+        if bytes.is_empty() {
+            return Ok(None);
+        }
+        let (count, hash) = bytes
+            .split_first_chunk::<4>()
+            .ok_or_else(|| internal("short tally guard metadata"))?;
+        Ok(Some(Self {
+            count: u32::from_be_bytes(*count),
+            hash: B256::try_from(hash).map_err(internal)?,
+        }))
+    }
 }
 
 /// The party list uses one-based indices, including Core-API at the end.

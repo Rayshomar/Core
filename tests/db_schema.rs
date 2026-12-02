@@ -48,7 +48,7 @@ const TABLES: [&str; 26] = [
 ];
 
 /// Every fixed-length `bytea` column: table, column, required length in bytes.
-const FIXED_LENGTH: [(&str, &str, usize); 35] = [
+const FIXED_LENGTH: [(&str, &str, usize); 36] = [
     ("deployer", "address", 20),
     ("election_attempt", "bbsc_address", 20),
     ("election_attempt", "eligibility_root", 32),
@@ -63,6 +63,7 @@ const FIXED_LENGTH: [(&str, &str, usize); 35] = [
     ("contract", "deploy_tx", 32),
     ("ballot", "leaf", 32),
     ("db_board_ballot_state", "leaf", 32),
+    ("board_entry", "tally_guard", 36),
     ("ballot", "payload_hash", 32),
     ("ballot", "user_op_hash", 32),
     ("ballot", "tx_hash", 32),

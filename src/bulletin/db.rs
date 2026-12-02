@@ -29,8 +29,8 @@ use futures_util::stream::{self, BoxStream};
 use protocol::board::{
     Attestation, AttestationSubject, Ballot, BallotSubmission, BallotVerification, BoardEntry,
     CipherTally, Configuration, DkgMessage, ElectionResult, Eligibility, PartialDecryption,
-    PartialVerification, PublishedKeys, Transition, TransitionAction, verify_attestation,
-    verify_submitter,
+    PartialVerification, PublishedKeys, Transition, TransitionAction, inline_strategy,
+    verify_attestation, verify_submitter,
 };
 use protocol::encoding::{
     BlobRef, BoardEntryKind, ElectionConfig, Party, board_entry_hash, session_id,
@@ -133,8 +133,7 @@ impl fmt::Debug for DbBoard {
 }
 
 struct PostedTally {
-    hash: B256,
-    checked_count: Option<u32>,
+    guard: Option<tally::Guard>,
     timestamp: u64,
 }
 
@@ -236,12 +235,13 @@ pub struct LogPage {
 }
 
 impl State {
-    /// Reads non-ballot guards from the log, projecting only the keys of DKG messages and
-    /// partials and skipping result bytes.
+    /// Reads non-ballot guards from the log. Tally windows use the admission metadata on the
+    /// immutable entry, so this read never loads the inline count list or cipher tally.
     async fn read(conn: &mut PgConnection, attempt: Uuid) -> BoardResult<Self> {
         let rows: Vec<(String, Vec<u8>, i64)> = sqlx::query_as(
             "SELECT kind, CASE WHEN kind = 'partial_decryption' THEN substring(payload FROM $2 FOR $3)
                                WHEN kind = 'dkg_message' THEN substring(payload FROM $4 FOR $5)
+                               WHEN kind = 'cipher_tally' THEN coalesce(tally_guard, ''::bytea)
                                WHEN kind = 'result' THEN ''::bytea
                                ELSE payload END, extract(epoch FROM created_at)::bigint
              FROM board_entry WHERE attempt_id = $1 AND kind IN
@@ -297,11 +297,8 @@ impl State {
                     state.dkg_keys.insert(payload);
                 }
                 "cipher_tally" => {
-                    let (tally, checked_count) =
-                        CipherTally::decode_logged(&payload).map_err(internal)?;
                     state.tally = Some(PostedTally {
-                        hash: tally.cipherTally.hash,
-                        checked_count,
+                        guard: tally::Guard::decode(&payload)?,
                         timestamp: u64::try_from(timestamp).map_err(internal)?,
                     });
                     state.phase = Phase::Tallying;
@@ -335,8 +332,9 @@ impl State {
                 let policy = &config.verifierPolicy;
                 if self.tally_attesters.len() == usize::from(policy.q)
                     && tally
-                        .checked_count
-                        .is_some_and(|count| count >= policy.minCounted)
+                        .guard
+                        .as_ref()
+                        .is_some_and(|guard| guard.count >= policy.minCounted)
                 {
                     self.decryption_deadline =
                         Some(timestamp + u64::from(config.deadlines.decryptionWindowSecs));
@@ -351,6 +349,13 @@ impl State {
             _ => {}
         }
         Ok(())
+    }
+
+    fn verification_deadline(&self) -> BoardResult<u64> {
+        let config = &self.configuration()?.config;
+        Ok(config
+            .endTime
+            .saturating_add(u64::from(config.deadlines.verificationWindowSecs)))
     }
 
     fn attestation_deadline(&self) -> BoardResult<u64> {
@@ -397,11 +402,7 @@ impl State {
     fn check_failure(&self, reason: &str, now: u64, pending: bool) -> BoardResult<()> {
         self.expect(&[Phase::Closed, Phase::Tallying])?;
         let allowed = if self.phase == Phase::Closed && reason == VERIFICATION_TIMEOUT {
-            let config = &self.configuration()?.config;
-            now > config
-                .endTime
-                .saturating_add(u64::from(config.deadlines.verificationWindowSecs))
-                && pending
+            now > self.verification_deadline()? && pending
         } else {
             self.tally_failure(now)? == Some(reason)
         };
@@ -550,12 +551,17 @@ impl DbBoard {
         let timestamp = u64::try_from((self.clock)()).map_err(internal)?;
         let payload: Bytes = build(&mut tx, &state, timestamp).await?.into();
         let log_seq = i64::try_from(seq).map_err(internal)?;
+        let tally_guard = if kind == BoardEntryKind::CipherTally {
+            Some(tally::Guard::validate_payload(&payload)?.encode())
+        } else {
+            None
+        };
         let entry_hash = board_entry_hash(seq, prev_hash, kind.into(), &payload, timestamp);
         let signature = self.signer.sign_eip191(entry_hash).map_err(internal)?;
         sqlx::query(
             "INSERT INTO board_entry (attempt_id, seq, prev_hash, kind, payload, created_at,
-                                      entry_hash, signature, submitter_signature)
-             VALUES ($1, $2, $3, $4, $5, to_timestamp($6), $7, $8, $9)",
+                                      entry_hash, signature, submitter_signature, tally_guard)
+             VALUES ($1, $2, $3, $4, $5, to_timestamp($6), $7, $8, $9, $10)",
         )
         .bind(self.id())
         .bind(log_seq)
@@ -566,6 +572,7 @@ impl DbBoard {
         .bind(entry_hash.as_slice())
         .bind(&signature[..])
         .bind(submitter_signature.as_ref().map(AsRef::<[u8]>::as_ref))
+        .bind(tally_guard.as_ref().map(<[u8; 36]>::as_slice))
         .execute(&mut *tx)
         .await
         .map_err(internal)?;
@@ -893,8 +900,11 @@ impl BulletinBoard for DbBoard {
                     {
                         return Err(BoardError::PartyLeaf);
                     }
-                    // The ballot bytes are carried by the log entry itself (BlobRef strategy 1).
-                    let data = crate::registry::freeze::blob(1, &submission.bytes);
+                    // BA-11 keeps ballots inline even for an off-chain election.
+                    let data = crate::registry::freeze::blob(
+                        inline_strategy(c.config.storageStrategy),
+                        &submission.bytes,
+                    );
                     let mut ballot = Ballot {
                         leaf: voter,
                         index: 0,
@@ -931,15 +941,19 @@ impl BulletinBoard for DbBoard {
         ))
     }
 
-    /// Appends a batch of write-once status changes atomically ([SM-36]).
+    /// Appends a batch of write-once status changes atomically before the cutoff
+    /// ([BS-19], [BS-24], [SM-36]).
     fn post_verification(&self, batch: BallotVerification) -> BoxFuture<'_, BoardResult<Receipt>> {
         let attempt = self.id();
         Box::pin(self.append_with(
             BoardEntryKind::BallotVerification,
             None,
-            move |conn, s, _| {
+            move |conn, s, now| {
                 Box::pin(async move {
                     s.expect(&[Phase::Open, Phase::Closed])?;
+                    if now > s.verification_deadline()? {
+                        return Err(BoardError::DeadlinePassed);
+                    }
                     ballots::refresh(conn, attempt).await?;
                     ballots::verify(conn, attempt, &batch).await?;
                     Ok(batch.abi_encode())
@@ -959,10 +973,11 @@ impl BulletinBoard for DbBoard {
                     if ballots::has_pending(conn, attempt).await? {
                         return Err(BoardError::PendingBallots);
                     }
-                    if tally.checked_count().is_none() || !tally.has_valid_cipher_tally() {
-                        return Err(BoardError::InvalidPayload(
-                            "invalid counted list or cipher tally commitment",
-                        ));
+                    let strategy = s.configuration()?.config.storageStrategy;
+                    if tally.cipherTally.strategy != strategy
+                        || tally.countedList.strategy != inline_strategy(strategy)
+                    {
+                        return Err(BoardError::InvalidPayload("tally storage strategy"));
                     }
                     if tally.countedIndices != ballots::counted_indices(conn, attempt).await? {
                         return Err(BoardError::InvalidPayload(
@@ -1010,7 +1025,9 @@ impl BulletinBoard for DbBoard {
                     let (attesters, deadline) = match subject {
                         AttestationSubject::Tally => {
                             let tally = s.posted_tally()?;
-                            if attestation.attestedHash != tally.hash {
+                            if tally.guard.as_ref().map(|guard| guard.hash)
+                                != Some(attestation.attestedHash)
+                            {
                                 return Err(BoardError::NotThePostedTally);
                             }
                             (&s.tally_attesters, s.attestation_deadline()?)
@@ -1077,6 +1094,9 @@ impl BulletinBoard for DbBoard {
                     }
                     if s.partial_parties.contains(&partial.leaf) {
                         return Err(BoardError::Duplicate);
+                    }
+                    if partial.data.strategy != s.configuration()?.config.storageStrategy {
+                        return Err(BoardError::InvalidPayload("partial storage strategy"));
                     }
                     if !partial.has_valid_data() {
                         return Err(BoardError::InvalidPayload(

@@ -413,8 +413,10 @@ pub struct BoardEntry {
     pub entry_hash: B256,
     /// Core's operator signature over `entry_hash` (EIP-191, `r‖s‖v`).
     pub signature: Bytes,
-    /// The submitter's signature over `keccak256(payload)` ([DF-13]) or the no-chain ballot
-    /// signature hash ([DF-20]). `None` for Core's own entries.
+    /// For kind-2 ballot entries, the voter's signature over the no-chain ballot signature
+    /// hash binds the attempt, leaf and ballot hash ([DF-20], [DF-21]). For DKG messages,
+    /// partials and attestations, it covers `keccak256(payload)` ([DF-13]). Core's own
+    /// entries have no submitter signature.
     pub submitter_signature: Option<Bytes>,
 }
 
@@ -476,6 +478,11 @@ fn has_party_signature(parties: &[Party], leaf: B256, entry: &BoardEntry) -> boo
             .is_some_and(|p| verify_submitter(p, &entry.payload, sig)),
         (Some(_), true) => false,
     }
+}
+
+/// The configuration's strategy for objects that remain inline on a board (BA-11).
+pub fn inline_strategy(storage_strategy: u8) -> u8 {
+    if storage_strategy == 2 { 2 } else { 1 }
 }
 
 impl CipherTally {
@@ -573,6 +580,7 @@ fn verify_log_inner(
     let mut parties: Vec<Party> = Vec::new();
     let mut verifiers = Vec::new();
     let mut root = B256::ZERO;
+    let mut storage_strategy = 0;
     let mut expected_session = board_id.map(|id| session_id(U256::ZERO, id));
     for (i, e) in entries.iter().enumerate() {
         let seq = i as u64;
@@ -591,6 +599,7 @@ fn verify_log_inner(
             Ok(BoardEntryKind::Configuration) if seq == 0 => {
                 let configuration = Configuration::abi_decode(&e.payload).map_err(|_| payload)?;
                 root = configuration.eligibility.root;
+                storage_strategy = configuration.config.storageStrategy;
                 parties = configuration.parties;
                 verifiers = configuration.config.verifierPolicy.verifiers;
                 if e.submitter_signature.is_some() {
@@ -609,6 +618,7 @@ fn verify_log_inner(
                     || ballot.leaf.is_zero()
                     || parties.iter().any(|party| party.leaf == ballot.leaf)
                     || !ballot.has_valid_proof(root)
+                    || ballot.data.strategy != inline_strategy(storage_strategy)
                     || ballot.payloadHash != ballot.data.hash
                     || !ballot.data.matches(&ballot.payload)
                 {
@@ -644,9 +654,12 @@ fn verify_log_inner(
                 }
             }
             Ok(BoardEntryKind::CipherTally) => {
-                let (_, checked_count) =
+                let (tally, checked_count) =
                     CipherTally::decode_logged(&e.payload).map_err(|_| payload)?;
-                if checked_count.is_none() {
+                if checked_count.is_none()
+                    || tally.cipherTally.strategy != storage_strategy
+                    || tally.countedList.strategy != inline_strategy(storage_strategy)
+                {
                     return Err(payload);
                 }
                 if e.submitter_signature.is_some() {
@@ -673,6 +686,7 @@ fn verify_log_inner(
             Ok(BoardEntryKind::PartialDecryption) => {
                 let p = PartialDecryption::abi_decode_validate(&e.payload).map_err(|_| payload)?;
                 if p.sessionId != *expected_session.get_or_insert(p.sessionId)
+                    || p.data.strategy != storage_strategy
                     || !p.has_valid_data()
                 {
                     return Err(payload);

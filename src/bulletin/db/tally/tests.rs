@@ -82,6 +82,7 @@ async fn tally_mirrors_replay_from_the_signed_log(pool: PgPool) {
                 startTime: START as u64,
                 endTime: END as u64,
                 revotePolicy: 1,
+                storageStrategy: 1,
                 maxBallotsPerLeaf: 1,
                 verifierPolicy: VerifierPolicy {
                     verifiers: verifiers.iter().map(|v| v.address()).collect(),

@@ -440,7 +440,8 @@ The bulletin board itself when `target = none` ([data formats §6](../docs/proto
 | `created_at` | timestamptz | no | Core's timestamp (part of the hash) |
 | `entry_hash` | bytea(32) | no | |
 | `signature` | bytea | no | Core operator signature |
-| `submitter_signature` | bytea | yes | Authority or verifier signature over `keccak256(payload)` for DKG messages, partials and attestations ([data formats §6](../docs/protocols/data-formats.md#6-no-chain-board-entries), [ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)) |
+| `submitter_signature` | bytea | yes | Voter signature over the no-chain ballot hash ([DF-20]), or authority or verifier signature over `keccak256(payload)` for DKG messages, partials and attestations ([DF-13], [data formats §6](../docs/protocols/data-formats.md#6-no-chain-board-entries), [ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)) |
+| `tally_guard` | bytea(36) | yes | The checked count and cipher-tally hash for a validated tally. Stored with the signed append so phase and deadline guards can read it without loading the tally payload. |
 
 **Append-only:** no updates or deletes, enforced by a trigger; the runtime role's grants (`SELECT, INSERT` only) are a deployment step, see [db/README.md](README.md) §2 ([ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)).
 
