@@ -39,7 +39,7 @@ pub(super) async fn mirror_tally(
     attempt: Uuid,
     entry: &BoardEntry,
 ) -> BoardResult<()> {
-    let tally = CipherTally::abi_decode(&entry.payload).map_err(internal)?;
+    let (tally, checked_count) = CipherTally::decode_logged(&entry.payload).map_err(internal)?;
     sqlx::query(
         "INSERT INTO tally (attempt_id, counted_list_hash, counted_count, cipher_tally_hash,
                             cipher_tally_ref, computed_at)
@@ -47,7 +47,7 @@ pub(super) async fn mirror_tally(
     )
     .bind(attempt)
     .bind(tally.countedListHash.as_slice())
-    .bind(i32::try_from(tally.countedCount).map_err(internal)?)
+    .bind(i32::try_from(checked_count.unwrap_or_default()).map_err(internal)?)
     .bind(tally.cipherTally.hash.as_slice())
     .bind(blob_ref(&tally.cipherTally))
     .bind(i64::try_from(entry.timestamp).map_err(internal)?)

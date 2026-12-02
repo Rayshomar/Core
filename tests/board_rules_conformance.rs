@@ -1272,7 +1272,6 @@ async fn verify_log_accepts_a_full_election(pool: PgPool) {
 
 /// [TD-05] [DF-05] The board commits to the actual counted set and serves inline tally data.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn tally_commits_to_the_counted_set_and_serves_inline_data(pool: PgPool) {
     let h = DbHarness::new(pool).await;
     for strategy in [1, 2] {
@@ -1358,7 +1357,6 @@ async fn tally_commits_to_the_counted_set_and_serves_inline_data(pool: PgPool) {
 
 /// BA-15 point 4 [BS-14]: cancellation ends at endTime even while the board is still Open.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn cancellation_respects_end_time_even_before_close(pool: PgPool) {
     let h = DbHarness::new(pool).await;
     let e = Election::new(h.cast(), Rules::default());
@@ -1384,7 +1382,6 @@ async fn cancellation_respects_end_time_even_before_close(pool: PgPool) {
 
 /// [DF-13] [DF-14] A correctly signed DKG entry for another board fails board-bound verification.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn board_bound_log_refuses_dkg_from_another_board(pool: PgPool) {
     let h = DbHarness::new(pool).await;
     let cast = h.cast();
@@ -1415,7 +1412,6 @@ async fn board_bound_log_refuses_dkg_from_another_board(pool: PgPool) {
 
 /// [DF-05] Signed inline partial bytes match the reference before a party slot is consumed.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn false_inline_partial_reference_is_refused_and_leaves_party_slot_free(pool: PgPool) {
     let h = DbHarness::new(pool.clone()).await;
     let cast = h.cast();

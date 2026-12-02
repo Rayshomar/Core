@@ -1,4 +1,4 @@
-//! Ballot state from the signed log and its projections into the `ballot` table.
+//! No-chain ballot guards and the application ballot mirror, both derived from the signed log.
 
 use alloy_primitives::B256;
 use alloy_sol_types::{SolType, sol_data};
@@ -17,13 +17,238 @@ mod tests;
 const BALLOT_KEY: std::ops::Range<usize> = 32..96;
 type BallotKey = (sol_data::FixedBytes<32>, sol_data::Uint<64>);
 
-pub(super) struct BallotRecord {
-    pub(super) leaf: B256,
-    pub(super) status: BallotStatus,
+struct BallotRecord {
+    leaf: B256,
+    status: BallotStatus,
+}
+
+fn code(status: BallotStatus) -> i16 {
+    i16::from(u8::from(status))
+}
+
+fn ballot_key(payload: &[u8]) -> BoardResult<(B256, u64)> {
+    let key = payload
+        .get(BALLOT_KEY)
+        .ok_or_else(|| internal("short ballot header"))?;
+    BallotKey::abi_decode_params_validate(key).map_err(internal)
+}
+
+/// Ensures the index covers the head for ballots and verifications. Replays only after an
+/// upgrade or when restoring the guard state. Called under the same lock as the append.
+pub(super) async fn refresh(conn: &mut PgConnection, attempt: Uuid) -> BoardResult<()> {
+    let (head, projected): (Option<i64>, Option<i64>) = sqlx::query_as(
+        "SELECT (SELECT seq FROM board_entry
+                 WHERE attempt_id = $1 AND kind IN ('ballot', 'ballot_verification')
+                 ORDER BY seq DESC LIMIT 1),
+                (SELECT log_seq FROM db_board_ballot_checkpoint WHERE attempt_id = $1)",
+    )
+    .bind(attempt)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(internal)?;
+    let Some(head) = head else {
+        return Ok(());
+    };
+    if projected == Some(head) {
+        return Ok(());
+    }
+
+    let ballots = replay(conn, attempt).await?;
+    sqlx::query("DELETE FROM db_board_ballot_state WHERE attempt_id = $1")
+        .bind(attempt)
+        .execute(&mut *conn)
+        .await
+        .map_err(internal)?;
+    let leaves: Vec<&[u8]> = ballots
+        .iter()
+        .map(|ballot| ballot.leaf.as_slice())
+        .collect();
+    let statuses: Vec<i16> = ballots.iter().map(|ballot| code(ballot.status)).collect();
+    sqlx::query(
+        "INSERT INTO db_board_ballot_state (attempt_id, ballot_index, leaf, status)
+         SELECT $1, ordinality - 1, leaf, status
+         FROM unnest($2::bytea[], $3::smallint[]) WITH ORDINALITY AS b(leaf, status, ordinality)",
+    )
+    .bind(attempt)
+    .bind(leaves)
+    .bind(statuses)
+    .execute(&mut *conn)
+    .await
+    .map_err(internal)?;
+    checkpoint(conn, attempt, head).await
+}
+
+/// Moves the guard checkpoint in the same transaction as the corresponding signed append.
+pub(super) async fn checkpoint(
+    conn: &mut PgConnection,
+    attempt: Uuid,
+    seq: i64,
+) -> BoardResult<()> {
+    sqlx::query(
+        "INSERT INTO db_board_ballot_checkpoint (attempt_id, log_seq) VALUES ($1, $2)
+         ON CONFLICT (attempt_id) DO UPDATE SET log_seq = EXCLUDED.log_seq",
+    )
+    .bind(attempt)
+    .bind(seq)
+    .execute(conn)
+    .await
+    .map_err(internal)?;
+    Ok(())
+}
+
+/// Checks the single-policy cap and re-voting for this leaf, and reads the next index
+/// ([BS-15], [BS-16], [BS-23]). The attempt lock serializes the following append.
+pub(super) async fn admit(
+    conn: &mut PgConnection,
+    attempt: Uuid,
+    voter: B256,
+    cap: u16,
+) -> BoardResult<u64> {
+    let (count, all_rejected): (i64, bool) = sqlx::query_as(
+        "SELECT count(*), coalesce(bool_and(status = $3), true)
+         FROM db_board_ballot_state WHERE attempt_id = $1 AND leaf = $2",
+    )
+    .bind(attempt)
+    .bind(voter.as_slice())
+    .bind(code(BallotStatus::Rejected))
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(internal)?;
+    if count >= i64::from(cap) {
+        return Err(BoardError::CapReached);
+    }
+    if !all_rejected {
+        return Err(BoardError::RevotePolicy);
+    }
+
+    let last: Option<i64> = sqlx::query_scalar(
+        "SELECT ballot_index FROM db_board_ballot_state WHERE attempt_id = $1
+         ORDER BY ballot_index DESC LIMIT 1",
+    )
+    .bind(attempt)
+    .fetch_optional(conn)
+    .await
+    .map_err(internal)?;
+    last.map_or(Ok(0), |index| {
+        u64::try_from(index)
+            .map(|index| index + 1)
+            .map_err(internal)
+    })
+}
+
+/// Adds the logged ballot to the guard projection.
+pub(super) async fn index_ballot(
+    conn: &mut PgConnection,
+    attempt: Uuid,
+    payload: &[u8],
+) -> BoardResult<()> {
+    let (voter, index) = ballot_key(payload)?;
+    sqlx::query(
+        "INSERT INTO db_board_ballot_state (attempt_id, ballot_index, leaf, status)
+         VALUES ($1, $2, $3, $4)",
+    )
+    .bind(attempt)
+    .bind(i64::try_from(index).map_err(internal)?)
+    .bind(voter.as_slice())
+    .bind(code(BallotStatus::Pending))
+    .execute(conn)
+    .await
+    .map_err(internal)?;
+    Ok(())
+}
+
+pub(super) async fn has_pending(conn: &mut PgConnection, attempt: Uuid) -> BoardResult<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM db_board_ballot_state WHERE attempt_id = $1 AND status = $2)",
+    )
+    .bind(attempt)
+    .bind(code(BallotStatus::Pending))
+    .fetch_one(conn)
+    .await
+    .map_err(internal)
+}
+
+/// Canonical counted indices under `single` (BA-20 point 6).
+pub(super) async fn counted_indices(
+    conn: &mut PgConnection,
+    attempt: Uuid,
+) -> BoardResult<Vec<u64>> {
+    let indices: Vec<i64> = sqlx::query_scalar(
+        "SELECT ballot_index FROM db_board_ballot_state WHERE attempt_id = $1 AND status = $2
+         ORDER BY ballot_index",
+    )
+    .bind(attempt)
+    .bind(code(BallotStatus::Verified))
+    .fetch_all(conn)
+    .await
+    .map_err(internal)?;
+    indices
+        .into_iter()
+        .map(|index| u64::try_from(index).map_err(internal))
+        .collect()
+}
+
+/// Updates only the named pending rows ([SM-36]). Any refusal rolls the entire transaction back.
+pub(super) async fn verify(
+    conn: &mut PgConnection,
+    attempt: Uuid,
+    batch: &BallotVerification,
+) -> BoardResult<()> {
+    check_batch_shape(batch)?;
+    for ((&index, &status), &witness) in batch
+        .indices
+        .iter()
+        .zip(&batch.statuses)
+        .zip(&batch.witnesses)
+    {
+        let index = i64::try_from(index).map_err(|_| BoardError::UnknownBallot)?;
+        let current: i16 = sqlx::query_scalar(
+            "SELECT status FROM db_board_ballot_state WHERE attempt_id = $1 AND ballot_index = $2",
+        )
+        .bind(attempt)
+        .bind(index)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(internal)?
+        .ok_or(BoardError::UnknownBallot)?;
+        if current != code(BallotStatus::Pending) {
+            return Err(BoardError::FinalStatus);
+        }
+        let status = final_status(status, witness)?;
+        sqlx::query(
+            "UPDATE db_board_ballot_state SET status = $3 WHERE attempt_id = $1 AND ballot_index = $2",
+        )
+        .bind(attempt)
+        .bind(index)
+        .bind(code(status))
+        .execute(&mut *conn)
+        .await
+        .map_err(internal)?;
+    }
+    Ok(())
+}
+
+fn check_batch_shape(batch: &BallotVerification) -> BoardResult<()> {
+    if batch.indices.len() != batch.statuses.len() || batch.indices.len() != batch.witnesses.len() {
+        return Err(BoardError::InvalidPayload(
+            "verification batch lengths differ",
+        ));
+    }
+    Ok(())
+}
+
+fn final_status(status: u8, witness: u64) -> BoardResult<BallotStatus> {
+    match BallotStatus::try_from(status) {
+        Ok(BallotStatus::Rejected) => Ok(BallotStatus::Rejected),
+        Ok(BallotStatus::Verified) if witness == 0 => Ok(BallotStatus::Verified),
+        _ => Err(BoardError::InvalidPayload(
+            "invalid ballot status or witness",
+        )),
+    }
 }
 
 /// Replays ballot records and status batches in log order while the caller holds the board lock.
-pub(super) async fn read(conn: &mut PgConnection, attempt: Uuid) -> BoardResult<Vec<BallotRecord>> {
+async fn replay(conn: &mut PgConnection, attempt: Uuid) -> BoardResult<Vec<BallotRecord>> {
     let rows: Vec<(String, Vec<u8>)> = sqlx::query_as(
         "SELECT kind, CASE WHEN kind = 'ballot' THEN substring(payload FROM $2 FOR $3)
                            ELSE payload END
@@ -59,15 +284,8 @@ pub(super) async fn read(conn: &mut PgConnection, attempt: Uuid) -> BoardResult<
 
 /// Applies a batch to transaction-local state ([SM-36]). A caller discards the state on error,
 /// so a repeated index is a final status and a later failure cannot publish earlier changes.
-pub(super) fn apply_verification(
-    ballots: &mut [BallotRecord],
-    batch: &BallotVerification,
-) -> BoardResult<()> {
-    if batch.indices.len() != batch.statuses.len() || batch.indices.len() != batch.witnesses.len() {
-        return Err(BoardError::InvalidPayload(
-            "verification batch lengths differ",
-        ));
-    }
+fn apply_verification(ballots: &mut [BallotRecord], batch: &BallotVerification) -> BoardResult<()> {
+    check_batch_shape(batch)?;
     for ((&index, &status), &witness) in batch
         .indices
         .iter()
@@ -81,15 +299,7 @@ pub(super) fn apply_verification(
         if ballot.status != BallotStatus::Pending {
             return Err(BoardError::FinalStatus);
         }
-        ballot.status = match BallotStatus::try_from(status) {
-            Ok(BallotStatus::Rejected) => BallotStatus::Rejected,
-            Ok(BallotStatus::Verified) if witness == 0 => BallotStatus::Verified,
-            _ => {
-                return Err(BoardError::InvalidPayload(
-                    "invalid ballot status or witness",
-                ));
-            }
-        };
+        ballot.status = final_status(status, witness)?;
     }
     Ok(())
 }

@@ -203,6 +203,28 @@ async fn ballot_mirror_replays_and_drives_the_scheduler(pool: PgPool) {
     }
     tx.commit().await.unwrap();
     assert_eq!(mirror_rows(&pool, attempt).await, mirrored);
+
+    // An upgraded or restored database may have signed entries but no guard projection.
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("DELETE FROM db_board_ballot_checkpoint WHERE attempt_id = $1")
+        .bind(attempt)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM db_board_ballot_state WHERE attempt_id = $1")
+        .bind(attempt)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    refresh(&mut tx, attempt).await.unwrap();
+    assert!(!has_pending(&mut tx, attempt).await.unwrap());
+    assert_eq!(counted_indices(&mut tx, attempt).await.unwrap(), [0]);
+    assert_eq!(admit(&mut tx, attempt, leaves[1], 2).await.unwrap(), 2);
+    assert!(matches!(
+        admit(&mut tx, attempt, leaves[0], 2).await,
+        Err(BoardError::RevotePolicy)
+    ));
+    tx.commit().await.unwrap();
 }
 
 fn pg_bytes(bytes: &[u8]) -> String {

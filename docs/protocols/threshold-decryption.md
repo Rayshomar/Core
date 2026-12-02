@@ -51,7 +51,7 @@ sequenceDiagram
 
 ## 3. Tally attestations
 
-> **Status:** 🚧 `DbBoard` authenticates tally attestations from the configured verifier set and opens the decryption window at the *q*-th distinct attestation of the posted tally if the counted count reaches `min_counted` ([TD-04], [TD-05], [TD-15]). The BBSC is #28 and verifier and agent commands are #44 and #45.
+> **Status:** 🚧 `DbBoard` authenticates tally attestations from the configured verifier set and opens the decryption window at the *q*-th distinct attestation of the posted tally if the length of the verified, committed counted list reaches `min_counted` ([TD-04], [TD-05], [TD-15]). The BBSC is #28 and verifier and agent commands are #44 and #45.
 
 A threshold decryption service can be misused as a **decryption oracle**. If the coordinator posted an individual ballot (or a "tally" of a single ballot) as $\mathbf{c}_{\text{tally}}$, honest key holders would decrypt that voter's choices ([security model T18](../security-model.md#4-threats-and-mitigations)). Core-API is the coordinator *and* holds a share, and it also posts the verification flags that decide which ballots are counted (T22). So the check is delegated to **verifiers** and enforced on chain:
 

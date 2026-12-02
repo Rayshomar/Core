@@ -97,7 +97,7 @@ pub trait BulletinBoard: Send + Sync + fmt::Debug {
     /// `Open → Closed` at or after the end time.
     fn close(&self) -> BoxFuture<'_, BoardResult<Receipt>>;
 
-    /// `Locked` or `Open → Cancelled`.
+    /// `Locked` or `Open → Cancelled` before the end time (BA-15 point 4).
     fn cancel(&self) -> BoxFuture<'_, BoardResult<Receipt>>;
 
     /// `Locked → Failed`: the DKG cannot complete; records the reason and the blame output.
@@ -116,13 +116,14 @@ pub trait BulletinBoard: Send + Sync + fmt::Debug {
     /// a final status never changes ([SM-36]).
     fn post_verification(&self, batch: BallotVerification) -> BoxFuture<'_, BoardResult<Receipt>>;
 
-    /// `Closed → Tallying` (`postTally`), once no ballot is pending.
+    /// `Closed → Tallying` (`postTally`), once no ballot is pending. Binds the counted list
+    /// and checks inline tally data against its reference ([TD-05], [DF-05]).
     fn post_tally(&self, tally: CipherTally) -> BoxFuture<'_, BoardResult<Receipt>>;
 
     /// Records a verifier's attestation of the posted tally or of a result, with its account key's
     /// signature over `keccak256(payload)` ([TD-15], [DF-13], [SM-22]): one per verifier per
     /// subject. The decryption window opens with *q* distinct tally attestations, if the counted
-    /// count reaches `minCounted` ([TD-04], [TD-05]). Result attestations are accepted once that
+    /// list has at least `minCounted` entries ([TD-04], [TD-05]). Result attestations are accepted once that
     /// window opens and through the result deadline.
     fn attest(
         &self,

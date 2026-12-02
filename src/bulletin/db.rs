@@ -27,10 +27,10 @@ use alloy_primitives::{Address, B256, Bytes, U256, keccak256};
 use alloy_sol_types::SolValue;
 use futures_util::stream::{self, BoxStream};
 use protocol::board::{
-    Attestation, AttestationSubject, Ballot, BallotStatus, BallotSubmission, BallotVerification,
-    BoardEntry, CipherTally, Configuration, DkgMessage, ElectionResult, Eligibility,
-    PartialDecryption, PartialVerification, PublishedKeys, Transition, TransitionAction,
-    verify_attestation, verify_submitter,
+    Attestation, AttestationSubject, Ballot, BallotSubmission, BallotVerification, BoardEntry,
+    CipherTally, Configuration, DkgMessage, ElectionResult, Eligibility, PartialDecryption,
+    PartialVerification, PublishedKeys, Transition, TransitionAction, verify_attestation,
+    verify_submitter,
 };
 use protocol::encoding::{
     BlobRef, BoardEntryKind, ElectionConfig, Party, board_entry_hash, session_id,
@@ -52,7 +52,6 @@ mod ballots;
 mod tally;
 #[cfg(test)]
 mod test_support;
-use ballots::{BallotRecord, apply_verification};
 
 /// How often an event stream re-reads the log without a wake-up: appends through another
 /// `DbBoard` of the attempt, or by another Core-API instance.
@@ -133,6 +132,12 @@ impl fmt::Debug for DbBoard {
     }
 }
 
+struct PostedTally {
+    hash: B256,
+    checked_count: Option<u32>,
+    timestamp: u64,
+}
+
 /// What the guards of an append need, derived from the log.
 struct State {
     phase: Phase,
@@ -142,10 +147,8 @@ struct State {
     head: Option<(u64, B256)>,
     /// The [`DKG_KEY`] bytes of every DKG message.
     dkg_keys: HashSet<Vec<u8>>,
-    /// Ballot records in index order, read when needed by an append.
-    ballots: Vec<BallotRecord>,
     /// The cipher tally and its post time.
-    tally: Option<(CipherTally, u64)>,
+    tally: Option<PostedTally>,
     /// Distinct approved verifiers of the posted tally ([TD-04], [TD-15]).
     tally_attesters: HashSet<Address>,
     /// Set by the attestation that opens the window ([TD-04], [TD-05]).
@@ -233,27 +236,22 @@ pub struct LogPage {
 }
 
 impl State {
-    /// Reads the guards' state from the log, skipping DKG messages, partial and result bytes.
+    /// Reads non-ballot guards from the log, projecting only the keys of DKG messages and
+    /// partials and skipping result bytes.
     async fn read(conn: &mut PgConnection, attempt: Uuid) -> BoardResult<Self> {
         let rows: Vec<(String, Vec<u8>, i64)> = sqlx::query_as(
             "SELECT kind, CASE WHEN kind = 'partial_decryption' THEN substring(payload FROM $2 FOR $3)
+                               WHEN kind = 'dkg_message' THEN substring(payload FROM $4 FOR $5)
                                WHEN kind = 'result' THEN ''::bytea
                                ELSE payload END, extract(epoch FROM created_at)::bigint
              FROM board_entry WHERE attempt_id = $1 AND kind IN
-                 ('configuration', 'transition', 'cipher_tally', 'tally_attestation', 'partial_decryption', 'result')
+                 ('configuration', 'transition', 'dkg_message', 'cipher_tally',
+                  'tally_attestation', 'partial_decryption', 'result')
              ORDER BY seq",
         )
         .bind(attempt)
         .bind(PARTIAL_LEAF.start as i32 + 1)
         .bind(PARTIAL_LEAF.len() as i32)
-        .fetch_all(&mut *conn)
-        .await
-        .map_err(internal)?;
-        let dkg_keys: Vec<(Vec<u8>,)> = sqlx::query_as(
-            "SELECT substring(payload FROM $2 FOR $3) FROM board_entry
-             WHERE attempt_id = $1 AND kind = 'dkg_message'",
-        )
-        .bind(attempt)
         .bind(DKG_KEY.start as i32 + 1)
         .bind(DKG_KEY.len() as i32)
         .fetch_all(&mut *conn)
@@ -265,8 +263,7 @@ impl State {
             keys_published: false,
             configuration: None,
             head: head(conn, attempt).await?,
-            dkg_keys: dkg_keys.into_iter().map(|(k,)| k).collect(),
-            ballots: Vec::new(),
+            dkg_keys: HashSet::new(),
             tally: None,
             tally_attesters: HashSet::new(),
             decryption_deadline: None,
@@ -296,9 +293,17 @@ impl State {
                         TransitionAction::PartialVerification => {}
                     }
                 }
+                "dkg_message" => {
+                    state.dkg_keys.insert(payload);
+                }
                 "cipher_tally" => {
-                    let tally = CipherTally::abi_decode(&payload).map_err(internal)?;
-                    state.tally = Some((tally, u64::try_from(timestamp).map_err(internal)?));
+                    let (tally, checked_count) =
+                        CipherTally::decode_logged(&payload).map_err(internal)?;
+                    state.tally = Some(PostedTally {
+                        hash: tally.cipherTally.hash,
+                        checked_count,
+                        timestamp: u64::try_from(timestamp).map_err(internal)?,
+                    });
                     state.phase = Phase::Tallying;
                 }
                 "tally_attestation" => {
@@ -325,11 +330,13 @@ impl State {
     fn record_attestation(&mut self, attestation: Attestation, timestamp: u64) -> BoardResult<()> {
         match AttestationSubject::try_from(attestation.subject).map_err(internal)? {
             AttestationSubject::Tally if self.tally_attesters.insert(attestation.verifier) => {
-                let (tally, _) = self.posted_tally()?;
+                let tally = self.posted_tally()?;
                 let config = &self.configuration()?.config;
                 let policy = &config.verifierPolicy;
                 if self.tally_attesters.len() == usize::from(policy.q)
-                    && tally.countedCount >= policy.minCounted
+                    && tally
+                        .checked_count
+                        .is_some_and(|count| count >= policy.minCounted)
                 {
                     self.decryption_deadline =
                         Some(timestamp + u64::from(config.deadlines.decryptionWindowSecs));
@@ -347,8 +354,8 @@ impl State {
     }
 
     fn attestation_deadline(&self) -> BoardResult<u64> {
-        let (_, posted_at) = self.posted_tally()?;
-        Ok(posted_at + u64::from(self.configuration()?.config.deadlines.attestationWindowSecs))
+        Ok(self.posted_tally()?.timestamp
+            + u64::from(self.configuration()?.config.deadlines.attestationWindowSecs))
     }
 
     fn result_deadline(&self) -> BoardResult<u64> {
@@ -359,42 +366,44 @@ impl State {
         )
     }
 
+    /// The no-chain scheduler and the board use the same accepted entries and deadlines
+    /// ([SM-23]). The q-th attestation is selected in log order, even if timestamps move backward.
+    fn tally_failure(&self, now: u64) -> BoardResult<Option<&'static str>> {
+        if self.phase != Phase::Tallying {
+            return Ok(None);
+        }
+        let Some(decryption_deadline) = self.decryption_deadline else {
+            return Ok((now > self.attestation_deadline()?).then_some(ATTESTATION_TIMEOUT));
+        };
+        if now <= decryption_deadline {
+            return Ok(None);
+        }
+
+        let configuration = self.configuration()?;
+        if self.partial_parties.len() < usize::from(configuration.t) {
+            return Ok(Some(THRESHOLD_NOT_REACHED));
+        }
+
+        let quorum = usize::from(configuration.config.verifierPolicy.q);
+        let attested = self
+            .result_attestation_counts
+            .values()
+            .any(|&count| count >= quorum);
+        Ok((now > self.result_deadline()? && !attested).then_some(INVALID_PARTIALS))
+    }
+
     /// A failure requires its own missed deadline and the corresponding condition in the log
     /// ([BS-24], [SM-23]). The partial verification findings do not change either count.
-    fn check_failure(&self, reason: &str, now: u64) -> BoardResult<()> {
+    fn check_failure(&self, reason: &str, now: u64, pending: bool) -> BoardResult<()> {
         self.expect(&[Phase::Closed, Phase::Tallying])?;
-        let configuration = self.configuration()?;
-        let config = &configuration.config;
-        let enough_partials = self.partial_parties.len() >= usize::from(configuration.t);
-        let allowed = match (self.phase, reason) {
-            (Phase::Closed, VERIFICATION_TIMEOUT) => {
-                now > config
-                    .endTime
-                    .saturating_add(u64::from(config.deadlines.verificationWindowSecs))
-                    && self
-                        .ballots
-                        .iter()
-                        .any(|b| b.status == BallotStatus::Pending)
-            }
-            (Phase::Tallying, ATTESTATION_TIMEOUT) => {
-                self.decryption_deadline.is_none() && now > self.attestation_deadline()?
-            }
-            (Phase::Tallying, THRESHOLD_NOT_REACHED) => {
-                !enough_partials
-                    && self
-                        .decryption_deadline
-                        .is_some_and(|deadline| now > deadline)
-            }
-            (Phase::Tallying, INVALID_PARTIALS) => {
-                self.decryption_deadline.is_some()
-                    && enough_partials
-                    && now > self.result_deadline()?
-                    && !self
-                        .result_attestation_counts
-                        .values()
-                        .any(|&count| count >= usize::from(config.verifierPolicy.q))
-            }
-            _ => false,
+        let allowed = if self.phase == Phase::Closed && reason == VERIFICATION_TIMEOUT {
+            let config = &self.configuration()?.config;
+            now > config
+                .endTime
+                .saturating_add(u64::from(config.deadlines.verificationWindowSecs))
+                && pending
+        } else {
+            self.tally_failure(now)? == Some(reason)
         };
         if allowed {
             Ok(())
@@ -403,7 +412,7 @@ impl State {
         }
     }
 
-    fn posted_tally(&self) -> BoardResult<&(CipherTally, u64)> {
+    fn posted_tally(&self) -> BoardResult<&PostedTally> {
         self.tally
             .as_ref()
             .ok_or_else(|| internal("posted tally missing from board log"))
@@ -451,6 +460,16 @@ impl DbBoard {
         self.attempt.into()
     }
 
+    pub(crate) async fn scheduled_tally_failure(
+        pool: &PgPool,
+        attempt: Uuid,
+        now: i64,
+    ) -> BoardResult<Option<&'static str>> {
+        let mut conn = pool.acquire().await.map_err(internal)?;
+        let state = State::read(&mut conn, attempt).await?;
+        state.tally_failure(u64::try_from(now).map_err(internal)?)
+    }
+
     /// The attempt's log from `from_seq` on, in order, with both signatures ([DF-14]).
     pub async fn log(&self, from_seq: u64) -> BoardResult<Vec<BoardEntry>> {
         entries(&self.pool, self.id(), from_seq, None).await
@@ -495,18 +514,15 @@ impl DbBoard {
         kind: BoardEntryKind,
         payload: Vec<u8>,
         submitter_signature: Option<Bytes>,
-        read_ballots: bool,
         guard: impl FnOnce(&State, u64) -> BoardResult<()> + Send,
     ) -> BoardResult<Receipt> {
-        self.append_with(
-            kind,
-            submitter_signature,
-            read_ballots,
-            move |state, timestamp| {
-                guard(state, timestamp)?;
+        self.append_with(kind, submitter_signature, move |_, state, timestamp| {
+            let checked = guard(state, timestamp);
+            Box::pin(async move {
+                checked?;
                 Ok(payload)
-            },
-        )
+            })
+        })
         .await
     }
 
@@ -516,8 +532,12 @@ impl DbBoard {
         &self,
         kind: BoardEntryKind,
         submitter_signature: Option<Bytes>,
-        read_ballots: bool,
-        build: impl FnOnce(&mut State, u64) -> BoardResult<Vec<u8>> + Send,
+        build: impl for<'a> FnOnce(
+            &'a mut PgConnection,
+            &'a State,
+            u64,
+        ) -> BoxFuture<'a, BoardResult<Vec<u8>>>
+        + Send,
     ) -> BoardResult<Receipt> {
         let mut tx = self.pool.begin().await.map_err(internal)?;
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
@@ -525,13 +545,11 @@ impl DbBoard {
             .execute(&mut *tx)
             .await
             .map_err(internal)?;
-        let mut state = State::read(&mut tx, self.id()).await?;
-        if read_ballots {
-            state.ballots = ballots::read(&mut tx, self.id()).await?;
-        }
+        let state = State::read(&mut tx, self.id()).await?;
         let (seq, prev_hash) = state.head.map_or((0, B256::ZERO), |(s, h)| (s + 1, h));
         let timestamp = u64::try_from((self.clock)()).map_err(internal)?;
-        let payload: Bytes = build(&mut state, timestamp)?.into();
+        let payload: Bytes = build(&mut tx, &state, timestamp).await?.into();
+        let log_seq = i64::try_from(seq).map_err(internal)?;
         let entry_hash = board_entry_hash(seq, prev_hash, kind.into(), &payload, timestamp);
         let signature = self.signer.sign_eip191(entry_hash).map_err(internal)?;
         sqlx::query(
@@ -540,7 +558,7 @@ impl DbBoard {
              VALUES ($1, $2, $3, $4, $5, to_timestamp($6), $7, $8, $9)",
         )
         .bind(self.id())
-        .bind(i64::try_from(seq).map_err(internal)?)
+        .bind(log_seq)
         .bind(prev_hash.as_slice())
         .bind(kind_name(kind))
         .bind(payload.as_ref())
@@ -562,9 +580,14 @@ impl DbBoard {
             submitter_signature,
         };
         match kind {
-            BoardEntryKind::Ballot => ballots::mirror_ballot(&mut tx, self.id(), &entry).await?,
+            BoardEntryKind::Ballot => {
+                ballots::index_ballot(&mut tx, self.id(), &entry.payload).await?;
+                ballots::mirror_ballot(&mut tx, self.id(), &entry).await?;
+                ballots::checkpoint(&mut tx, self.id(), log_seq).await?;
+            }
             BoardEntryKind::BallotVerification => {
-                ballots::mirror_verification(&mut tx, self.id(), &entry).await?
+                ballots::mirror_verification(&mut tx, self.id(), &entry).await?;
+                ballots::checkpoint(&mut tx, self.id(), log_seq).await?;
             }
             BoardEntryKind::CipherTally => tally::mirror_tally(&mut tx, self.id(), &entry).await?,
             BoardEntryKind::TallyAttestation => {
@@ -605,20 +628,13 @@ impl DbBoard {
         data: Vec<u8>,
         guard: impl FnOnce(&State, u64) -> BoardResult<()> + Send + 'static,
     ) -> BoxFuture<'_, BoardResult<Receipt>> {
-        let read_ballots = action == TransitionAction::Fail && reason == VERIFICATION_TIMEOUT;
         let payload = Transition {
             action: action.into(),
             reason,
             data: data.into(),
         }
         .abi_encode();
-        Box::pin(self.append(
-            BoardEntryKind::Transition,
-            payload,
-            None,
-            read_ballots,
-            guard,
-        ))
+        Box::pin(self.append(BoardEntryKind::Transition, payload, None, guard))
     }
 }
 
@@ -638,8 +654,8 @@ fn event(entry: &BoardEntry) -> BoardResult<BoardEvent> {
         Ok(BoardEntryKind::BallotVerification) => BallotVerification::abi_decode(payload)
             .map(BoardEvent::BallotVerification)
             .map_err(internal),
-        Ok(BoardEntryKind::CipherTally) => CipherTally::abi_decode(payload)
-            .map(|tally| BoardEvent::CipherTally(Box::new(tally)))
+        Ok(BoardEntryKind::CipherTally) => CipherTally::decode_logged(payload)
+            .map(|(tally, _)| BoardEvent::CipherTally(Box::new(tally)))
             .map_err(internal),
         Ok(BoardEntryKind::TallyAttestation) => Attestation::abi_decode(payload)
             .map(BoardEvent::Attestation)
@@ -692,12 +708,8 @@ impl BulletinBoard for DbBoard {
             testElection: true,
         }
         .abi_encode();
-        Box::pin(self.append(
-            BoardEntryKind::Configuration,
-            payload,
-            None,
-            false,
-            move |s, _| {
+        Box::pin(
+            self.append(BoardEntryKind::Configuration, payload, None, move |s, _| {
                 s.expect(&[Phase::Uninitialized])?;
                 if !core_last {
                     return Err(BoardError::InvalidPayload("Core-API is not the last party"));
@@ -711,8 +723,8 @@ impl BulletinBoard for DbBoard {
                     ));
                 }
                 Ok(())
-            },
-        ))
+            }),
+        )
     }
 
     fn post_dkg_message(
@@ -731,7 +743,6 @@ impl BulletinBoard for DbBoard {
             BoardEntryKind::DkgMessage,
             payload,
             submitter_signature,
-            false,
             move |s, _| {
                 s.expect(&[Phase::Locked])?;
                 if message.sessionId != own_session {
@@ -813,7 +824,13 @@ impl BulletinBoard for DbBoard {
             TransitionAction::Cancel,
             String::new(),
             Vec::new(),
-            |s, _| s.expect(&[Phase::Locked, Phase::Open]),
+            |s, timestamp| {
+                s.expect(&[Phase::Locked, Phase::Open])?;
+                if timestamp >= s.configuration()?.config.endTime {
+                    return Err(BoardError::OutsideWindow);
+                }
+                Ok(())
+            },
         )
     }
 
@@ -827,11 +844,25 @@ impl BulletinBoard for DbBoard {
     }
 
     fn fail(&self, reason: String) -> BoxFuture<'_, BoardResult<Receipt>> {
-        self.transition(
-            TransitionAction::Fail,
-            reason.clone(),
-            Vec::new(),
-            move |s, now| s.check_failure(&reason, now),
+        let attempt = self.id();
+        Box::pin(
+            self.append_with(BoardEntryKind::Transition, None, move |conn, s, now| {
+                Box::pin(async move {
+                    let pending = if s.phase == Phase::Closed && reason == VERIFICATION_TIMEOUT {
+                        ballots::refresh(conn, attempt).await?;
+                        ballots::has_pending(conn, attempt).await?
+                    } else {
+                        false
+                    };
+                    s.check_failure(&reason, now, pending)?;
+                    Ok(Transition {
+                        action: TransitionAction::Fail.into(),
+                        reason,
+                        data: Bytes::new(),
+                    }
+                    .abi_encode())
+                })
+            }),
         )
     }
 
@@ -842,93 +873,106 @@ impl BulletinBoard for DbBoard {
     /// shortcut: only `single` accepts submissions until #61 implements `last_counts`.
     fn submit_ballot(&self, submission: BallotSubmission) -> BoxFuture<'_, BoardResult<Receipt>> {
         let board_id = self.address();
+        let attempt = self.id();
         Box::pin(self.append_with(
             BoardEntryKind::Ballot,
             Some(submission.signature.clone()),
-            true,
-            move |s, timestamp| {
-                s.expect(&[Phase::Open])?;
-                let c = s.configuration()?;
-                let voter = leaf(
-                    submission.role,
-                    submission.kind,
-                    &submission.credential,
-                    submission.weight,
-                );
-                if submission.role != Role::Voter
-                    || voter.is_zero()
-                    || c.parties.iter().any(|party| party.leaf == voter)
-                {
-                    return Err(BoardError::PartyLeaf);
-                }
-                // The ballot bytes are carried by the log entry itself (BlobRef strategy 1).
-                let data = crate::registry::freeze::blob(1, &submission.bytes);
-                let ballot = Ballot {
-                    leaf: voter,
-                    index: s.ballots.len() as u64,
-                    payloadHash: data.hash,
-                    role: submission.role.into(),
-                    kind: submission.kind.into(),
-                    weight: submission.weight,
-                    boardId: board_id,
-                    credential: submission.credential,
-                    merkleProof: submission.proof,
-                    data,
-                    payload: submission.bytes,
-                };
-                if !ballot.has_valid_proof(c.eligibility.root) {
-                    return Err(BoardError::NotEligible);
-                }
-                if !ballot.has_valid_signature(&submission.signature) {
-                    return Err(BoardError::InvalidSignature);
-                }
-                let config = &c.config;
-                if !(config.startTime..config.endTime).contains(&timestamp) {
-                    return Err(BoardError::OutsideWindow);
-                }
-                if config.revotePolicy != SINGLE {
-                    return Err(BoardError::RevotePolicy);
-                }
-                let mut earlier = s.ballots.iter().filter(|record| record.leaf == voter);
-                if earlier.clone().count() >= usize::from(config.maxBallotsPerLeaf) {
-                    return Err(BoardError::CapReached);
-                }
-                if !earlier.all(|record| record.status == BallotStatus::Rejected) {
-                    return Err(BoardError::RevotePolicy);
-                }
-                Ok(ballot.abi_encode())
+            move |conn, s, timestamp| {
+                Box::pin(async move {
+                    s.expect(&[Phase::Open])?;
+                    let c = s.configuration()?;
+                    let voter = leaf(
+                        submission.role,
+                        submission.kind,
+                        &submission.credential,
+                        submission.weight,
+                    );
+                    if submission.role != Role::Voter
+                        || voter.is_zero()
+                        || c.parties.iter().any(|party| party.leaf == voter)
+                    {
+                        return Err(BoardError::PartyLeaf);
+                    }
+                    // The ballot bytes are carried by the log entry itself (BlobRef strategy 1).
+                    let data = crate::registry::freeze::blob(1, &submission.bytes);
+                    let mut ballot = Ballot {
+                        leaf: voter,
+                        index: 0,
+                        payloadHash: data.hash,
+                        role: submission.role.into(),
+                        kind: submission.kind.into(),
+                        weight: submission.weight,
+                        boardId: board_id,
+                        credential: submission.credential,
+                        merkleProof: submission.proof,
+                        data,
+                        payload: submission.bytes,
+                    };
+                    if !ballot.has_valid_proof(c.eligibility.root) {
+                        return Err(BoardError::NotEligible);
+                    }
+                    if !ballot.has_valid_signature(&submission.signature) {
+                        return Err(BoardError::InvalidSignature);
+                    }
+                    let config = &c.config;
+                    if !(config.startTime..config.endTime).contains(&timestamp) {
+                        return Err(BoardError::OutsideWindow);
+                    }
+                    if config.revotePolicy != SINGLE {
+                        return Err(BoardError::RevotePolicy);
+                    }
+
+                    ballots::refresh(conn, attempt).await?;
+                    ballot.index =
+                        ballots::admit(conn, attempt, voter, config.maxBallotsPerLeaf).await?;
+                    Ok(ballot.abi_encode())
+                })
             },
         ))
     }
 
     /// Appends a batch of write-once status changes atomically ([SM-36]).
     fn post_verification(&self, batch: BallotVerification) -> BoxFuture<'_, BoardResult<Receipt>> {
+        let attempt = self.id();
         Box::pin(self.append_with(
             BoardEntryKind::BallotVerification,
             None,
-            true,
-            move |s, _| {
-                s.expect(&[Phase::Open, Phase::Closed])?;
-                apply_verification(&mut s.ballots, &batch)?;
-                Ok(batch.abi_encode())
+            move |conn, s, _| {
+                Box::pin(async move {
+                    s.expect(&[Phase::Open, Phase::Closed])?;
+                    ballots::refresh(conn, attempt).await?;
+                    ballots::verify(conn, attempt, &batch).await?;
+                    Ok(batch.abi_encode())
+                })
             },
         ))
     }
 
+    /// Commits the verified ballot indices and validates the tally's data commitments ([TD-05], [DF-05]).
     fn post_tally(&self, tally: CipherTally) -> BoxFuture<'_, BoardResult<Receipt>> {
-        Box::pin(self.append(
-            BoardEntryKind::CipherTally,
-            tally.abi_encode(),
-            None,
-            true,
-            |s, _| {
-                s.expect(&[Phase::Closed])?;
-                if s.ballots.iter().any(|b| b.status == BallotStatus::Pending) {
-                    return Err(BoardError::PendingBallots);
-                }
-                Ok(())
-            },
-        ))
+        let attempt = self.id();
+        Box::pin(
+            self.append_with(BoardEntryKind::CipherTally, None, move |conn, s, _| {
+                Box::pin(async move {
+                    s.expect(&[Phase::Closed])?;
+                    ballots::refresh(conn, attempt).await?;
+                    if ballots::has_pending(conn, attempt).await? {
+                        return Err(BoardError::PendingBallots);
+                    }
+                    if tally.checked_count().is_none() || !tally.has_valid_cipher_tally() {
+                        return Err(BoardError::InvalidPayload(
+                            "invalid counted list or cipher tally commitment",
+                        ));
+                    }
+                    if tally.countedIndices != ballots::counted_indices(conn, attempt).await? {
+                        return Err(BoardError::InvalidPayload(
+                            "counted list differs from the verified ballot indices",
+                        ));
+                    }
+                    Ok(tally.abi_encode())
+                })
+            }),
+        )
     }
 
     /// Checks the session, approved verifier and its signature, uniqueness by verifier and
@@ -942,44 +986,45 @@ impl BulletinBoard for DbBoard {
         Box::pin(self.append_with(
             BoardEntryKind::TallyAttestation,
             Some(signature.clone()),
-            false,
-            move |s, now| {
-                s.expect(&[Phase::Tallying])?;
-                let subject = AttestationSubject::try_from(attestation.subject)
-                    .map_err(|_| BoardError::InvalidPayload("unknown attestation subject"))?;
-                if attestation.sessionId != own_session {
-                    return Err(BoardError::InvalidPayload("session_id of another board"));
-                }
-                let config = &s.configuration()?.config;
-                if attestation.verifier == config.coreOperator
-                    || !config
-                        .verifierPolicy
-                        .verifiers
-                        .contains(&attestation.verifier)
-                {
-                    return Err(BoardError::NotAVerifier);
-                }
-                let payload = attestation.abi_encode();
-                if !verify_attestation(attestation.verifier, &payload, &signature) {
-                    return Err(BoardError::InvalidSignature);
-                }
-                let (attesters, deadline) = match subject {
-                    AttestationSubject::Tally => {
-                        let (tally, _) = s.posted_tally()?;
-                        if attestation.attestedHash != tally.cipherTally.hash {
-                            return Err(BoardError::NotThePostedTally);
-                        }
-                        (&s.tally_attesters, s.attestation_deadline()?)
+            move |_, s, now| {
+                Box::pin(async move {
+                    s.expect(&[Phase::Tallying])?;
+                    let subject = AttestationSubject::try_from(attestation.subject)
+                        .map_err(|_| BoardError::InvalidPayload("unknown attestation subject"))?;
+                    if attestation.sessionId != own_session {
+                        return Err(BoardError::InvalidPayload("session_id of another board"));
                     }
-                    AttestationSubject::Result => (&s.result_attesters, s.result_deadline()?),
-                };
-                if attesters.contains(&attestation.verifier) {
-                    return Err(BoardError::Duplicate);
-                }
-                if now > deadline {
-                    return Err(BoardError::DeadlinePassed);
-                }
-                Ok(payload)
+                    let config = &s.configuration()?.config;
+                    if attestation.verifier == config.coreOperator
+                        || !config
+                            .verifierPolicy
+                            .verifiers
+                            .contains(&attestation.verifier)
+                    {
+                        return Err(BoardError::NotAVerifier);
+                    }
+                    let payload = attestation.abi_encode();
+                    if !verify_attestation(attestation.verifier, &payload, &signature) {
+                        return Err(BoardError::InvalidSignature);
+                    }
+                    let (attesters, deadline) = match subject {
+                        AttestationSubject::Tally => {
+                            let tally = s.posted_tally()?;
+                            if attestation.attestedHash != tally.hash {
+                                return Err(BoardError::NotThePostedTally);
+                            }
+                            (&s.tally_attesters, s.attestation_deadline()?)
+                        }
+                        AttestationSubject::Result => (&s.result_attesters, s.result_deadline()?),
+                    };
+                    if attesters.contains(&attestation.verifier) {
+                        return Err(BoardError::Duplicate);
+                    }
+                    if now > deadline {
+                        return Err(BoardError::DeadlinePassed);
+                    }
+                    Ok(payload)
+                })
             },
         ))
     }
@@ -987,6 +1032,7 @@ impl BulletinBoard for DbBoard {
     /// Enforces the log-derived window ([TD-04], [TD-05]), Core first ([TD-11], [SM-21]),
     /// and one signed partial per configured authority or an operator partial with leaf zero
     /// ([DF-13], [SM-32], [TD-12], [SM-33]). Each party counts once ([TD-13], [SM-34]).
+    /// Inline bytes must match the signed reference ([DF-05]).
     fn post_partial(
         &self,
         partial: PartialDecryption,
@@ -1000,39 +1046,45 @@ impl BulletinBoard for DbBoard {
         Box::pin(self.append_with(
             BoardEntryKind::PartialDecryption,
             signature.clone(),
-            false,
-            move |s, now| {
-                s.expect(&[Phase::Tallying])?;
-                if partial.sessionId != own_session {
-                    return Err(BoardError::InvalidPayload("session_id of another board"));
-                }
-                let payload = partial.abi_encode();
-                match (partial.leaf.is_zero(), signature) {
-                    (true, None) => {}
-                    (false, Some(signature)) => {
-                        let party = s
-                            .configuration()?
-                            .parties
-                            .iter()
-                            .find(|p| p.leaf == partial.leaf)
-                            .ok_or(BoardError::NotAParty)?;
-                        if !verify_submitter(party, &payload, &signature) {
-                            return Err(BoardError::InvalidSignature);
-                        }
+            move |_, s, now| {
+                Box::pin(async move {
+                    s.expect(&[Phase::Tallying])?;
+                    if partial.sessionId != own_session {
+                        return Err(BoardError::InvalidPayload("session_id of another board"));
                     }
-                    _ => return Err(BoardError::NotAParty),
-                }
-                let deadline = s.decryption_deadline.ok_or(BoardError::WindowNotOpen)?;
-                if now > deadline {
-                    return Err(BoardError::DeadlinePassed);
-                }
-                if !partial.leaf.is_zero() && !s.partial_parties.contains(&B256::ZERO) {
-                    return Err(BoardError::CorePartialFirst);
-                }
-                if s.partial_parties.contains(&partial.leaf) {
-                    return Err(BoardError::Duplicate);
-                }
-                Ok(payload)
+                    let payload = partial.abi_encode();
+                    match (partial.leaf.is_zero(), signature) {
+                        (true, None) => {}
+                        (false, Some(signature)) => {
+                            let party = s
+                                .configuration()?
+                                .parties
+                                .iter()
+                                .find(|p| p.leaf == partial.leaf)
+                                .ok_or(BoardError::NotAParty)?;
+                            if !verify_submitter(party, &payload, &signature) {
+                                return Err(BoardError::InvalidSignature);
+                            }
+                        }
+                        _ => return Err(BoardError::NotAParty),
+                    }
+                    let deadline = s.decryption_deadline.ok_or(BoardError::WindowNotOpen)?;
+                    if now > deadline {
+                        return Err(BoardError::DeadlinePassed);
+                    }
+                    if !partial.leaf.is_zero() && !s.partial_parties.contains(&B256::ZERO) {
+                        return Err(BoardError::CorePartialFirst);
+                    }
+                    if s.partial_parties.contains(&partial.leaf) {
+                        return Err(BoardError::Duplicate);
+                    }
+                    if !partial.has_valid_data() {
+                        return Err(BoardError::InvalidPayload(
+                            "partial bytes do not match the reference",
+                        ));
+                    }
+                    Ok(payload)
+                })
             },
         ))
     }
@@ -1064,7 +1116,7 @@ impl BulletinBoard for DbBoard {
         }
         .abi_encode();
         Box::pin(
-            self.append(BoardEntryKind::Result, payload, None, false, move |s, _| {
+            self.append(BoardEntryKind::Result, payload, None, move |s, _| {
                 s.expect(&[Phase::Tallying])?;
                 let q = usize::from(s.configuration()?.config.verifierPolicy.q);
                 if s.result_attestation_counts

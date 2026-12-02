@@ -173,6 +173,22 @@ impl BlobRef {
     pub fn matches(&self, bytes: &[u8]) -> bool {
         bytes.len() as u64 == self.size && keccak256(bytes) == self.hash
     }
+
+    /// Checks an inline object's size and hash ([DF-05]), or the shape of an off-chain
+    /// reference. An off-chain object's fetched bytes still need a separate `matches` check.
+    pub(crate) fn matches_board_payload(&self, bytes: &[u8]) -> bool {
+        match self.strategy {
+            1 | 2 => self.uri.is_empty() && self.matches(bytes),
+            3 => {
+                bytes.is_empty()
+                    && self
+                        .uri
+                        .strip_prefix("ipfs://")
+                        .is_some_and(|cid| !cid.is_empty())
+            }
+            _ => false,
+        }
+    }
 }
 
 /// Credential kind code of eligibility §1: the `kind` of `reg_msg` and of a [`Party`] ([DF-17],

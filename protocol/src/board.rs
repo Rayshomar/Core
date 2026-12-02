@@ -178,6 +178,14 @@ mod sol_types {
             bytes cipherTallyBytes;
         }
 
+        // The reference-only layout previously written by development builds.
+        struct LegacyCipherTally {
+            uint32 countedCount;
+            bytes32 countedListHash;
+            BlobRef countedList;
+            BlobRef cipherTally;
+        }
+
         /// Payload of an attestation entry (kind 6), of a tally or of a result.
         #[derive(Debug, Default, PartialEq, Eq, Hash)]
         struct Attestation {
@@ -470,22 +478,78 @@ fn has_party_signature(parties: &[Party], leaf: B256, entry: &BoardEntry) -> boo
     }
 }
 
+impl CipherTally {
+    /// Decodes a logged tally for board events and storage replay. Older reference-only entries
+    /// remain readable, with empty inline data. The second value is the validated count,
+    /// which is absent for legacy entries.
+    pub fn decode_logged(bytes: &[u8]) -> alloy_sol_types::Result<(Self, Option<u32>)> {
+        // A decode alone can ignore trailing ABI words. Match the original encoding to
+        // recognize exactly the old layout, even if it can also be parsed as the new one.
+        if let Ok(legacy) = sol_types::LegacyCipherTally::abi_decode_validate(bytes)
+            && legacy.abi_encode() == bytes
+        {
+            return Ok((
+                Self {
+                    countedCount: legacy.countedCount,
+                    countedListHash: legacy.countedListHash,
+                    countedList: legacy.countedList,
+                    cipherTally: legacy.cipherTally,
+                    ..Self::default()
+                },
+                None,
+            ));
+        }
+        let tally = Self::abi_decode_validate(bytes)?;
+        let count = tally
+            .checked_count()
+            .filter(|_| tally.has_valid_cipher_tally());
+        Ok((tally, count))
+    }
+
+    /// Returns the length of the canonical list if the count and both commitments to that list
+    /// agree ([TD-05], [DF-05]). The board separately checks which indices it counted.
+    pub fn checked_count(&self) -> Option<u32> {
+        let count = u32::try_from(self.countedIndices.len()).ok()?;
+        (count == self.countedCount
+            && self.countedIndices.windows(2).all(|pair| pair[0] < pair[1])
+            && matches!(self.countedList.strategy, 1 | 2)
+            && self.countedListHash == self.countedList.hash
+            && self
+                .countedList
+                .matches_board_payload(&self.countedIndices.abi_encode()))
+        .then_some(count)
+    }
+
+    /// Checks the cipher tally's inline bytes or off-chain reference ([DF-05]).
+    pub fn has_valid_cipher_tally(&self) -> bool {
+        self.cipherTally
+            .matches_board_payload(&self.cipherTallyBytes)
+    }
+}
+
+impl PartialDecryption {
+    /// Checks the partial's inline bytes or off-chain reference ([DF-05]).
+    pub fn has_valid_data(&self) -> bool {
+        self.data.matches_board_payload(&self.payload)
+    }
+}
+
 /// Checks a served board log from its first entry ([DF-14]): consecutive `seq` from 0, each
 /// `prev_hash` the previous `entry_hash` (zero first), each `entry_hash` the hash of its fields,
 /// each operator signature recovering to `operator`, entry 0 a configuration, and valid DKG,
 /// ballot, attestation and partial submitter signatures ([DF-13], [BS-04], [DF-20], [DF-21]).
 /// Ballot proofs are checked against the configuration's eligibility root ([BS-03]).
-/// The result entry's hash is checked against its bytes.
+/// The counted list, inline cipher tally, inline partials and result are checked against their hashes.
 ///
 /// The first ballot supplies the board ID. Use [`verify_log_for_board`] to verify against an
-/// independently known board ID. With a board ID attestations and partials are also
-/// checked against its session. Without one, their signed session IDs must agree.
+/// independently known board ID. DKG messages, attestations and partials must name the
+/// same session, which is bound to the board ID when one is known.
 pub fn verify_log(entries: &[BoardEntry], operator: Address) -> Result<(), LogError> {
     verify_log_inner(entries, operator, None)
 }
 
-/// Like [`verify_log`], with the ballot signature domain and the attestation and partial
-/// session fixed to the expected `board_id`.
+/// Like [`verify_log`], with the ballot signature domain and the DKG, attestation and
+/// partial session fixed to the expected `board_id` ([DF-13], [DF-14]).
 pub fn verify_log_for_board(
     entries: &[BoardEntry],
     operator: Address,
@@ -572,12 +636,19 @@ fn verify_log_inner(
             }
             Ok(BoardEntryKind::DkgMessage) => {
                 let m = DkgMessage::abi_decode(&e.payload).map_err(|_| payload)?;
+                if m.sessionId != *expected_session.get_or_insert(m.sessionId) {
+                    return Err(payload);
+                }
                 if !has_party_signature(&parties, m.leaf, e) {
                     return Err(submitter);
                 }
             }
             Ok(BoardEntryKind::CipherTally) => {
-                CipherTally::abi_decode_validate(&e.payload).map_err(|_| payload)?;
+                let (_, checked_count) =
+                    CipherTally::decode_logged(&e.payload).map_err(|_| payload)?;
+                if checked_count.is_none() {
+                    return Err(payload);
+                }
                 if e.submitter_signature.is_some() {
                     return Err(submitter);
                 }
@@ -601,7 +672,9 @@ fn verify_log_inner(
             }
             Ok(BoardEntryKind::PartialDecryption) => {
                 let p = PartialDecryption::abi_decode_validate(&e.payload).map_err(|_| payload)?;
-                if p.sessionId != *expected_session.get_or_insert(p.sessionId) {
+                if p.sessionId != *expected_session.get_or_insert(p.sessionId)
+                    || !p.has_valid_data()
+                {
                     return Err(payload);
                 }
                 if !has_party_signature(&parties, p.leaf, e) {
@@ -698,6 +771,23 @@ mod tests {
             payload,
             &raw
         ));
+    }
+
+    /// [TD-05] A legacy entry's count remains visible for inspection but is unvalidated.
+    #[test]
+    fn decode_logged_keeps_legacy_tallies_readable() {
+        let legacy = sol_types::LegacyCipherTally {
+            countedCount: 2,
+            countedListHash: B256::repeat_byte(1),
+            countedList: Default::default(),
+            cipherTally: Default::default(),
+        };
+        let (tally, checked_count) = CipherTally::decode_logged(&legacy.abi_encode()).unwrap();
+        assert_eq!(tally.countedCount, 2);
+        assert_eq!(tally.countedListHash, legacy.countedListHash);
+        assert!(tally.countedIndices.is_empty());
+        assert!(tally.cipherTallyBytes.is_empty());
+        assert_eq!(checked_count, None);
     }
 
     /// [DF-14] A configuration and Core's own entries verify; another operator, a changed byte or a

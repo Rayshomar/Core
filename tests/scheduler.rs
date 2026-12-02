@@ -928,7 +928,6 @@ async fn real_board_and_scheduler_agree_on_failure_and_completion(pool: PgPool) 
 /// BA-16 [SM-23]: the decryption window is opened by the q-th accepted attestation
 /// even when the timestamp of a later append moves backward.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #38"]
 async fn scheduler_uses_board_quorum_after_clock_rollback(pool: PgPool) {
     const WINDOW: i64 = 3600;
     let cast = Cast::new().await;

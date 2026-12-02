@@ -19,8 +19,8 @@
 //!   status yet, `db/Design.md` §4.8). With none, the attempt moves to `finishing` and the
 //!   [`TallyHook`] runs; with one still pending after `end_at` + `verification_window_secs`, it
 //!   fails with `verification_timeout` ([BS-19], [BS-24], ADR-0067).
-//! - **Finishing**, from the mirrored `tally`, `tally_attestation`, `partial_decryption` and
-//!   `result` rows, each counted by its `created_at`:
+//! - **Finishing** uses the signed log's accepted entries in append order for `DbBoard`. Other
+//!   boards use the mirrored tally, attestation and partial-decryption timestamps:
 //!   - the tally row's `computed_at` records the board's `postTally` time. Until then the
 //!     attestation deadline is unset;
 //!   - fewer than *q* tally attestations of the posted cipher-tally hash by `postTally` +
@@ -46,6 +46,7 @@ use sqlx::PgPool;
 use tokio::sync::watch;
 use uuid::Uuid;
 
+use crate::bulletin::DbBoard;
 pub use crate::bulletin::{
     ATTESTATION_TIMEOUT, INVALID_PARTIALS, THRESHOLD_NOT_REACHED, VERIFICATION_TIMEOUT,
 };
@@ -85,6 +86,7 @@ pub struct Scheduler {
 struct Due {
     id: Uuid,
     state: String,
+    has_db_board: bool,
     start_at: i64,
     end_at: i64,
     threshold: i16,
@@ -137,6 +139,9 @@ impl Scheduler {
         let now = (self.clock)();
         let due: Vec<Due> = sqlx::query_as(
             "SELECT a.id, a.state::text AS state,
+                    EXISTS (SELECT 1 FROM board_entry b
+                             WHERE b.attempt_id = a.id AND b.seq = 0 AND b.kind = 'configuration')
+                        AS has_db_board,
                     EXTRACT(EPOCH FROM e.start_at)::bigint AS start_at,
                     EXTRACT(EPOCH FROM e.end_at)::bigint AS end_at,
                     e.threshold, e.attestations_required, e.min_counted, e.verification_window_secs,
@@ -184,6 +189,9 @@ impl Scheduler {
 
     /// The failure reason of a missed Finishing deadline, if any (module docs).
     async fn finishing(&self, d: &Due, now: i64) -> Result<Option<&'static str>, ApiError> {
+        if d.has_db_board {
+            return Ok(DbBoard::scheduled_tally_failure(&self.db, d.id, now).await?);
+        }
         let tally: Option<(Vec<u8>, i64, i32)> = sqlx::query_as(
             "SELECT cipher_tally_hash, ceil(EXTRACT(EPOCH FROM computed_at))::bigint, counted_count
              FROM tally WHERE attempt_id = $1",

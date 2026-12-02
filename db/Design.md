@@ -490,6 +490,15 @@ Verifier attestations of the cipher tally and of the result ([BA-22](../docs/adr
 
 **Proposed** for no-chain mode. Each kind-6 attestation is mirrored in its append transaction with subject `tally` or `result`, as identified by its payload. The non-null `tx_hash` and `block_number` store the entry hash and sequence. `created_at` is the entry's timestamp. These fields let a replay rebuild the same rows.
 
+### 4.20 `db_board_ballot_state` and `db_board_ballot_checkpoint` (no-chain projections)
+
+`DbBoard` updates both projections in the transaction that appends a ballot or verification batch. The guard state is independent of the application `ballot` mirror. It has indexed lookups by leaf for the ballot cap and re-voting, by ballot index for write-once verification, and by status for pending and counted ballots ([BS-15], [BS-16], [BS-23], [SM-36]). When the checkpoint is absent or behind the latest ballot or verification entry, the next operation that uses the guard state rebuilds it from the signed log under the attempt lock.
+
+| Table | Columns | Meaning |
+|---|---|---|
+| `db_board_ballot_state` | `attempt_id` (uuid), `ballot_index` (bigint), `leaf` (bytea(32)), `status` (smallint) | Primary key `(attempt_id, ballot_index)`. The index and leaf come from the ballot entry. Status code 0 is pending, 1 verified, and 2 rejected. |
+| `db_board_ballot_checkpoint` | `attempt_id` (uuid), `log_seq` (bigint) | One checkpoint per attempt, referencing the last `board_entry` represented in the projection. |
+
 ## 5. Data across the life cycle
 
 | State | Created | Updated | Deleted / destroyed |
