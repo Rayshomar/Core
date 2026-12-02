@@ -497,7 +497,7 @@ Verifier attestations of the cipher tally and of the result ([BA-22](../docs/adr
 | Table | Columns | Meaning |
 |---|---|---|
 | `db_board_ballot_state` | `attempt_id` (uuid), `ballot_index` (bigint), `leaf` (bytea(32)), `status` (smallint) | Primary key `(attempt_id, ballot_index)`. The index and leaf come from the ballot entry. Status code 0 is pending, 1 verified, and 2 rejected. |
-| `db_board_ballot_checkpoint` | `attempt_id` (uuid), `log_seq` (bigint) | One checkpoint per attempt, referencing the last `board_entry` represented in the projection. |
+| `db_board_ballot_checkpoint` | `attempt_id` (uuid), `log_seq` (bigint) | One checkpoint per attempt, recording the sequence of the last `board_entry` represented in the projection. |
 
 ## 5. Data across the life cycle
 

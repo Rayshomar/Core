@@ -10,10 +10,11 @@ CREATE TABLE db_board_ballot_state (
 CREATE INDEX db_board_ballot_state_leaf_idx ON db_board_ballot_state (attempt_id, leaf) INCLUDE (status);
 CREATE INDEX db_board_ballot_state_status_idx ON db_board_ballot_state (attempt_id, status, ballot_index);
 
+-- The board append-only trigger rejects TRUNCATE itself. A foreign key into
+-- board_entry would make PostgreSQL reject it before the trigger runs.
 CREATE TABLE db_board_ballot_checkpoint (
-    attempt_id uuid PRIMARY KEY,
-    log_seq bigint NOT NULL,
-    FOREIGN KEY (attempt_id, log_seq) REFERENCES board_entry (attempt_id, seq)
+    attempt_id uuid PRIMARY KEY REFERENCES election_attempt (id),
+    log_seq bigint NOT NULL CHECK (log_seq >= 0)
 );
 
 CREATE INDEX board_entry_ballot_state_idx ON board_entry (attempt_id, seq)
