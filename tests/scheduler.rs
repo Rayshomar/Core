@@ -925,6 +925,102 @@ async fn real_board_and_scheduler_agree_on_failure_and_completion(pool: PgPool) 
     }
 }
 
+/// BA-16 [SM-23]: the decryption window is opened by the q-th accepted attestation
+/// even when the timestamp of a later append moves backward.
+#[sqlx::test(migrations = "db/migrations")]
+#[ignore = "pending #38"]
+async fn scheduler_uses_board_quorum_after_clock_rollback(pool: PgPool) {
+    const WINDOW: i64 = 3600;
+    let cast = Cast::new().await;
+    let now = Arc::new(AtomicI64::new(0));
+    let clock: Clock = {
+        let now = now.clone();
+        Arc::new(move || now.load(Ordering::SeqCst))
+    };
+    let set_time = |at| now.store(at, Ordering::SeqCst);
+    let operator = cast.f.operator.clone();
+    let engine =
+        Lifecycle::no_chain_with_clock(pool.clone(), operator.clone(), B256::ZERO, clock.clone());
+    let scheduler = Scheduler::new(
+        pool.clone(),
+        engine.clone(),
+        clock.clone(),
+        Arc::new(NoTally),
+    );
+    let (attempt, voter) = registered_election(&pool, &cast, 1).await;
+    let board = DbBoard::with_clock(pool.clone(), operator, attempt, clock);
+    let (start, end) = times(&pool, attempt).await;
+
+    set_time(start);
+    assert_eq!(scheduler.tick().await.unwrap(), 1);
+    board.publish_keys(PublishedKeys::default()).await.unwrap();
+    engine
+        .run(attempt, Edge::Unlock, Actor::Core)
+        .await
+        .unwrap();
+    submit_frozen_ballot(&pool, &board, voter, &cast).await;
+    board
+        .post_verification(rules::batch(&[(0, BallotStatus::Verified, 0)]))
+        .await
+        .unwrap();
+    set_time(end + 1);
+    assert_eq!(scheduler.tick().await.unwrap(), 1);
+    assert_eq!(scheduler.tick().await.unwrap(), 1);
+    let posted = end + 2;
+    set_time(posted);
+    board.post_tally(rules::tally(1)).await.unwrap();
+    for (offset, verifier) in [100, 110, 105].into_iter().zip(&cast.verifiers) {
+        set_time(posted + offset);
+        signed_attestation(
+            &board,
+            &**verifier,
+            AttestationSubject::Tally,
+            rules::tally_hash(),
+        )
+        .await;
+    }
+
+    let decryption_deadline = posted + 110 + WINDOW;
+    set_time(decryption_deadline);
+    rules::core_partial(&board, 0).await.unwrap();
+    let authority = cast.f.k1.address();
+    let leaf = leaf(
+        Role::Authority,
+        CredentialKind::Secp256k1,
+        authority.as_slice(),
+        0,
+    );
+    let partial = rules::partial(&board, leaf, 0);
+    let signature = cast
+        .f
+        .k1
+        .sign_hash(keccak256(partial.abi_encode()))
+        .unwrap();
+    board
+        .post_partial(
+            partial,
+            Submitter::Party {
+                signature: signature.to_vec().into(),
+            },
+        )
+        .await
+        .unwrap();
+
+    set_time(decryption_deadline + WINDOW);
+    assert_eq!(scheduler.tick().await.unwrap(), 0);
+    set_time(decryption_deadline + WINDOW + 1);
+    assert_eq!(scheduler.tick().await.unwrap(), 1);
+    assert_board_state(
+        &pool,
+        attempt,
+        &board,
+        AttemptState::Failed,
+        Phase::Failed,
+        Some(INVALID_PARTIALS),
+    )
+    .await;
+}
+
 // ---- restart safety ----
 
 /// Two schedulers ticking at once past a deadline apply the transition once: one row, one board
