@@ -1671,3 +1671,50 @@ async fn log_refuses_a_uri_on_an_inline_storage_ballot(pool: PgPool) {
         Err(LogError::Payload { seq: log[at].seq })
     );
 }
+
+/// [BS-15] [BS-16]: a refused re-vote can repair derived state without writing to the board.
+#[sqlx::test(migrations = "db/migrations")]
+#[ignore = "pending #38"]
+async fn refused_revote_preserves_the_rebuilt_ballot_checkpoint(pool: PgPool) {
+    let h = DbHarness::new(pool.clone()).await;
+    let e = Election::new(h.cast(), Rules::default());
+    let board = with_ballots(&h, &e, 1).await;
+    let id = uuid::Uuid::from_slice(&board.address().as_slice()[4..]).unwrap();
+    let last_ballot = board.log(0).await.unwrap().last().unwrap().seq as i64;
+    let mirror = || {
+        sqlx::query_scalar::<_, serde_json::Value>(
+            "SELECT to_jsonb(ballot) FROM ballot WHERE attempt_id = $1 AND board_index = 0",
+        )
+        .bind(id)
+        .fetch_one(&pool)
+    };
+    let before = mirror().await.unwrap();
+
+    sqlx::query("DELETE FROM db_board_ballot_checkpoint WHERE attempt_id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM db_board_ballot_state WHERE attempt_id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let revote = ballot(&h, &board, &e, Actor::Voter(0), 1);
+    refused!(
+        &h,
+        &board,
+        board.submit_ballot(revote),
+        BoardError::RevotePolicy,
+        "the prior ballot is pending"
+    );
+    assert_eq!(mirror().await.unwrap(), before);
+    let checkpoint: i64 =
+        sqlx::query_scalar("SELECT log_seq FROM db_board_ballot_checkpoint WHERE attempt_id = $1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(checkpoint, last_ballot);
+}
