@@ -16,6 +16,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use alloy_primitives::{Address, B256, Bytes, keccak256};
+use alloy_sol_types::SolValue;
 use protocol::board::{
     Attestation, AttestationSubject, BallotStatus, BallotSubmission, BallotVerification,
     CipherTally, ElectionResult, Eligibility, PartialDecryption, TransitionAction,
@@ -424,11 +425,20 @@ fn reject(index: u64) -> BallotVerification {
 
 /// The cipher tally of `counted` ballots that the tests post.
 pub fn tally(counted: u32) -> CipherTally {
+    let counted_indices: Vec<u64> = (0..u64::from(counted)).collect();
+    let encoded = counted_indices.abi_encode();
+    let counted_list_hash = keccak256(&encoded);
     CipherTally {
         countedCount: counted,
-        countedListHash: keccak256(b"counted"),
-        countedList: blob(11),
+        countedListHash: counted_list_hash,
+        countedList: BlobRef {
+            hash: counted_list_hash,
+            size: encoded.len() as u64,
+            ..blob(11)
+        },
         cipherTally: blob(12),
+        countedIndices: counted_indices,
+        cipherTallyBytes: Bytes::from_static(&[12]),
     }
 }
 

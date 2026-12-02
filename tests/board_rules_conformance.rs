@@ -1269,3 +1269,200 @@ async fn verify_log_accepts_a_full_election(pool: PgPool) {
         |entry| entry.submitter_signature = Some(sig),
     );
 }
+
+/// [TD-05] [DF-05] The board commits to the actual counted set and serves inline tally data.
+#[sqlx::test(migrations = "db/migrations")]
+#[ignore = "pending #38"]
+async fn tally_commits_to_the_counted_set_and_serves_inline_data(pool: PgPool) {
+    let h = DbHarness::new(pool).await;
+    for strategy in [1, 2] {
+        let mut e = Election::new(
+            h.cast(),
+            Rules {
+                min_counted: 2,
+                ..Rules::default()
+            },
+        );
+        e.config.storageStrategy = strategy;
+        let board = closed(&h, &e, 1).await;
+        let mut valid = tally(1);
+        valid.countedList.strategy = strategy;
+        valid.cipherTally.strategy = strategy;
+        let inflated = protocol::board::CipherTally {
+            countedCount: 2,
+            ..valid.clone()
+        };
+        let mut unrelated = valid.clone();
+        unrelated.countedIndices = vec![1];
+        let encoded = unrelated.countedIndices.abi_encode();
+        unrelated.countedListHash = keccak256(&encoded);
+        unrelated.countedList.hash = unrelated.countedListHash;
+        let mut wrong_hash = valid.clone();
+        wrong_hash.countedListHash = B256::ZERO;
+        let mut wrong_bytes = valid.clone();
+        wrong_bytes.cipherTallyBytes = Bytes::from_static(b"other bytes");
+        for (case, posted) in [
+            ("inflated count", inflated),
+            ("unverified index", unrelated),
+            ("inconsistent counted-list hash", wrong_hash),
+            ("inconsistent cipher tally", wrong_bytes),
+        ] {
+            refused!(
+                &h,
+                &board,
+                board.post_tally(posted),
+                BoardError::InvalidPayload(_),
+                case
+            );
+        }
+        accepted(board.post_tally(valid.clone()), "one verified ballot").await;
+        let served = board_suite::all_events(&board)
+            .await
+            .into_iter()
+            .find_map(|event| match event {
+                rayshomar_core::bulletin::BoardEvent::CipherTally(tally) => Some(tally),
+                _ => None,
+            })
+            .expect("cipher tally event");
+        assert_eq!(*served, valid);
+        assert_eq!(served.countedIndices, [0]);
+        assert!(
+            served
+                .countedList
+                .matches(&served.countedIndices.abi_encode())
+        );
+        assert!(served.cipherTally.matches(&served.cipherTallyBytes));
+
+        for verifier in 0..2 {
+            accepted(
+                attest(
+                    &h,
+                    &board,
+                    verifier,
+                    AttestationSubject::Tally,
+                    tally_hash(),
+                ),
+                "quorum",
+            )
+            .await;
+        }
+        refused!(
+            &h,
+            &board,
+            core_partial(&board, 0),
+            BoardError::WindowNotOpen,
+            "one ballot is below the minimum"
+        );
+    }
+}
+
+/// BA-15 point 4 [BS-14]: cancellation ends at endTime even while the board is still Open.
+#[sqlx::test(migrations = "db/migrations")]
+#[ignore = "pending #38"]
+async fn cancellation_respects_end_time_even_before_close(pool: PgPool) {
+    let h = DbHarness::new(pool).await;
+    let e = Election::new(h.cast(), Rules::default());
+    let before = open(&h, &e).await;
+    h.set_time(&before, e.end() - 1).await;
+    accepted(before.cancel(), "before end_time").await;
+    assert_eq!(before.phase().await.unwrap(), Phase::Cancelled);
+
+    let board = open(&h, &e).await;
+    for now in [e.end(), e.end() + 1] {
+        h.set_time(&board, now).await;
+        refused!(
+            &h,
+            &board,
+            board.cancel(),
+            BoardError::OutsideWindow,
+            "voting ended"
+        );
+    }
+    accepted(board.close(), "still closable").await;
+    assert_eq!(board.phase().await.unwrap(), Phase::Closed);
+}
+
+/// [DF-13] [DF-14] A correctly signed DKG entry for another board fails board-bound verification.
+#[sqlx::test(migrations = "db/migrations")]
+#[ignore = "pending #38"]
+async fn board_bound_log_refuses_dkg_from_another_board(pool: PgPool) {
+    let h = DbHarness::new(pool).await;
+    let cast = h.cast();
+    let e = Election::new(cast, Rules::default());
+    let board = locked(&h, &e).await;
+    let other = locked(&h, &e).await;
+    let leaf = cast.f.k1_party().leaf;
+    let valid = message(&board, 0, leaf, BROADCAST);
+    accepted(
+        board.post_dkg_message(valid.clone(), cast.f.by(board_suite::Who::K1, &valid)),
+        "local DKG",
+    )
+    .await;
+    let foreign = message(&other, 0, leaf, BROADCAST);
+    let log = board.log(0).await.unwrap();
+    let operator = cast.f.operator.address();
+    protocol::board::verify_log_for_board(&log, operator, board.address()).unwrap();
+    let at = first_of(&log, BoardEntryKind::DkgMessage);
+    let changed = reseal(&h, &log, at, |entry| {
+        entry.payload = foreign.abi_encode().into();
+        entry.submitter_signature = Some(cast.f.sign(board_suite::Who::K1, &foreign));
+    });
+    assert_eq!(
+        protocol::board::verify_log_for_board(&changed, operator, board.address()),
+        Err(LogError::Payload { seq: log[at].seq })
+    );
+}
+
+/// [DF-05] Signed inline partial bytes match the reference before a party slot is consumed.
+#[sqlx::test(migrations = "db/migrations")]
+#[ignore = "pending #38"]
+async fn false_inline_partial_reference_is_refused_and_leaves_party_slot_free(pool: PgPool) {
+    let h = DbHarness::new(pool.clone()).await;
+    let cast = h.cast();
+    let e = Election::new(cast, Rules::default());
+    let board = attested(&h, &e, 1).await;
+    accepted(core_partial(&board, 0), "Core's partial").await;
+    let by = Actor::K1Authority;
+    let valid = partial(&board, cast.leaf(by), 0);
+    let mut wrong_hash = valid.clone();
+    wrong_hash.data.hash = B256::ZERO;
+    let mut wrong_size = valid.clone();
+    wrong_size.data.size += 1;
+    let count = || {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM partial_decryption WHERE attempt_id = $1",
+        )
+        .bind(uuid::Uuid::from_slice(&board.address().as_slice()[4..]).unwrap())
+        .fetch_one(&pool)
+    };
+    let bad = [wrong_hash, wrong_size];
+    for partial in &bad {
+        let signed = h.sign_partial(by, partial);
+        refused!(
+            &h,
+            &board,
+            board.post_partial(partial.clone(), signed),
+            BoardError::InvalidPayload(_),
+            "wrong inline reference"
+        );
+        assert_eq!(count().await.unwrap(), 1);
+    }
+
+    accepted(
+        board.post_partial(valid.clone(), h.sign_partial(by, &valid)),
+        "corrected share",
+    )
+    .await;
+    assert_eq!(count().await.unwrap(), 2);
+    let log = board.log(0).await.unwrap();
+    let at = log.len() - 1;
+    for partial in bad {
+        assert_log_rejected(&h, &log, at, "malformed partial in resealed log", |entry| {
+            let Submitter::Party { signature } = h.sign_partial(by, &partial) else {
+                unreachable!()
+            };
+            entry.payload = partial.abi_encode().into();
+            entry.submitter_signature = Some(signature);
+        });
+    }
+}

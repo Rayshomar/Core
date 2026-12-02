@@ -19,8 +19,7 @@ use p256::ecdsa::signature::hazmat::PrehashSigner;
 use p256::ecdsa::{Signature as P256Signature, SigningKey as P256Key};
 use protocol::board::{
     Attestation, AttestationSubject, BROADCAST, BallotStatus, BallotSubmission, BallotVerification,
-    CipherTally, DkgMessage, Eligibility, PartialDecryption, PublishedKeys, Transition,
-    TransitionAction,
+    DkgMessage, Eligibility, PartialDecryption, PublishedKeys, Transition, TransitionAction,
 };
 use protocol::encoding::{BlobRef, CredentialKind, ElectionConfig, Party, session_id};
 use protocol::merkle::{Role, leaf};
@@ -345,15 +344,7 @@ pub async fn call(board: &impl BulletinBoard, f: &Fixture, op: Op) -> Result<Rec
             };
             board.post_verification(batch).await
         }
-        Op::PostTally => {
-            let tally = CipherTally {
-                countedCount: 1,
-                countedListHash: keccak256(b"counted"),
-                countedList: blob(11),
-                cipherTally: blob(12),
-            };
-            board.post_tally(tally).await
-        }
+        Op::PostTally => board.post_tally(rules::tally(1)).await,
         Op::Attest => {
             let attestation = Attestation {
                 sessionId: session_id(board.chain_id(), board.address()),
