@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use alloy_primitives::{Address, B256, keccak256};
 use protocol::board::{BallotSubmission, Eligibility, PublishedKeys, verify_log_for_board};
 use protocol::encoding::{
-    BoardEntryKind, CredentialKind, ElectionConfig, Party, ballot_metadata,
+    BoardEntryKind, CredentialKind, Deadlines, ElectionConfig, Party, ballot_metadata,
     no_chain_ballot_signature_hash,
 };
 use protocol::ids::AttemptId;
@@ -59,6 +59,10 @@ async fn ballot_mirror_replays_and_drives_the_scheduler(pool: PgPool) {
                 endTime: END as u64,
                 revotePolicy: 1,
                 storageStrategy: 1,
+                deadlines: Deadlines {
+                    verificationWindowSecs: 3600,
+                    ..Default::default()
+                },
                 maxBallotsPerLeaf: 2,
                 coreOperator: operator.address(),
                 ..Default::default()
