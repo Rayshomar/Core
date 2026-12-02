@@ -38,6 +38,8 @@ use rayshomar_core::clock::Clock;
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 
+const TEST_IPFS_URI: &str = "ipfs://bafkreiffuws2ljnfuws2ljnfuws2ljnfuws2ljnfuws2ljnfuws2ljnfuu";
+
 // ---- the harness on DbBoard ----
 
 /// The suite's harness on no-chain boards, each with a clock of its own.
@@ -1518,7 +1520,7 @@ async fn frozen_storage_strategy_applies_to_ballots_tallies_and_partials(pool: P
     correct.data.strategy = 2;
     let mut offchain = correct.clone();
     offchain.data.strategy = 3;
-    offchain.data.uri = "ipfs://candidate".into();
+    offchain.data.uri = TEST_IPFS_URI.into();
     offchain.payload = Bytes::new();
     let submitter = h.sign_partial(by, &offchain);
     refused!(
@@ -1571,4 +1573,101 @@ async fn verification_at_the_deadline_succeeds_but_late_verification_cannot_clea
             assert_eq!(board.phase().await.unwrap(), Phase::Failed);
         }
     }
+}
+
+/// [TD-12] [DF-05]: a malformed IPFS reference leaves the signed partial slot available.
+#[sqlx::test(migrations = "db/migrations")]
+#[ignore = "pending #38"]
+async fn offchain_partial_requires_a_cid(pool: PgPool) {
+    let h = DbHarness::new(pool).await;
+    let mut e = Election::new(h.cast(), Rules::default());
+    e.config.storageStrategy = 3;
+    let board = closed(&h, &e, 1).await;
+    let mut posted = tally(1);
+    posted.cipherTally.strategy = 3;
+    posted.cipherTally.uri = TEST_IPFS_URI.into();
+    posted.cipherTallyBytes = Bytes::new();
+    accepted(board.post_tally(posted), "off-chain tally").await;
+    for verifier in 0..2 {
+        accepted(
+            attest(
+                &h,
+                &board,
+                verifier,
+                AttestationSubject::Tally,
+                tally_hash(),
+            ),
+            "quorum",
+        )
+        .await;
+    }
+
+    let offchain = |leaf| {
+        let mut p = partial(&board, leaf, 0);
+        p.data.strategy = 3;
+        p.data.uri = TEST_IPFS_URI.into();
+        p.payload = Bytes::new();
+        p
+    };
+    accepted(
+        board.post_partial(offchain(B256::ZERO), Submitter::Operator),
+        "Core's off-chain share",
+    )
+    .await;
+    let by = Actor::K1Authority;
+    let correct = offchain(h.cast().leaf(by));
+    let mut wrong = correct.clone();
+    wrong.data.uri = "ipfs://not-a-cid".into();
+    refused!(
+        &h,
+        &board,
+        board.post_partial(wrong.clone(), h.sign_partial(by, &wrong)),
+        BoardError::InvalidPayload(_),
+        "malformed IPFS reference"
+    );
+    accepted(
+        board.post_partial(correct.clone(), h.sign_partial(by, &correct)),
+        "corrected off-chain share",
+    )
+    .await;
+
+    let log = board.log(0).await.unwrap();
+    let at = log.len() - 1;
+    let operator = h.cast().f.operator.address();
+    protocol::board::verify_log_for_board(&log, operator, board.address()).unwrap();
+    let resealed = reseal(&h, &log, at, |entry| {
+        let Submitter::Party { signature } = h.sign_partial(by, &wrong) else {
+            unreachable!()
+        };
+        entry.payload = wrong.abi_encode().into();
+        entry.submitter_signature = Some(signature);
+    });
+    assert_eq!(
+        protocol::board::verify_log_for_board(&resealed, operator, board.address()),
+        Err(LogError::Payload { seq: log[at].seq })
+    );
+}
+
+/// [DF-05] [DF-14]: an inline storage ballot carries no URI even if its bytes and signature match.
+#[sqlx::test(migrations = "db/migrations")]
+#[ignore = "pending #38"]
+async fn log_refuses_a_uri_on_an_inline_storage_ballot(pool: PgPool) {
+    let h = DbHarness::new(pool).await;
+    let mut e = Election::new(h.cast(), Rules::default());
+    e.config.storageStrategy = 2;
+    let board = with_ballots(&h, &e, 1).await;
+    let log = board.log(0).await.unwrap();
+    let operator = h.cast().f.operator.address();
+    protocol::board::verify_log_for_board(&log, operator, board.address()).unwrap();
+
+    let at = first_of(&log, BoardEntryKind::Ballot);
+    let mut ballot = Ballot::abi_decode(&log[at].payload).unwrap();
+    ballot.data.uri = TEST_IPFS_URI.into();
+    let resealed = reseal(&h, &log, at, |entry| {
+        entry.payload = ballot.abi_encode().into();
+    });
+    assert_eq!(
+        protocol::board::verify_log_for_board(&resealed, operator, board.address()),
+        Err(LogError::Payload { seq: log[at].seq })
+    );
 }
