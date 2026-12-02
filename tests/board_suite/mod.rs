@@ -165,6 +165,7 @@ impl Fixture {
             startTime: 1_900_000_000,
             endTime: 1_900_086_400,
             ballotTypeId: "single_choice/v1".into(),
+            storageStrategy: 1,
             coreOperator: self.operator.address(),
             ..Default::default()
         }

@@ -1345,10 +1345,12 @@ async fn tally_commits_to_the_counted_set_and_serves_inline_data(pool: PgPool) {
             )
             .await;
         }
+        let mut core = partial(&board, B256::ZERO, 0);
+        core.data.strategy = strategy;
         refused!(
             &h,
             &board,
-            core_partial(&board, 0),
+            board.post_partial(core, Submitter::Operator),
             BoardError::WindowNotOpen,
             "one ballot is below the minimum"
         );
@@ -1460,5 +1462,115 @@ async fn false_inline_partial_reference_is_refused_and_leaves_party_slot_free(po
             entry.payload = partial.abi_encode().into();
             entry.submitter_signature = Some(signature);
         });
+    }
+}
+
+/// BA-11 [DF-05] [TD-12]: a storage election carries storage ballots and only its frozen
+/// object placement is accepted for the tally and for a party's partial.
+#[sqlx::test(migrations = "db/migrations")]
+#[ignore = "pending #38"]
+async fn frozen_storage_strategy_applies_to_ballots_tallies_and_partials(pool: PgPool) {
+    let h = DbHarness::new(pool).await;
+    let mut e = Election::new(h.cast(), Rules::default());
+    e.config.storageStrategy = 2;
+    let board = closed(&h, &e, 1).await;
+    let log = board.log(0).await.unwrap();
+    let stored = Ballot::abi_decode(&log[first_of(&log, BoardEntryKind::Ballot)].payload).unwrap();
+    assert_eq!(stored.data.strategy, 2);
+    assert!(stored.data.matches(&stored.payload));
+
+    let mut storage_tally = tally(1);
+    storage_tally.countedList.strategy = 2;
+    storage_tally.cipherTally.strategy = 2;
+    let mut wrong_tally = storage_tally.clone();
+    wrong_tally.cipherTally.strategy = 1;
+    refused!(
+        &h,
+        &board,
+        board.post_tally(wrong_tally),
+        BoardError::InvalidPayload(_),
+        "wrong tally strategy"
+    );
+    accepted(board.post_tally(storage_tally), "storage tally").await;
+    for verifier in 0..2 {
+        accepted(
+            attest(
+                &h,
+                &board,
+                verifier,
+                AttestationSubject::Tally,
+                tally_hash(),
+            ),
+            "quorum",
+        )
+        .await;
+    }
+
+    let mut core = partial(&board, B256::ZERO, 0);
+    core.data.strategy = 2;
+    accepted(
+        board.post_partial(core, Submitter::Operator),
+        "storage Core partial",
+    )
+    .await;
+
+    let by = Actor::K1Authority;
+    let mut correct = partial(&board, h.cast().leaf(by), 0);
+    correct.data.strategy = 2;
+    let mut offchain = correct.clone();
+    offchain.data.strategy = 3;
+    offchain.data.uri = "ipfs://candidate".into();
+    offchain.payload = Bytes::new();
+    let submitter = h.sign_partial(by, &offchain);
+    refused!(
+        &h,
+        &board,
+        board.post_partial(offchain, submitter),
+        BoardError::InvalidPayload(_),
+        "off-chain partial on storage"
+    );
+    let submitter = h.sign_partial(by, &correct);
+    accepted(
+        board.post_partial(correct, submitter),
+        "same party's storage partial",
+    )
+    .await;
+}
+
+/// [BS-19] [BS-24]: a late status cannot prevent the required verification timeout.
+#[sqlx::test(migrations = "db/migrations")]
+#[ignore = "pending #38"]
+async fn verification_at_the_deadline_succeeds_but_late_verification_cannot_clear_timeout(
+    pool: PgPool,
+) {
+    let h = DbHarness::new(pool).await;
+    let e = Election::new(h.cast(), Rules::default());
+    let batch = || batch(&[(0, BallotStatus::Verified, 0)]);
+    for time in [e.verification_deadline(), e.verification_deadline() + 1] {
+        let board = with_ballots(&h, &e, 1).await;
+        h.set_time(&board, e.end()).await;
+        accepted(board.close(), "close").await;
+        h.set_time(&board, time).await;
+        if time == e.verification_deadline() {
+            accepted(
+                board.post_verification(batch()),
+                "verification at the deadline",
+            )
+            .await;
+        } else {
+            refused!(
+                &h,
+                &board,
+                board.post_verification(batch()),
+                BoardError::DeadlinePassed,
+                "late verification of a pending ballot"
+            );
+            accepted(
+                board.fail(rayshomar_core::bulletin::VERIFICATION_TIMEOUT.into()),
+                "timeout remains available",
+            )
+            .await;
+            assert_eq!(board.phase().await.unwrap(), Phase::Failed);
+        }
     }
 }
