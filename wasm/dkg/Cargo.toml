@@ -16,8 +16,14 @@ workspace = true
 insecure-dev = []
 
 [dependencies]
+alloy-sol-types = "1.7.3"
+getrandom = { version = "0.4.1", features = ["wasm_js"] }
+hpke = { version = "0.15.2", default-features = false, features = ["alloc", "chacha", "x25519"] }
 protocol = { path = "../../protocol", default-features = false }
+rand = { version = "0.10.3", default-features = false, features = ["std_rng"] }
 serde = { version = "1.0.229", features = ["derive"] }
+thiserror = "2.0.21"
+zeroize = { version = "1.8.2", features = ["derive"] }
 
 [dev-dependencies]
 alloy-primitives = "1.7.3"

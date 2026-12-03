@@ -43,6 +43,7 @@ The hash function is **keccak256** everywhere data is referenced on chain, so co
 | *(OpenZeppelin standard leaf, no tag)* | Eligibility leaves | [eligibility](eligibility.md#3-the-eligibility-tree-state-starting) |
 | `rayshomar/ballot/v1` | ZK proof metadata of a ballot | [ballot submission](ballot-submission.md#1-the-ballot-payload) |
 | `rayshomar/dkg/v1` | DKG session ID | [key generation](key-generation.md#1-parties-and-parameters) |
+| `rayshomar/dkg-message/v1` | Ceremony signature on a DKG message ([KG-08], [KG-09]) | [key generation §4](key-generation.md#4-message-transport) |
 | `rayshomar/board/v1` | No-chain board entries | §6 |
 | `rayshomar/config/v1` | `config_hash`, the hash of the BBSC configuration that authorities sign in DKG round 0 ([BA-21](../adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)); encoding below | [key generation](key-generation.md#4-message-transport) |
 | `rayshomar/receipt/v1` | Submission receipt signed by Core-API's operator key ([BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability)) | [ballot submission](ballot-submission.md#2-aided-path-erc-4337) |
@@ -62,6 +63,7 @@ Payload hashes are always taken over the exact serialized bytes (`payload_hash =
 | Replacement | `keccak256(abi.encode("rayshomar/replace/v1", bytes32 reg_msg_new))` |
 | Ballot metadata | `abi.encode("rayshomar/ballot/v1", uint256 chain_id, address bbsc, bytes32 eligibility_leaf)` (the proof's metadata bytes, not hashed) |
 | `session_id` | `keccak256(abi.encode("rayshomar/dkg/v1", uint256 chain_id, address bbsc))` |
+| DKG message | `keccak256(abi.encode("rayshomar/dkg-message/v1", bytes32 session_id, uint16 round, uint16 from, uint16 to, bytes payload, bytes approval))` |
 | Board entry | `keccak256(abi.encode("rayshomar/board/v1", uint64 seq, bytes32 prev_hash, uint8 kind, bytes payload, uint64 timestamp))` (§6) |
 | `config_hash` | Below ([DF-07]) |
 | Receipt | `keccak256(abi.encode("rayshomar/receipt/v1", bytes32 user_op_hash, address bbsc, uint64 received_at))` |
@@ -69,6 +71,10 @@ Payload hashes are always taken over the exact serialized bytes (`payload_hash =
 | No-chain ballot signature | `keccak256(abi.encode(bytes metadata, bytes32 payload_hash))`, with `metadata` the ballot metadata bytes; untagged ([DF-20]) |
 
 `kind` is the credential kind code of [eligibility §1](eligibility.md#1-credentials); `credential` is the stored value (P-256 `x‖y`, 64 bytes, or an address, 20 bytes); `election_id` is the UUID's 16 bytes. In no-chain mode `chain_id = 0` and `bbsc` is the board ID (§5).
+
+**DKG messages.** Sender and recipient indices start at 1 in party-list order, with `0xffff` for broadcast. Round 0 broadcasts the 32 serialized bytes of the party's ephemeral X25519 public key as `payload`. Its `approval` is `abi.encode(string backend_id, string tfhe_params, Party[] parties, uint8 t, uint32 crs_max_bits, bytes32 config_hash, VerifierPolicy verifier_policy)`, using the shared configuration types below. Later rounds use empty `approval` bytes and carry backend data as `payload`, encrypted for a named recipient (§7). The digest is signed in the party's credential format ([DF-21]).
+
+The board carries `abi.encode(bytes payload, bytes signature)` as the data named by its BlobRef, with sender derived from the entry's party leaf. The signature inside those bytes authenticates the ceremony message. The no-chain submitter separately signs the board entry payload (§6).
 
 - **[DF-17]** Every domain-tagged hash and the ballot metadata MUST be encoded exactly as in the table above, with `abi.encode` and the listed field types; `abi.encodePacked` MUST NOT be used for them ([ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md)).
 - **[DF-20]** The no-chain ballot signature MUST be over `keccak256(abi.encode(bytes metadata, bytes32 payload_hash))` as in the table above. It is the only hash without a tag of its own ([ADR-0070](../adr/0070-external-id-format-and-untagged-no-chain-signature-hash.md)).
@@ -203,6 +209,8 @@ Decided in [ADR-0066](../adr/0066-cryptographic-building-blocks.md).
 **Encryption to a party.** DKG point-to-point payloads ([key generation §4](key-generation.md#4-message-transport)), the shares the `insecure-dev` dealer sends ([key generation §7](key-generation.md#7-backends)) and registration tokens in `token_only` elections ([eligibility §2](eligibility.md#2-registration-state-ready)) are encrypted to the recipient's X25519 public key.
 
 - **[DF-08]** Encryption to a party's public key MUST use HPKE (RFC 9180) in base mode with DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and ChaCha20-Poly1305. Each use binds its context in the HPKE `info`; for DKG payloads, see [KG-19].
+
+🚧 [The DKG transport](../../wasm/dkg/src/hpke.rs) uses `abi.encode("rayshomar/dkg-hpke/v1", bytes32 session_id, uint16 round, uint16 recipient)` as `info` and empty associated data. One encapsulation encrypts one payload. Its wire bytes are the 32-byte encapsulated key followed by the ciphertext with its 16-byte authentication tag. The other uses of HPKE follow with the dealer and organizer token delivery.
 
 X25519 is not post-quantum ([security model §5.1](../security-model.md#51-post-quantum-status-of-published-data), T33).
 

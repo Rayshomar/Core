@@ -27,7 +27,7 @@ The WASM modules are the parts of Rayshomar-Core that run **on participants' dev
 | Module | Used by | Life-cycle state | Secrets handled | Status |
 |---|---|---|---|---|
 | [**signing**](#4-module-signing) | Aided voters, authorities | Ready (keygen, registration); later to sign UserOps | SSK | 📐 |
-| [**dkg**](#5-module-dkg) | Authorities, natively in the key-holder agent ([BA-08](../docs/adr/Base_Architecture.md#ba-08-native-key-holder-agent)); Core-API natively | Starting | $\mathrm{DSK}_k$ | 📐 (dev backend, [BA-06](../docs/adr/Base_Architecture.md#ba-06-threshold-key-backend)) |
+| [**dkg**](#5-module-dkg) | Authorities, natively in the key-holder agent ([BA-08](../docs/adr/Base_Architecture.md#ba-08-native-key-holder-agent)); Core-API natively | Starting | Ephemeral HPKE key, $\mathrm{DSK}_k$ | 🚧 Signed rounds and HPKE (§5) |
 | [**encryption**](#6-module-encryption) | Voters | InProgress | Plaintext choices | 📐 |
 | [**decryption**](#7-module-decryption) | Authorities, natively in the key-holder agent; Core-API natively | Finishing | $\mathrm{DSK}_k$ | 📐 (dev backend, [BA-06](../docs/adr/Base_Architecture.md#ba-06-threshold-key-backend)) |
 
@@ -105,12 +105,14 @@ Core-API, the CLI and the SAC accept a WebAuthn assertion only with the UP and U
 
 ## 5. Module: dkg
 
+> **Status:** 🚧 The [crate](dkg/src/lib.rs) implements the offline round interface and HPKE transport ([KG-08], [KG-09], [KG-19], [SM-20], [SM-27], [DF-08]). Dealer outputs and finalization are #153. Board coordination is #40 and the agent loop is #44.
+
 **Purpose.** Let an authority take part in distributed key generation and keep its DSK share safe. The protocol is pluggable ([BA-06](../docs/adr/Base_Architecture.md#ba-06-threshold-key-backend)): development uses the `insecure-dev` backend until a production backend is chosen ([BA-06](../docs/adr/Base_Architecture.md#ba-06-threshold-key-backend)). It runs **natively in the authority's key-holder agent** ([BA-08](../docs/adr/Base_Architecture.md#ba-08-native-key-holder-agent)). This module implements the interface from [key generation §3](../docs/protocols/key-generation.md#3-module-interface).
 
 | Function | Inputs | Output |
 |---|---|---|
-| `dkg_init` | DKG parameters (session, backend, TFHE parameters, parties, *t*), own index, SSK signer | `state`, round-0 message (ephemeral encryption key, signed) |
-| `dkg_round` | `state`, the round's messages addressed to this party | `state`, outgoing message(s) or `done` |
+| `dkg_init` | DKG session parameters, own index, backend and SSK signer | `state`, round-0 message (signed approval with ephemeral encryption key) |
+| `dkg_round` | `state`, backend, the round's messages addressed to this party and SSK signer | Updated `state`, outgoing messages or `done` |
 | `dkg_finalize` | `state`, `wrapping_key` | `{ sealed_dsk, public_outputs, transcript_hash }` |
 | `dkg_blame` | `state` | misbehaving parties with evidence |
 | `check_public_outputs` | own `public_outputs`, `ElectionContext` | OK, or `HASH_MISMATCH` |
@@ -123,7 +125,7 @@ Core-API, the CLI and the SAC accept a WebAuthn assertion only with the UP and U
 3. Each round: fetch the round's messages, check their on-chain hashes, `dkg_round`, post the outputs.
 4. `dkg_finalize`, store `sealed_dsk`, `check_public_outputs` once Core publishes the key references.
 
-`state` is serializable, so the agent can resume after a restart.
+`state` is serializable, so the agent can resume after a restart. Its local snapshot includes the ephemeral private key and is kept in authenticated encrypted storage.
 
 **Storage.** `sealed_dsk` is stored in the agent's encrypted keystore (unlocked with a passphrase; the OS keychain later, [ADR-0066](../docs/adr/0066-cryptographic-building-blocks.md)). The authority SHOULD keep a **passphrase-encrypted backup** offline (`export_backup`) and MUST delete it when the attempt ends ([BA-08](../docs/adr/Base_Architecture.md#ba-08-native-key-holder-agent)). Losing both reduces the number of available key holders (security model T8). A stolen backup is protected only by its passphrase (T20).
 

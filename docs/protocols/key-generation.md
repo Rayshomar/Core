@@ -1,6 +1,6 @@
 # Key Generation (DKG)
 
-> **Status:** 📐 Interface designed · protocol: `insecure-dev` backend for development; production backend chosen before the first production election ([BA-06](../adr/Base_Architecture.md#ba-06-threshold-key-backend)) · **Scope:** creating the election keys in state `Starting` · **Last updated:** 2026-10-22
+> **Status:** 🚧 Signed rounds and HPKE transport implemented in the crate · protocol: `insecure-dev` backend for development; production backend chosen before the first production election ([BA-06](../adr/Base_Architecture.md#ba-06-threshold-key-backend)) · **Scope:** creating the election keys in state `Starting` · **Last updated:** 2026-12-03
 >
 > Decisions: [BA-04](../adr/Base_Architecture.md#ba-04-homomorphic-sanitization) (EvK needed), [BA-06](../adr/Base_Architecture.md#ba-06-threshold-key-backend) (pluggable, protocol TBD), [BA-07](../adr/Base_Architecture.md#ba-07-core-api-key-share) (Core holds one share), [BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent) (key-holder agent, share backups), [BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust) (submission routes), [BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship) (leaf-bound messages), [BA-15](../adr/Base_Architecture.md#ba-15-election-attempts-and-transitions) (abort ends the attempt), [BA-16](../adr/Base_Architecture.md#ba-16-deadline-schedule) (deadlines), [BA-21](../adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters) (parameters and verifier set approved in the session), [ADR-0065](../adr/0065-canonical-encodings.md) (`config_hash` encoding), [ADR-0066](../adr/0066-cryptographic-building-blocks.md) (HPKE transport, `insecure-dev`, share storage), [ADR-0068](../adr/0068-v1-scope-archive-and-retention.md) (unattended mode deferred), [ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md) (`session_id` encoding). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `KG-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
@@ -43,6 +43,8 @@ Security requirements on any backend:
 
 ## 3. Module interface
 
+> **Status:** 🚧 [The crate](../../wasm/dkg/src/lib.rs) implements initialization, round advancement and blame for conflicting signed messages. Dealer outputs and finalization are #153. Core-API coordination is #40 and the key-holder agent is #44.
+
 Authorities run the [DKG crate](../../wasm/Design.md) natively in their **key-holder agent** (`rayshomar-cli`), never in a page served by the Interface ([BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent)). The agent and Core-API's key service expose the same round-based interface:
 
 | Function | Input | Output |
@@ -54,7 +56,11 @@ Authorities run the [DKG crate](../../wasm/Design.md) natively in their **key-ho
 
 The crate performs no network I/O. The agent fetches and posts messages, reading the chain through an RPC endpoint the authority chooses ([BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)).
 
+Each backend supplies its round count and the destination of each message slot. The crate verifies the complete inbox addressed to the local party, in sender and recipient order, before handing it to the backend. A snapshot includes the party's ephemeral private key and the messages it already signed, so the host stores it in authenticated encrypted storage and can republish those messages after restarting.
+
 ## 4. Message transport
+
+> **Status:** 🚧 [KG-08], [KG-09] and [KG-19] have crate coverage for signed approvals, session and route checks, and encrypted payloads. Board I/O is #40 and #44. The authority's review of the parameters in [KG-08] is #44.
 
 ```mermaid
 sequenceDiagram

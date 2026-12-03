@@ -31,7 +31,6 @@ impl Backend for TransportFixture {
 /// [KG-08] [KG-09] [SM-20] [SM-27] The party's SSK binds its fresh ephemeral key and
 /// each approved parameter. Altering one field at a time invalidates the original signature.
 #[test]
-#[ignore = "pending #39"]
 fn round_zero_signs_the_ephemeral_key_and_every_parameter() {
     let (params, keys) = session(TransportFixture.backend_id());
     let (_, approval) = dkg_init(&params, &TransportFixture, 1, &|digest| {
@@ -94,7 +93,6 @@ fn round_zero_signs_the_ephemeral_key_and_every_parameter() {
 /// [KG-08] [KG-09] A round needs the expected parties' approvals for its own session.
 /// Wrong routing, missing/duplicate senders and invalid signatures stop it even after restart.
 #[test]
-#[ignore = "pending #39"]
 fn round_validation_survives_a_state_round_trip() {
     let (params, keys) = session(TransportFixture.backend_id());
     let (state, one) = dkg_init(&params, &TransportFixture, 1, &|digest| {
@@ -145,7 +143,6 @@ fn round_validation_survives_a_state_round_trip() {
 
 /// [KG-08] [KG-09] Authenticated conflicting approvals leave evidence against their sender.
 #[test]
-#[ignore = "pending #39"]
 fn conflicting_signed_approvals_yield_attributable_evidence() {
     let (params, keys) = session(TransportFixture.backend_id());
     let (mut state, one) = dkg_init(&params, &TransportFixture, 1, &|digest| {
@@ -191,7 +188,6 @@ const PLAINTEXT: &[u8] = b"independent HPKE sender";
 
 /// [DF-08] Open a ciphertext with empty AAD from an independent RFC 9180 implementation.
 #[test]
-#[ignore = "pending #39"]
 fn opens_independent_hpke_base_mode_fixture() {
     let cipher = hpke::Ciphertext {
         encapsulated_key: hex!("693658254630f73ad8da78fb331bf976cd42f90e0e9c9e83f40c51072a6f7417"),
@@ -208,7 +204,6 @@ fn opens_independent_hpke_base_mode_fixture() {
 
 /// [KG-09] [KG-19] [DF-08] The recipient's secret key and each context field are needed.
 #[test]
-#[ignore = "pending #39"]
 fn hpke_authenticates_recipient_context_and_ciphertext() {
     let session = B256::repeat_byte(0x12);
     let info = hpke::dkg_info(session, 1, 2);

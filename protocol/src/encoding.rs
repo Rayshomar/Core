@@ -85,6 +85,87 @@ pub fn session_id(chain_id: U256, bbsc: Address) -> B256 {
     )
 }
 
+/// Canonical round-0 approval fields ([KG-08], [SM-20], [SM-27]).
+/// Obtain the configuration hash with [`config_hash`] from the same board configuration.
+pub struct DkgApproval<'a> {
+    /// Approved backend identifier.
+    pub backend_id: &'a str,
+    /// Approved TFHE parameter-set identifier.
+    pub tfhe_params: &'a str,
+    /// Party list in board order.
+    pub parties: &'a [Party],
+    /// Decryption threshold.
+    pub t: u8,
+    /// Plaintext-bit capacity of the CRS.
+    pub crs_max_bits: u32,
+    /// Hash of the approved configuration.
+    pub config_hash: B256,
+    /// Approved verifier set, quorum and minimum counted ballots.
+    pub verifier_policy: &'a VerifierPolicy,
+}
+
+impl DkgApproval<'_> {
+    /// ABI-encoded approval fields for the signed round-0 message ([KG-08], [SM-20], [SM-27]).
+    pub fn encode(&self) -> Vec<u8> {
+        <(
+            sol_data::String,
+            sol_data::String,
+            sol_data::Array<Party>,
+            sol_data::Uint<8>,
+            sol_data::Uint<32>,
+            sol_data::FixedBytes<32>,
+            VerifierPolicy,
+        )>::abi_encode_params(&(
+            self.backend_id,
+            self.tfhe_params,
+            self.parties,
+            self.t,
+            self.crs_max_bits,
+            self.config_hash,
+            self.verifier_policy.clone(),
+        ))
+    }
+}
+
+/// Digest of the DKG message's typed routing, payload and round-0 approval bytes
+/// ([DF-17], [KG-08], [KG-09], [SM-20], [SM-27]). Later rounds use empty approval bytes.
+pub fn dkg_message_hash(
+    session: B256,
+    round: u16,
+    from: u16,
+    to: u16,
+    payload: &[u8],
+    approval: &[u8],
+) -> B256 {
+    keccak256(<(
+        sol_data::String,
+        sol_data::FixedBytes<32>,
+        sol_data::Uint<16>,
+        sol_data::Uint<16>,
+        sol_data::Uint<16>,
+        sol_data::Bytes,
+        sol_data::Bytes,
+    )>::abi_encode_params(&(
+        "rayshomar/dkg-message/v1",
+        session,
+        round,
+        from,
+        to,
+        payload,
+        approval,
+    )))
+}
+
+/// Typed HPKE `info` for a DKG private message ([KG-19], [DF-08]).
+pub fn dkg_hpke_info(session: B256, round: u16, recipient: u16) -> Vec<u8> {
+    <(
+        sol_data::String,
+        sol_data::FixedBytes<32>,
+        sol_data::Uint<16>,
+        sol_data::Uint<16>,
+    )>::abi_encode_params(&("rayshomar/dkg-hpke/v1", session, round, recipient))
+}
+
 /// No-chain board entry hash: `keccak256(abi.encode("rayshomar/board/v1", uint64 seq,
 /// bytes32 prev_hash, uint8 kind, bytes payload, uint64 timestamp))` ([DF-17], data formats §6).
 /// `kind` is a [`BoardEntryKind`] code.
