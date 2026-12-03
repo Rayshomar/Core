@@ -26,9 +26,8 @@ use alloy_primitives::Address;
 use super::{Config, Problems};
 use crate::error::ApiError;
 
-/// Whether the `insecure-dev` key backend is built (the `insecure-dev` feature, which #39 wires to
-/// the backend); only then is *q* = 1 accepted ([TD-02]).
-pub const INSECURE_DEV: bool = cfg!(feature = "insecure-dev");
+/// Whether the native `insecure-dev` key backend is built ([TD-02]).
+pub const INSECURE_DEV: bool = cfg!(all(feature = "insecure-dev", not(target_arch = "wasm32")));
 
 /// **Proposed:** the most entries `verifier_set` may hold ([TD-03]). It bounds the work of a request
 /// and the verifier list that DKG round 0 (BA-21) and the BBSC receive.

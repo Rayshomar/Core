@@ -264,6 +264,8 @@ pub fn crs_max_bits(params: TfheParams, shape: &BallotShape) -> Result<usize, Er
 /// Kind of TFHE object read from outside, each with its size limit ([DF-02]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ObjectKind {
+    /// The full local client key, serialized by the development dealer.
+    ClientKey,
     /// EK, a `CompactPublicKey`.
     Ek,
     /// EvK, a `ServerKey` with its casting key.
@@ -303,9 +305,10 @@ impl ObjectKind {
     /// [`ObjectKind::Ballot`]'s 1 MiB bounds what [`safe_serialize`] writes, including test
     /// ballots split into several proven lists of about 18.7 kB each. A ciphertext grows by
     /// about 16,500 bytes per block, so the widest tally entry (*W* = 64, 32 blocks) stays
-    /// under the floor. The limit for the DSK shares comes with their format (#39).
+    /// under the floor. The development dealer's client key uses the 1 MiB floor.
     pub fn size_limit(self) -> u64 {
         match self {
+            Self::ClientKey => 1 << 20,
             Self::Ek => 1 << 20,
             Self::Evk => 256 << 20,
             Self::Crs => 4608 << 10,
@@ -354,6 +357,10 @@ pub trait TfheObject: Serialize + Versionize + Named {
 /// A TFHE object [`safe_deserialize`] may read. Ballots are not: they are read with
 /// [`read_ballot`], which also checks conformance ([DF-03]).
 pub trait SafeDeserialize: TfheObject + DeserializeOwned + Unversionize {}
+
+impl TfheObject for tfhe::ClientKey {
+    const KIND: ObjectKind = ObjectKind::ClientKey;
+}
 
 impl TfheObject for CompactPublicKey {
     const KIND: ObjectKind = ObjectKind::Ek;

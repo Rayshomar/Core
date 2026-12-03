@@ -203,6 +203,21 @@ pub enum Error {
     /// HPKE rejected a key or payload.
     #[error("DKG HPKE operation failed")]
     Hpke,
+    /// The ceremony still needs to process another round.
+    #[error("DKG rounds are incomplete")]
+    Incomplete,
+    /// Generation or versioned serialization of a TFHE artifact failed ([DF-01], [DF-02]).
+    #[error("could not generate a TFHE artifact")]
+    Artifact,
+    /// The published artifact digest differs from the locally finalized output ([KG-13]).
+    #[error("published {0} hash differs from the DKG output")]
+    PublicOutputMismatch(&'static str),
+    /// Encrypting private dealer material failed.
+    #[error("could not encrypt dealer material")]
+    Encryption,
+    /// Sealing the local share failed ([DF-09]).
+    #[error("could not seal the local DKG share")]
+    Seal(#[from] protocol::sealed_secret::Error),
 }
 
 /// Round advancement.

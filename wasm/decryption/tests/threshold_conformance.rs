@@ -124,7 +124,6 @@ fn ceremony() -> &'static Ceremony {
 /// [KG-09] [KG-13] [KG-14] [DF-09] Explicit native opt-in enables a complete ceremony.
 /// Every party agrees on public outputs and the transcript, including after deserialization.
 #[test]
-#[ignore = "pending #39"]
 fn ceremony_seals_distinct_shares_and_checks_each_public_hash() {
     let ceremony = ceremony();
     let dealer = &ceremony.outputs[2];

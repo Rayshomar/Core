@@ -60,7 +60,9 @@ python3 -m unittest discover scripts/tests && python3 scripts/req-ids.py
 
 The FHE-heavy tests of `protocol` (keys, proofs, expansion) are outside `cargo test --workspace`, in the `fhe-test` job, except `ballot_tally` (the homomorphic side of `single_choice/v1` and the canonical tally), which takes about an hour and is in `fhe-test-long` (see [CI](#ci)); run them all when you change `protocol::fhe` or `protocol::ballot`: `cargo test -p protocol --release --features server,test-keys`. Dependencies are optimised in dev and test builds too (`[profile.dev.package."*"]` in `Cargo.toml`), because unoptimised TFHE-rs takes minutes for one CRS.
 
-Run the native threshold-key conformance suite with `cargo test -p decryption --release --features insecure-dev --test threshold_conformance`. The `fhe-test` job runs this command. Its cases stay pending until the development backend can complete the key ceremony and recover an encrypted tally.
+Run the native threshold-key conformance suite with `cargo test -p decryption --release --features insecure-dev --test threshold_conformance`, as in the `fhe-test` job. The optimized profile runs key generation in the opt-in development backend. `cargo test -p dkg --test envelope_conformance` checks share storage, and the workspace tests also check the release gate.
+
+Release artifacts use the default feature graph. Check it with `scripts/release-features.sh`. To check a candidate release feature selection, pass `--features` to the script. For example, `scripts/release-features.sh --features rayshomar-core/insecure-dev` must fail because Core-API forwards the feature to the native DKG backend ([KG-14], BA-06).
 
 ## Reporting Issues
 

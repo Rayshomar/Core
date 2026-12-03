@@ -62,7 +62,7 @@ Types come from the shared **`protocol` crate** (in `protocol/`, [BA-25](../docs
 | `ElectionContext` | `chain_id`, `bbsc_address`, `attempt`, `ballot_type`, `params_hash`, `ek_hash`, `crs_hash`, `evk_hash`, `tfhe_params`, `revote_policy`, `storage_strategy`, `tally_width`, read from the BBSC by the host; reference: the rustdoc of `protocol::fhe::ElectionContext` ([`protocol/src/fhe.rs`](../protocol/src/fhe.rs), `cargo doc -p protocol`) |
 | `Credential` | `kind` (P-256 / secp256k1 / EOA) and `value` ([eligibility §1](../docs/protocols/eligibility.md#1-credentials)); reference: the rustdoc of `protocol::credential::Credential` ([`protocol/src/credential.rs`](../protocol/src/credential.rs), `cargo doc -p protocol`) |
 | `EligibilityProof` | `role`, `credential`, `weight`, `leaf`, `merkle_proof`; reference: the rustdoc of `protocol::merkle::EligibilityProof` ([`protocol/src/merkle.rs`](../protocol/src/merkle.rs)) |
-| `SealedSecret` | A secret (SSK or $\mathrm{DSK}_k$) in the sealed-secret envelope: version and kind in the header, Argon2id, XChaCha20-Poly1305 ([data formats §7](../docs/protocols/data-formats.md#7-encryption-to-a-party-and-sealed-secrets)) |
+| `SealedSecret` | A secret (SSK or $\mathrm{DSK}_k$) in the versioned Argon2id and XChaCha20-Poly1305 envelope. DKG finalization uses the [shared codec](../protocol/src/sealed_secret.rs) ([DF-09], [data formats §7](../docs/protocols/data-formats.md#7-encryption-to-a-party-and-sealed-secrets)). |
 | `BlobRef` | Large-data reference ([data formats §4](../docs/protocols/data-formats.md#4-large-data-and-blob-references)); reference: the rustdoc of `protocol::encoding::BlobRef` ([`protocol/src/encoding.rs`](../protocol/src/encoding.rs), `cargo doc -p protocol`) |
 
 Conventions:
@@ -105,7 +105,7 @@ Core-API, the CLI and the SAC accept a WebAuthn assertion only with the UP and U
 
 ## 5. Module: dkg
 
-> **Status:** 🚧 The [crate](dkg/src/lib.rs) implements the offline round interface and HPKE transport ([KG-08], [KG-09], [KG-19], [SM-20], [SM-27], [DF-08]). Dealer outputs and finalization are #153. Board coordination is #40 and the agent loop is #44.
+> **Status:** 🚧 The [crate](dkg/src/lib.rs) implements the offline round interface and HPKE transport ([KG-08], [KG-09], [KG-19], [SM-20], [SM-27], [DF-08]). The [development backend](dkg/src/insecure_dev.rs) issues sealed shares, validates published output hashes and binds the shared outputs to the transcript ([KG-13], [DF-09]). Board coordination is #40 and the agent loop is #44.
 
 **Purpose.** Let an authority take part in distributed key generation and keep its DSK share safe. The protocol is pluggable ([BA-06](../docs/adr/Base_Architecture.md#ba-06-threshold-key-backend)): development uses the `insecure-dev` backend until a production backend is chosen ([BA-06](../docs/adr/Base_Architecture.md#ba-06-threshold-key-backend)). It runs **natively in the authority's key-holder agent** ([BA-08](../docs/adr/Base_Architecture.md#ba-08-native-key-holder-agent)). This module implements the interface from [key generation §3](../docs/protocols/key-generation.md#3-module-interface).
 
@@ -113,9 +113,9 @@ Core-API, the CLI and the SAC accept a WebAuthn assertion only with the UP and U
 |---|---|---|
 | `dkg_init` | DKG session parameters, own index, backend and SSK signer | `state`, round-0 message (signed approval with ephemeral encryption key) |
 | `dkg_round` | `state`, backend, the round's messages addressed to this party and SSK signer | Updated `state`, outgoing messages or `done` |
-| `dkg_finalize` | `state`, `wrapping_key` | `{ sealed_dsk, public_outputs, transcript_hash }` |
+| `dkg_finalize` | Completed `state`, passphrase | `{ sealed_dsk, public_outputs, transcript_hash }` |
 | `dkg_blame` | `state` | misbehaving parties with evidence |
-| `check_public_outputs` | own `public_outputs`, `ElectionContext` | OK, or `HASH_MISMATCH` |
+| `check_public_outputs` | Local public outputs, published EK, EvK and CRS hashes | Success or the mismatched artifact |
 | `export_backup` | `sealed_dsk`, `unlock_key`, `passphrase` | Backup file in the sealed-secret envelope, bound to `session_id`, party index and `backend_id` ([KG-20](../docs/protocols/key-generation.md#6-storing-dsk-shares)) |
 | `import_backup` | backup file, `passphrase`, `wrapping_key` | `sealed_dsk` |
 
@@ -129,7 +129,7 @@ Core-API, the CLI and the SAC accept a WebAuthn assertion only with the UP and U
 
 **Storage.** `sealed_dsk` is stored in the agent's encrypted keystore (unlocked with a passphrase; the OS keychain later, [ADR-0066](../docs/adr/0066-cryptographic-building-blocks.md)). The authority SHOULD keep a **passphrase-encrypted backup** offline (`export_backup`) and MUST delete it when the attempt ends ([BA-08](../docs/adr/Base_Architecture.md#ba-08-native-key-holder-agent)). Losing both reduces the number of available key holders (security model T8). A stolen backup is protected only by its passphrase (T20).
 
-The `insecure-dev` backend exists only behind a non-default build feature and MUST NOT be present in released artifacts.
+The native `insecure-dev` backend is opt-in. The [release feature gate](../scripts/release-features.sh) rejects a release dependency graph containing it ([KG-14], BA-06).
 
 ## 6. Module: encryption
 
@@ -201,6 +201,7 @@ wasm-dist/                 build output (git-ignored)
 - **TFHE-rs features (WASM):** the integer client API, `zk-pok`, and the client JS/WASM API features listed in TFHE-rs's *JS on WASM API* guide. The browser API covers key handling, encryption, decryption and proofs, **not** homomorphic computation, which stays native (Core-API, CLI).
 - **RNG:** `getrandom` must use its browser backend (the configuration is version-specific).
 - **Targets:** `wasm-pack build --target web` for browsers, `--target nodejs` for tests. Release builds of TFHE-rs for WASM are slow, so use `--dev` while iterating.
+- **Development ceremony:** use the native `insecure-dev` feature. Core-API forwards its feature to the DKG crate and gates the single-attestation allowance on it. Release builds use the default graph, checked with `scripts/release-features.sh` ([KG-14], BA-06). See [README](README.md#native-development-ceremony) for the local commands.
 - **TFHE-rs version and parameter set** are recorded on the BBSC, and modules MUST be built with the same version Core-API uses ([data formats §1](../docs/protocols/data-formats.md#1-principles)).
 
 **Serving and pinning:**

@@ -49,7 +49,7 @@ impl State {
         &self.received
     }
 
-    fn receive<'a>(&self, message: &'a Message) -> Result<Received<'a>, Error> {
+    pub(crate) fn receive<'a>(&self, message: &'a Message) -> Result<Received<'a>, Error> {
         let plaintext = if message.to == BROADCAST {
             None
         } else {

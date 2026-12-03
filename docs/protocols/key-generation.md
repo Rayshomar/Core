@@ -1,6 +1,6 @@
 # Key Generation (DKG)
 
-> **Status:** 🚧 Signed rounds and HPKE transport implemented in the crate · protocol: `insecure-dev` backend for development; production backend chosen before the first production election ([BA-06](../adr/Base_Architecture.md#ba-06-threshold-key-backend)) · **Scope:** creating the election keys in state `Starting` · **Last updated:** 2026-12-03
+> **Status:** 🚧 Signed rounds, HPKE and development key generation implemented in the crate · protocol: `insecure-dev` for development; production backend chosen before the first production election ([BA-06](../adr/Base_Architecture.md#ba-06-threshold-key-backend)) · **Scope:** creating the election keys in state `Starting` · **Last updated:** 2026-12-03
 >
 > Decisions: [BA-04](../adr/Base_Architecture.md#ba-04-homomorphic-sanitization) (EvK needed), [BA-06](../adr/Base_Architecture.md#ba-06-threshold-key-backend) (pluggable, protocol TBD), [BA-07](../adr/Base_Architecture.md#ba-07-core-api-key-share) (Core holds one share), [BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent) (key-holder agent, share backups), [BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust) (submission routes), [BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship) (leaf-bound messages), [BA-15](../adr/Base_Architecture.md#ba-15-election-attempts-and-transitions) (abort ends the attempt), [BA-16](../adr/Base_Architecture.md#ba-16-deadline-schedule) (deadlines), [BA-21](../adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters) (parameters and verifier set approved in the session), [ADR-0065](../adr/0065-canonical-encodings.md) (`config_hash` encoding), [ADR-0066](../adr/0066-cryptographic-building-blocks.md) (HPKE transport, `insecure-dev`, share storage), [ADR-0068](../adr/0068-v1-scope-archive-and-retention.md) (unattended mode deferred), [ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md) (`session_id` encoding). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `KG-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
@@ -43,7 +43,7 @@ Security requirements on any backend:
 
 ## 3. Module interface
 
-> **Status:** 🚧 [The crate](../../wasm/dkg/src/lib.rs) implements initialization, round advancement and blame for conflicting signed messages. Dealer outputs and finalization are #153. Core-API coordination is #40 and the key-holder agent is #44.
+> **Status:** 🚧 [The crate](../../wasm/dkg/src/lib.rs) implements initialization, round advancement and blame for conflicting signed messages, with [finalization](../../wasm/dkg/src/insecure_dev.rs) for `insecure-dev/v1`. Core-API coordination is #40 and the key-holder agent is #44.
 
 Authorities run the [DKG crate](../../wasm/Design.md) natively in their **key-holder agent** (`rayshomar-cli`), never in a page served by the Interface ([BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent)). The agent and Core-API's key service expose the same round-based interface:
 
@@ -60,7 +60,7 @@ Each backend supplies its round count and the destination of each message slot. 
 
 ## 4. Message transport
 
-> **Status:** 🚧 [KG-08], [KG-09] and [KG-19] have crate coverage for signed approvals, session and route checks, and encrypted payloads. Board I/O is #40 and #44. The authority's review of the parameters in [KG-08] is #44.
+> **Status:** 🚧 [KG-08], [KG-09] and [KG-19] have crate coverage for signed approvals, session and route checks, and encrypted dealer shares. Board I/O is #40 and #44. The authority's review of the parameters in [KG-08] is #44.
 
 ```mermaid
 sequenceDiagram
@@ -95,12 +95,18 @@ sequenceDiagram
   - **[KG-11]** The agent MUST submit through a bundler its operator chooses, with fallbacks, and not only through Core-API's endpoint ([BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)).
 
 ## 5. Coordination and failure
+
+> **Status:** 🚧 [The DKG crate](../../wasm/dkg/src/insecure_dev.rs) checks the published EK, EvK and CRS hashes independently ([KG-13]). Board coordination is #40.
+
 - Core-API opens the session, sets a deadline per round (`dkg_round_secs`, longer than the chain's forced-inclusion delay; [BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust), [BA-16](../adr/Base_Architecture.md#ba-16-deadline-schedule)), and closes a round when every expected message is present or the deadline passes.
 - If a round cannot complete (missing or invalid messages beyond what the backend tolerates, or an authority that does not approve the session parameters), Core-API aborts the session and calls `abort(reason)` on the BBSC. The attempt becomes `Failed` with the blame output recorded, and the election may open a new attempt ([BA-15](../adr/Base_Architecture.md#ba-15-election-attempts-and-transitions), [overview §8.3](../overview.md#83-starting)). Each attempt has exactly one DKG session.
 - **[KG-12]** Every authority MUST take part in every round before its deadline. The design accepts that a dropout fails the attempt. The agent runs all rounds on its own once the authority has approved round 0; a fully unattended mode is deferred after v1 ([ADR-0068](../adr/0068-v1-scope-archive-and-retention.md)), and the production backend is not required to tolerate dropouts ([BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations)).
 - **[KG-13]** Before using the outputs, every party MUST check that the published EK, EvK and CRS hashes match what its own `dkg_finalize` produced.
 
 ## 6. Storing DSK shares
+
+> **Status:** 🚧 DKG finalization returns a passphrase-sealed share in the [shared envelope](data-formats.md#7-encryption-to-a-party-and-sealed-secrets). Core's KEK store is #40, the CLI keystore is #43 and share backups are #63.
+
 - **Authorities:**
   - The agent keeps $\mathrm{DSK}_k$ sealed in its own encrypted keystore ([BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent)). It is unlocked with a passphrase; the operating system's keychain comes later, and a hardware key stays **Proposed** ([ADR-0066](../adr/0066-cryptographic-building-blocks.md)).
   - The module also offers a **passphrase-encrypted backup export**, stored offline by the authority and deleted when the attempt ends ([BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent)).
@@ -113,9 +119,15 @@ sequenceDiagram
 |---|---|---|
 | `zama-threshold` | Zama's open-sourced threshold key generation and decryption for TFHE (part of its Threshold KMS), including CRS generation. Runs as server nodes; for fewer than about 18 parties it tolerates fewer than *n*/3 corrupt parties | Candidate for production; license for commercial use to be verified |
 | Own implementation | Built from the literature (e.g. IACR ePrint 2025/699) | Candidate for production |
-| `insecure-dev` | Core-API deals an ordinary key and Shamir-splits the key that unlocks it (below). For local development and tests **only**. | 📐 Accepted for development ([BA-06](../adr/Base_Architecture.md#ba-06-threshold-key-backend)) |
+| `insecure-dev/v1` | Core-API deals an ordinary key and Shamir-splits the key that unlocks it (below). For local development and tests **only**. | 🚧 [Key generation](../../wasm/dkg/src/insecure_dev.rs) and [release gate](../../scripts/release-features.sh) implemented ([KG-14]). Development decryption is #154. |
 
-**How `insecure-dev` works** ([ADR-0066](../adr/0066-cryptographic-building-blocks.md)). Core-API is the dealer. It generates an ordinary TFHE key and CRS, encrypts the client key under a random key *K* and publishes the encrypted client key with the public outputs. It Shamir-splits *K* (*t* of *n*) and sends each party its share, HPKE-encrypted ([KG-19]). A party's "partial" is its share of *K* with its signature; `combine` rebuilds *K* from *t* partials and decrypts. Fewer than *t* partials reveal nothing about *K*, but combining exposes the whole key, and the dealer knows it from the start. The backend therefore deliberately breaks P3 and KG-01–KG-05, and it is acceptable only because it is never released. With it, and only with it, *q* = 1 is allowed ([TD-02]).
+**How `insecure-dev` works** ([ADR-0066](../adr/0066-cryptographic-building-blocks.md)). Core-API is the dealer. It generates an ordinary TFHE key and CRS, encrypts the client key under a random key *K* and publishes the encrypted client key with the public outputs. It Shamir-splits *K* (*t* of *n*) and sends each party its share, HPKE-encrypted ([KG-19]). A party's "partial" is its share of *K* with its signature; `combine` rebuilds *K* from *t* partials and decrypts. Recovering *K* from the shares requires *t* partials. Combining exposes the whole key, which the dealer knows from the start. The backend therefore deliberately breaks P3 and KG-01–KG-05, and it is acceptable only because it is never released. With it, and only with it, *q* = 1 is allowed ([TD-02]).
+
+Round 0 contains every signed approval. In round 1, Core (party *n*) signs a broadcast and one HPKE ciphertext per party, including itself. The broadcast contains EK, EvK, CRS and the encrypted client key in that order, each prefixed by its byte length as a big-endian `uint32`, followed by one 32-byte share commitment per party in party-index order. The four TFHE objects use the bounded versioned format of [data formats §2](data-formats.md#2-tfhe-objects). The encrypted client key is a 24-byte nonce followed by the XChaCha20-Poly1305 ciphertext and tag, with `abi.encode("rayshomar/insecure-dev/client-key/v1", bytes32 session_id)` as associated data.
+
+The 32-byte key *K* and each share are sixteen big-endian field elements in GF(2¹⁶), using the reduction polynomial $x^{16} + x^{12} + x^3 + x + 1$. The evaluation point is the one-based party index. A party checks its HPKE plaintext against its commitment, `keccak256(abi.encode("rayshomar/insecure-dev/share/v1", bytes32 session_id, uint16 party, bytes32 share))`. Its public verification data is `abi.encode(bytes32 session_id, uint16 party, uint8 kind, bytes credential, bytes32 commitment)`, using the signing credential from its round-0 party entry.
+
+The public transcript hash is `keccak256(abi.encode("rayshomar/insecure-dev/transcript/v1", bytes32 session_id, bytes32[] approvals, bytes32 dealer_payload_hash))`. The approvals are the round-0 message signing digests in ascending sender order, and `dealer_payload_hash` is the Keccak-256 digest of the exact round-1 broadcast payload. Parties verify signatures before computing the transcript. The broadcast commitments bind the shares without including recipient-specific HPKE ciphertexts in the common transcript.
 
 Requirements for `insecure-dev`:
 - **[KG-14]** It MUST be compiled out of production builds.

@@ -13,7 +13,6 @@ const KIND: Kind = Kind::DecryptionShare;
 
 /// [DF-09] An envelope preserves its version, kind and KDF costs through storage and unlock.
 #[test]
-#[ignore = "pending #39"]
 fn envelope_round_trips_its_header_and_secret() {
     let sealed = SealedSecret::seal(KIND, KDF, PASSPHRASE, SHARE).unwrap();
     let bytes = sealed.to_bytes();
@@ -29,7 +28,6 @@ fn envelope_round_trips_its_header_and_secret() {
 
 /// [DF-09] Header fields and ciphertext are authenticated. Truncation and invalid costs fail.
 #[test]
-#[ignore = "pending #39"]
 fn envelope_rejects_tampering_and_malformed_input() {
     let sealed = SealedSecret::seal(KIND, KDF, PASSPHRASE, SHARE).unwrap();
     let bytes = sealed.to_bytes();

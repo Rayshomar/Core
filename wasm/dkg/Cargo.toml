@@ -13,7 +13,7 @@ crate-type = ["cdylib", "rlib"]
 workspace = true
 
 [features]
-insecure-dev = []
+insecure-dev = ["protocol/client", "dep:alloy-primitives", "dep:chacha20poly1305", "dep:tfhe"]
 
 [dependencies]
 alloy-sol-types = "1.7.3"
@@ -24,6 +24,11 @@ rand = { version = "0.10.3", default-features = false, features = ["std_rng"] }
 serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"
 zeroize = { version = "1.8.2", features = ["derive"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+alloy-primitives = { version = "1.7.3", optional = true }
+chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["alloc"], optional = true }
+tfhe = { version = "=1.8.1", default-features = false, optional = true }
 
 [dev-dependencies]
 alloy-primitives = "1.7.3"

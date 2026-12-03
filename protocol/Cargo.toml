@@ -12,12 +12,16 @@ workspace = true
 [dependencies]
 alloy-primitives = { version = "1.7.3", features = ["serde"] }
 alloy-sol-types = "1.7.3"
+argon2 = { version = "0.5.3", default-features = false, features = ["zeroize"] }
 base64 = "0.22.1"
+chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["alloc"] }
 cid = { version = "0.11.3", default-features = false, features = ["alloc"] }
+getrandom = { version = "0.4.1", features = ["wasm_js"] }
 k256 = { version = "0.13.4", default-features = false, features = ["ecdsa"] }
 p256 = { version = "0.13.2", default-features = false, features = ["ecdsa"] }
 serde = { version = "1.0.229", features = ["derive"] }
 sha2 = "0.10.9"
+zeroize = "1.8.2"
 # Exact pin: the tally must be bit-identical across builds (ADR-0071 point 2).
 tfhe = { version = "=1.8.1", default-features = false, features = ["boolean", "shortint", "integer", "zk-pok"], optional = true }
 uuid = { version = "1.21.0", default-features = false, features = ["std", "serde"] }

@@ -13,7 +13,6 @@ fn release_check(workspace: &Path) -> Output {
 
 /// [KG-14] Default native and WASM artifact dependency graphs exclude the development backend.
 #[test]
-#[ignore = "pending #39"]
 fn default_artifact_graphs_pass_the_release_gate() {
     let output = release_check(Path::new(env!("CARGO_MANIFEST_DIR")));
     assert!(
@@ -25,7 +24,6 @@ fn default_artifact_graphs_pass_the_release_gate() {
 
 /// [KG-14] The release gate catches an artifact that pulls in the backend transitively.
 #[test]
-#[ignore = "pending #39"]
 fn release_gate_refuses_a_transitive_development_feature() {
     let dir = std::env::temp_dir().join(format!("rayshomar-feature-test-{}", process::id()));
     fs::create_dir(&dir).unwrap();
