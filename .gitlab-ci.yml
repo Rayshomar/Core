@@ -86,14 +86,15 @@ test:
     - cargo test --workspace
     - cargo clean --workspace
 
-# The FHE-heavy tests of protocol (keys, proofs, expansion), optimised, outside the `test` job:
-# every test target but ballot_tally (in fhe-test-long), plus the unit and doc tests.
+# Optimised FHE tests outside the test job: protocol tests except ballot_tally (fhe-test-long),
+# protocol unit and doc tests, and the opted-in threshold-key ceremony.
 fhe-test:
   extends: .rust
   script:
     - targets=$(for f in protocol/tests/*.rs; do t=$(basename "$f" .rs); [ "$t" = ballot_tally ] || printf -- '--test %s ' "$t"; done)
     - cargo test -p protocol --release --features server,test-keys --lib $targets
     - cargo test -p protocol --release --features server,test-keys --doc
+    - cargo test -p decryption --release --features insecure-dev --test threshold_conformance
     - cargo clean --workspace --release
 
 # ballot_tally, the homomorphic side of single_choice/v1 and the canonical tally tally/v1: about an

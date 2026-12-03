@@ -60,6 +60,8 @@ python3 -m unittest discover scripts/tests && python3 scripts/req-ids.py
 
 The FHE-heavy tests of `protocol` (keys, proofs, expansion) are outside `cargo test --workspace`, in the `fhe-test` job, except `ballot_tally` (the homomorphic side of `single_choice/v1` and the canonical tally), which takes about an hour and is in `fhe-test-long` (see [CI](#ci)); run them all when you change `protocol::fhe` or `protocol::ballot`: `cargo test -p protocol --release --features server,test-keys`. Dependencies are optimised in dev and test builds too (`[profile.dev.package."*"]` in `Cargo.toml`), because unoptimised TFHE-rs takes minutes for one CRS.
 
+Run the native threshold-key conformance suite with `cargo test -p decryption --release --features insecure-dev --test threshold_conformance`. The `fhe-test` job runs this command. Its cases stay pending until the development backend can complete the key ceremony and recover an encrypted tally.
+
 ## Reporting Issues
 
 Include the following when reporting a bug:
@@ -79,7 +81,7 @@ Include the following when reporting a bug:
 | `fmt` | `cargo fmt --all --check` |
 | `clippy` (with [clippy.toml](clippy.toml): `tfhe::safe_serialization` only in `protocol::fhe`) | `cargo clippy --workspace --all-targets -- -D warnings`, then `cargo clippy -p protocol --all-targets --features server,test-keys -- -D warnings` |
 | `test` (PostgreSQL service, runs #74's migration test) | `export DATABASE_URL=postgresql://parsa:parsa@127.0.0.1:5432/crypto_db` (see [db/README.md](db/README.md)), then `cargo test --workspace` |
-| `fhe-test` (every test target of `protocol` but `ballot_tally`) | `cargo test -p protocol --release --features server,test-keys --lib --test <each file of protocol/tests but ballot_tally>`, then `--doc` |
+| `fhe-test` | `cargo test -p protocol --release --features server,test-keys --lib --test <each file of protocol/tests but ballot_tally>`, then `--doc`. Run the threshold-key command above. |
 | `fhe-test-long` (about an hour, on the runner tagged `long-run`; see below) | `cargo test -p protocol --release --features server,test-keys --test ballot_tally` |
 | `deny` (raw `bincode` banned from workspace code, [DF-04], [deny.toml](deny.toml)) | `cargo install cargo-deny --version '^0.20' --locked --no-default-features`, then `cargo deny --workspace --all-features check bans` |
 | `release-features` (no release build enables `protocol/test-keys` or an `insecure-dev` backend, P3, BA-06) | `scripts/release-features.sh` |

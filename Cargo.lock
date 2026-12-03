@@ -1139,6 +1139,14 @@ dependencies = [
 [[package]]
 name = "decryption"
 version = "0.0.0"
+dependencies = [
+ "alloy-primitives",
+ "dkg",
+ "k256",
+ "protocol",
+ "serde_json",
+ "tfhe",
+]
 
 [[package]]
 name = "defmt"
@@ -1270,6 +1278,13 @@ dependencies = [
 [[package]]
 name = "dkg"
 version = "0.0.0"
+dependencies = [
+ "alloy-primitives",
+ "k256",
+ "protocol",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "dotenvy"

@@ -1,0 +1,319 @@
+//! Pending native threshold-key conformance for key generation §§2–7 and threshold decryption §1.
+
+#[path = "../../dkg/tests/common/mod.rs"]
+mod common;
+
+use std::sync::OnceLock;
+
+use alloy_primitives::keccak256;
+use common::{BOARD, session, sign};
+use decryption::insecure_dev::{Error, Partial, Tally, combine, partial_decrypt, verify_partial};
+use dkg::insecure_dev::{InsecureDev, Output, check_public_outputs, dkg_finalize};
+use dkg::{Backend, Message, Round, State, dkg_init, dkg_round};
+use k256::ecdsa::SigningKey;
+use protocol::board::BROADCAST;
+use protocol::encoding::{B256, U256};
+use protocol::fhe::{
+    BallotShape, ElectionContext, EntryKind, Error as FheError, ObjectKind, TfheParams, read_crs,
+    read_ek, read_evk, safe_serialize,
+};
+use protocol::sealed_secret::Kind;
+use tfhe::prelude::CiphertextList;
+use tfhe::{CompactCiphertextList, FheUint8, FheUint16, with_server_key_as_context};
+
+const PASSPHRASE: &[u8] = b"local threshold conformance only";
+const RESULT: [u8; 2] = [3, 1];
+
+struct Ceremony {
+    outputs: Vec<Output>,
+    replayed_hash: B256,
+    keys: [SigningKey; 3],
+    session: B256,
+    threshold: u8,
+    context: ElectionContext,
+}
+
+fn addressed_to(messages: &[Message], party: u16) -> Vec<Message> {
+    messages
+        .iter()
+        .filter(|m| m.to == BROADCAST || m.to == party)
+        .cloned()
+        .collect()
+}
+
+fn hashes(output: &Output) -> [B256; 3] {
+    [&output.public.ek, &output.public.evk, &output.public.crs]
+        .map(|bytes| keccak256(bytes.as_ref()))
+}
+
+fn ceremony() -> &'static Ceremony {
+    static CEREMONY: OnceLock<Ceremony> = OnceLock::new();
+    CEREMONY.get_or_init(|| {
+        let backend = InsecureDev;
+        assert_eq!(backend.backend_id(), "insecure-dev/v1");
+        let (params, keys) = session(backend.backend_id());
+        let (mut states, mut incoming): (Vec<_>, Vec<_>) = (1..=3)
+            .zip(&keys)
+            .map(|(party, key)| {
+                dkg_init(&params, &backend, party, &|digest| sign(key, digest)).unwrap()
+            })
+            .unzip();
+        let stored = serde_json::to_vec(&states[0]).unwrap();
+        let mut replay: State = serde_json::from_slice(&stored).unwrap();
+        let mut done = [false; 3];
+        let mut replay_done = false;
+        for _ in 0..backend.rounds() {
+            let mut outgoing = Vec::new();
+            if !replay_done {
+                let mut inbox = addressed_to(&incoming, 1);
+                inbox.reverse();
+                let signer = |digest| sign(&keys[0], digest);
+                replay_done = matches!(
+                    dkg_round(&mut replay, &backend, &inbox, &signer).unwrap(),
+                    Round::Done
+                );
+            }
+            for (i, (state, key)) in states.iter_mut().zip(&keys).enumerate() {
+                if done[i] {
+                    continue;
+                }
+                let party = u16::try_from(i + 1).unwrap();
+                let inbox = addressed_to(&incoming, party);
+                match dkg_round(state, &backend, &inbox, &|digest| sign(key, digest)).unwrap() {
+                    Round::Continue(messages) => outgoing.extend(messages),
+                    Round::Done => done[i] = true,
+                }
+            }
+            assert_eq!(replay_done, done[0]);
+            if done.into_iter().all(|done| done) {
+                break;
+            }
+            incoming = outgoing;
+        }
+        assert!(done.into_iter().all(|done| done), "ceremony did not finish");
+        let replayed_hash = dkg_finalize(replay, PASSPHRASE).unwrap().transcript_hash;
+        let outputs: Vec<_> = states
+            .into_iter()
+            .map(|state| dkg_finalize(state, PASSPHRASE).unwrap())
+            .collect();
+        let [ek_hash, evk_hash, crs_hash] = hashes(&outputs[2]);
+        Ceremony {
+            outputs,
+            replayed_hash,
+            keys,
+            session: params.session_id,
+            threshold: params.t,
+            context: ElectionContext {
+                chain_id: U256::ZERO,
+                bbsc_address: BOARD,
+                attempt: 1,
+                ballot_type: "single_choice/v1".into(),
+                params_hash: B256::ZERO,
+                ek_hash,
+                evk_hash,
+                crs_hash,
+                tfhe_params: TfheParams::V1,
+                revote_policy: 1,
+                storage_strategy: 1,
+                tally_width: 8,
+            },
+        }
+    })
+}
+
+/// [KG-09] [KG-13] [KG-14] [DF-09] Explicit native opt-in enables a complete ceremony.
+/// Every party agrees on public outputs and the transcript, including after deserialization.
+#[test]
+#[ignore = "pending #39"]
+fn ceremony_seals_distinct_shares_and_checks_each_public_hash() {
+    let ceremony = ceremony();
+    let dealer = &ceremony.outputs[2];
+    let expected = hashes(dealer);
+    assert_ne!(dealer.transcript_hash, B256::ZERO);
+    assert_eq!(ceremony.replayed_hash, dealer.transcript_hash);
+    assert_eq!(dealer.public.verification_keys.len(), 3);
+    assert!(
+        dealer
+            .public
+            .verification_keys
+            .iter()
+            .all(|key| !key.is_empty())
+    );
+    assert!(!dealer.public.backend_data.is_empty());
+    let shape = BallotShape(vec![EntryKind::Uint(8)]);
+    assert!(read_crs(&ceremony.context, &shape, &dealer.public.crs).is_ok());
+
+    let mut shares = Vec::new();
+    for party in &ceremony.outputs {
+        assert_eq!(party.transcript_hash, dealer.transcript_hash);
+        assert_eq!(hashes(party), expected);
+        assert!(party.public.verification_keys == dealer.public.verification_keys);
+        assert!(party.public.backend_data == dealer.public.backend_data);
+        assert!(check_public_outputs(&party.public, expected).is_ok());
+        for (i, artifact) in ["EK", "EvK", "CRS"].into_iter().enumerate() {
+            let mut changed = expected;
+            changed[i][0] ^= 1;
+            assert!(
+                check_public_outputs(&party.public, changed).is_err(),
+                "{artifact}"
+            );
+        }
+        let share = party
+            .sealed_dsk
+            .open(Kind::DecryptionShare, PASSPHRASE)
+            .unwrap();
+        assert!(!share.is_empty() && !shares.contains(&share));
+        shares.push(share);
+    }
+}
+
+struct Ciphertexts {
+    entries: Vec<Vec<u8>>,
+    wrong_width: Vec<u8>,
+}
+
+fn ciphertexts() -> &'static Ciphertexts {
+    static CIPHERTEXTS: OnceLock<Ciphertexts> = OnceLock::new();
+    CIPHERTEXTS.get_or_init(|| {
+        let ceremony = ceremony();
+        let public = &ceremony.outputs[2].public;
+        let ek = read_ek(&ceremony.context, &public.ek).unwrap();
+        let evk = read_evk(&ceremony.context, &public.evk).unwrap();
+        let list = CompactCiphertextList::builder(&ek)
+            .push(RESULT[0])
+            .push(RESULT[1])
+            .push(7u16)
+            .build();
+        let expanded = with_server_key_as_context(evk, || list.expand().unwrap());
+        Ciphertexts {
+            entries: (0..RESULT.len())
+                .map(|i| safe_serialize(&expanded.get::<FheUint8>(i).unwrap().unwrap()).unwrap())
+                .collect(),
+            wrong_width: safe_serialize(&expanded.get::<FheUint16>(RESULT.len()).unwrap().unwrap())
+                .unwrap(),
+        }
+    })
+}
+
+fn signed_partials(ceremony: &Ceremony, tally: Tally<'_>) -> Vec<Partial> {
+    ceremony
+        .outputs
+        .iter()
+        .zip(&ceremony.keys)
+        .map(|(output, key)| {
+            partial_decrypt(&output.sealed_dsk, PASSPHRASE, tally, &|digest| {
+                sign(key, digest)
+            })
+            .unwrap()
+        })
+        .collect()
+}
+
+/// [TD-01] A verifier recomputes the tally binding from public bytes. Valid subsets give the
+/// same expected plaintext. Wrong party, session, tally or signature never counts.
+#[test]
+#[ignore = "pending #39"]
+fn verified_distinct_partials_recover_the_same_tally() {
+    let ceremony = ceremony();
+    let public = &ceremony.outputs[2].public;
+    let tally = Tally {
+        session: ceremony.session,
+        context: &ceremony.context,
+        entries: &ciphertexts().entries,
+    };
+    let partials = signed_partials(ceremony, tally);
+    let mut swapped = tally.entries.to_vec();
+    swapped.swap(0, 1);
+    let other_tally = Tally {
+        entries: &swapped,
+        ..tally
+    };
+    let other_session = Tally {
+        session: B256::repeat_byte(0x61),
+        ..tally
+    };
+
+    for (i, (partial, vk)) in partials.iter().zip(&public.verification_keys).enumerate() {
+        let party = u16::try_from(i + 1).unwrap();
+        let next = (i + 1) % partials.len();
+        assert_eq!(partial.party, party);
+        assert!(verify_partial(vk, party, tally, partial));
+        assert!(!verify_partial(vk, party, other_tally, partial));
+        assert!(!verify_partial(vk, party, other_session, partial));
+        assert!(!verify_partial(
+            &public.verification_keys[next],
+            party,
+            tally,
+            partial
+        ));
+        let mut forged = partial.clone();
+        forged.party = u16::try_from(next + 1).unwrap();
+        assert!(!verify_partial(vk, party, tally, &forged));
+        let mut forged = partial.clone();
+        forged.share[0] ^= 1;
+        assert!(!verify_partial(vk, party, tally, &forged));
+        let mut forged = partial.clone();
+        forged.proof[0] ^= 1;
+        assert!(!verify_partial(vk, party, tally, &forged));
+    }
+
+    let recover = |tally, shares: &[Partial]| combine(public, ceremony.threshold, tally, shares);
+    assert!(recover(tally, &partials[..1]).is_err());
+    assert!(recover(tally, &[partials[0].clone(), partials[0].clone()]).is_err());
+    assert!(recover(other_session, &partials[..2]).is_err());
+    assert!(recover(other_tally, &partials[..2]).is_err());
+    let mut bad_proof = partials[..2].to_vec();
+    bad_proof[1].proof[0] ^= 1;
+    assert!(recover(tally, &bad_proof).is_err());
+    for [i, j] in [[0, 1], [0, 2], [1, 2]] {
+        let subset = [partials[i].clone(), partials[j].clone()];
+        assert_eq!(recover(tally, &subset).unwrap(), RESULT.map(u64::from));
+    }
+}
+
+/// [DF-01] [DF-02] To create a partial, a party accepts only bounded, versioned entries
+/// conformant with the advertised TFHE parameters and tally width.
+#[test]
+#[ignore = "pending #39"]
+fn decryption_refuses_bad_tfhe_entries_before_issuing_a_partial() {
+    let ceremony = ceremony();
+    let ciphertexts = ciphertexts();
+    let tally = Tally {
+        session: ceremony.session,
+        context: &ceremony.context,
+        entries: &ciphertexts.entries,
+    };
+    let first = &ceremony.outputs[0].sealed_dsk;
+    let signer = |digest| sign(&ceremony.keys[0], digest);
+    assert!(partial_decrypt(first, PASSPHRASE, tally, &signer).is_ok());
+
+    for (label, entry) in [
+        ("malformed", vec![0, 1, 2]),
+        ("wrong width", ciphertexts.wrong_width.clone()),
+    ] {
+        let entries = [tally.entries[0].clone(), entry];
+        let bad_tally = Tally {
+            entries: &entries,
+            ..tally
+        };
+        assert!(
+            partial_decrypt(first, PASSPHRASE, bad_tally, &signer).is_err(),
+            "{label}"
+        );
+    }
+    let limit = usize::try_from(ObjectKind::Ciphertext.size_limit()).unwrap();
+    let mut oversized = tally.entries.to_vec();
+    oversized[1].resize(limit + 1, 0);
+    assert!(matches!(
+        partial_decrypt(
+            first,
+            PASSPHRASE,
+            Tally {
+                entries: &oversized,
+                ..tally
+            },
+            &signer
+        ),
+        Err(Error::Ciphertext(FheError::TooLarge))
+    ));
+}

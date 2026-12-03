@@ -35,6 +35,7 @@ pub mod encoding;
 pub mod fhe;
 pub mod ids;
 pub mod merkle;
+pub mod sealed_secret;
 pub mod signature;
 
 /// Errors of this crate's parsing and validation.
