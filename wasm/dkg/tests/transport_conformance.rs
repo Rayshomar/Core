@@ -170,6 +170,7 @@ fn conflicting_signed_approvals_yield_attributable_evidence() {
     assert!(
         dkg_round(
             &mut state,
+            &TransportFixture,
             &[one, two, three, conflict.clone()],
             &|digest| { sign(&keys[0], digest) }
         )
