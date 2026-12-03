@@ -3,6 +3,9 @@
 
 use std::str::FromStr;
 
+use cid::Cid;
+use cid::multibase::{Base, encode};
+use protocol::board::PartialDecryption;
 use protocol::encoding::{
     Address, B256, BlobRef, Deadlines, ElectionConfig, FixedBytes, Party, U256, VerifierPolicy,
     WasmDigest, ballot_metadata, board_entry_hash, board_id, config_hash, election_ref,
@@ -62,6 +65,39 @@ fn blob_ref(v: &Value) -> BlobRef {
         size: uint(&v["size"]),
         uri: string(&v["uri"]),
     }
+}
+
+/// BA-11 [DF-05]: off-chain references require a URI-safe CID authority.
+#[test]
+fn offchain_cid_must_fit_the_uri_authority() {
+    let valid: Cid = "bafkreiffuws2ljnfuws2ljnfuws2ljnfuws2ljnfuws2ljnfuws2ljnfuu"
+        .parse()
+        .unwrap();
+    let mut partial = PartialDecryption {
+        data: BlobRef {
+            strategy: 3,
+            ..BlobRef::default()
+        },
+        ..PartialDecryption::default()
+    };
+    for authority in [
+        Cid::new_v0(*valid.hash()).unwrap().to_string(),
+        valid.to_string(),
+        encode(Base::Base36Lower, valid.to_bytes()),
+        encode(Base::Base45, valid.to_bytes()),
+    ] {
+        partial.data.uri = format!("ipfs://{authority}");
+        assert!(partial.has_valid_data(), "{}", partial.data.uri);
+    }
+
+    let cid: Cid = "bafkreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq"
+        .parse()
+        .unwrap();
+    let authority = encode(Base::Base45, cid.to_bytes());
+    assert!(authority.contains(':'));
+    assert_eq!(authority.parse::<Cid>().unwrap(), cid);
+    partial.data.uri = format!("ipfs://{authority}");
+    assert!(!partial.has_valid_data(), "{}", partial.data.uri);
 }
 
 fn reg_msg_of(c: &Value) -> B256 {

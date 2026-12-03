@@ -1614,16 +1614,27 @@ async fn offchain_partial_requires_a_cid(pool: PgPool) {
     )
     .await;
     let by = Actor::K1Authority;
-    let correct = offchain(h.cast().leaf(by));
-    let mut wrong = correct.clone();
-    wrong.data.uri = "ipfs://not-a-cid".into();
-    refused!(
-        &h,
-        &board,
-        board.post_partial(wrong.clone(), h.sign_partial(by, &wrong)),
-        BoardError::InvalidPayload(_),
-        "malformed IPFS reference"
-    );
+    let mut correct = offchain(h.cast().leaf(by));
+    // The same raw CIDv1 in Base32 and in Base45 with a colon in the authority.
+    correct.data.uri = "ipfs://bafkreibm6jg3ux5qumhcn2b3flc3tyu6dmlb4xa7u5bf44yegnrjhc4yeq".into();
+    let invalid = [
+        "ipfs://not-a-cid",
+        "ipfs://RQ705D2VU58$9G4CRRKF-4QL7$:O9TS4J3W$3304PH8EOEEM6GTINAJ",
+    ]
+    .map(|uri| {
+        let mut partial = correct.clone();
+        partial.data.uri = uri.into();
+        partial
+    });
+    for wrong in &invalid {
+        refused!(
+            &h,
+            &board,
+            board.post_partial(wrong.clone(), h.sign_partial(by, wrong)),
+            BoardError::InvalidPayload(_),
+            "malformed IPFS reference"
+        );
+    }
     accepted(
         board.post_partial(correct.clone(), h.sign_partial(by, &correct)),
         "corrected off-chain share",
@@ -1634,17 +1645,19 @@ async fn offchain_partial_requires_a_cid(pool: PgPool) {
     let at = log.len() - 1;
     let operator = h.cast().f.operator.address();
     protocol::board::verify_log_for_board(&log, operator, board.address()).unwrap();
-    let resealed = reseal(&h, &log, at, |entry| {
-        let Submitter::Party { signature } = h.sign_partial(by, &wrong) else {
-            unreachable!()
-        };
-        entry.payload = wrong.abi_encode().into();
-        entry.submitter_signature = Some(signature);
-    });
-    assert_eq!(
-        protocol::board::verify_log_for_board(&resealed, operator, board.address()),
-        Err(LogError::Payload { seq: log[at].seq })
-    );
+    for wrong in &invalid {
+        let resealed = reseal(&h, &log, at, |entry| {
+            let Submitter::Party { signature } = h.sign_partial(by, wrong) else {
+                unreachable!()
+            };
+            entry.payload = wrong.abi_encode().into();
+            entry.submitter_signature = Some(signature);
+        });
+        assert_eq!(
+            protocol::board::verify_log_for_board(&resealed, operator, board.address()),
+            Err(LogError::Payload { seq: log[at].seq })
+        );
+    }
 }
 
 /// [DF-05] [DF-14]: an inline storage ballot carries no URI even if its bytes and signature match.
