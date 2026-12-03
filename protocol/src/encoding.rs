@@ -175,21 +175,33 @@ impl BlobRef {
     }
 
     /// Checks the placement and reference of a board object (BA-11). For inline objects it
-    /// checks the size and hash ([DF-05]); for off-chain ones it checks the IPFS CID syntax.
+    /// checks the size and hash ([DF-05]); for off-chain ones it checks the bare IPFS URI.
     /// Fetched off-chain bytes still need a separate `matches` check.
     pub(crate) fn matches_board_payload(&self, bytes: &[u8]) -> bool {
         match self.strategy {
             1 | 2 => self.uri.is_empty() && self.matches(bytes),
-            3 => bytes.is_empty() && self.uri.strip_prefix("ipfs://").is_some_and(valid_cid),
+            3 => {
+                bytes.is_empty()
+                    && self
+                        .uri
+                        .strip_prefix("ipfs://")
+                        .is_some_and(valid_ipfs_authority)
+            }
             _ => false,
         }
     }
 }
 
-/// Accepts a bare CID in the URI authority, excluding gateway paths and trailing bytes.
-fn valid_cid(text: &str) -> bool {
+/// Accepts a complete CID written as an unescaped URI authority.
+fn valid_ipfs_authority(text: &str) -> bool {
     // A 64-byte multihash plus CID headers fits under this bound even in base2.
-    if text.len() > 1_024 || text.contains(['/', '?', '#', '@']) {
+    // Allow only the literal RFC 3986 reg-name characters. The signed reference is a bare
+    // CID, so no percent escapes, port, userinfo, path, query, or fragment are permitted.
+    if text.len() > 1_024
+        || !text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=".contains(&byte))
+    {
         return false;
     }
     if text.len() == 46 && text.starts_with("Qm") {
