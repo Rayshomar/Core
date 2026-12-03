@@ -12,6 +12,7 @@
 - **Chain first** ([P2](../docs/overview.md#10-design-principles)). Tables fall into two classes:
   - **Core-owned:** state that exists only in Core, such as configuration before deployment, registrations, API keys, Core's key share, the outbox and job state. It must be backed up, except Core's DSK share, which never enters a backup ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)).
   - **Mirror:** copies of on-chain data (contracts, ballots, DKG messages, tally, partials, results) that the indexer can **rebuild from the chain**. In no-chain mode, `board_entry` is the bulletin board itself and is Core-owned.
+  - **Proposed for no-chain mode.** `DbBoard` projects ballot and verification entries into the `ballot` mirror in the append transaction. These rows can be rebuilt by replaying `board_entry` in sequence (§4.8).
 - **Secrets are encrypted or hashed.** Core's DSK share is envelope-encrypted; API keys are stored as hashes.
 - **IDs:** UUID v7 primary keys ([ADR-0064](../docs/adr/0064-development-conventions-and-toolchain.md)). On-chain values are stored as raw `bytea`: addresses 20 bytes, hashes 32 bytes.
 
@@ -257,6 +258,8 @@ Every ballot of an attempt, from staging through verification ([ballot submissio
 
 **Status flow:** `staged → submitted → on_chain → verified | rejected | skipped`. The last three mirror the BBSC's final statuses and never change ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)). With `last_counts`, a leaf's older pending ballots become `skipped`, without verification, once a newer one is verified ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)). Which ballot counts, and which are superseded, is derived and not stored. `failed` means it never reached the chain. External ballots start at `on_chain`.
 
+**Proposed for no-chain mode.** Each ballot entry writes an `external`, `on_chain` row in the same transaction, with its index, leaf, payload hash, bytes and inline BlobRef. `participant_id` comes from the frozen `eligibility` row for the leaf when available. The UUID v7 derives from the entry's timestamp and hash, and `created_at` and `updated_at` start at that timestamp. Each verification batch projects final statuses, records rejection codes as decimal text, and sets `updated_at` to the verification entry's timestamp. `skip_witness_index` is empty under `single`. The scheduler reads the mirror to find pending ballots, while board guards use `board_entry`.
+
 **Indexes:** `(attempt_id, status)` for the verifier; `(attempt_id, leaf)` for re-voting.
 
 **Life cycle:** InProgress and Stopped. `staged` / `failed` rows of a Cancelled attempt are deleted.
@@ -360,6 +363,8 @@ Unique: `(attempt_id, kind, party_index)`, a NULL `party_index` counting as one 
 
 **Life cycle:** Finishing; kept forever.
 
+**Proposed** for no-chain mode. The kind-5 append writes `tally` in its transaction, with the entry's timestamp as `computed_at` (the scheduler's post time) and a null `posted_tx_id`. A kind-7 append writes one `partial_decryption` row with the configuration's one-based party index, the BlobRef and share hash, and status `posted`. The entry determines its UUID and both timestamps. Action 8 of kind 9 updates its status to `valid` or `invalid` and sets `updated_at` from that entry. The log and its configuration can rebuild the mirror. Decryption guards read the log.
+
 ### 4.12 `chain_tx` (Core-owned) — transaction outbox
 Every transaction Core sends, so work survives crashes and nonces stay consistent.
 
@@ -435,7 +440,8 @@ The bulletin board itself when `target = none` ([data formats §6](../docs/proto
 | `created_at` | timestamptz | no | Core's timestamp (part of the hash) |
 | `entry_hash` | bytea(32) | no | |
 | `signature` | bytea | no | Core operator signature |
-| `submitter_signature` | bytea | yes | Authority or verifier signature over `keccak256(payload)` for DKG messages, partials and attestations ([data formats §6](../docs/protocols/data-formats.md#6-no-chain-board-entries), [ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)) |
+| `submitter_signature` | bytea | yes | Voter signature over the no-chain ballot hash ([DF-20]), or authority or verifier signature over `keccak256(payload)` for DKG messages, partials and attestations ([DF-13], [data formats §6](../docs/protocols/data-formats.md#6-no-chain-board-entries), [ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)) |
+| `tally_guard` | bytea(36) | yes | The checked count and cipher-tally hash for a validated tally. Stored with the signed append so phase and deadline guards can read it without loading the tally payload. |
 
 **Append-only:** no updates or deletes, enforced by a trigger; the runtime role's grants (`SELECT, INSERT` only) are a deployment step, see [db/README.md](README.md) §2 ([ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)).
 
@@ -482,6 +488,17 @@ Verifier attestations of the cipher tally and of the result ([BA-22](../docs/adr
 | `created_at` | timestamptz | no | |
 
 **Life cycle:** Finishing; kept forever.
+
+**Proposed** for no-chain mode. Each kind-6 attestation is mirrored in its append transaction with subject `tally` or `result`, as identified by its payload. The non-null `tx_hash` and `block_number` store the entry hash and sequence. `created_at` is the entry's timestamp. These fields let a replay rebuild the same rows.
+
+### 4.20 `db_board_ballot_state` and `db_board_ballot_checkpoint` (no-chain projections)
+
+`DbBoard` updates both projections in the transaction that appends a ballot or verification batch. The guard state is independent of the application `ballot` mirror. It has indexed lookups by leaf for the ballot cap and re-voting, by ballot index for write-once verification, and by status for pending and counted ballots ([BS-15], [BS-16], [BS-23], [SM-36]). When the checkpoint is absent or behind the latest ballot or verification entry, the next operation that uses the guard state rebuilds it from the signed log under the attempt lock. If an authenticated ballot is then refused by the cap or re-voting guard, the rebuilt checkpoint persists without an append or change to the application mirror.
+
+| Table | Columns | Meaning |
+|---|---|---|
+| `db_board_ballot_state` | `attempt_id` (uuid), `ballot_index` (bigint), `leaf` (bytea(32)), `status` (smallint) | Primary key `(attempt_id, ballot_index)`. The index and leaf come from the ballot entry. Status code 0 is pending, 1 verified, and 2 rejected. |
+| `db_board_ballot_checkpoint` | `attempt_id` (uuid), `log_seq` (bigint) | One checkpoint per attempt, recording the sequence of the last `board_entry` represented in the projection. |
 
 ## 5. Data across the life cycle
 

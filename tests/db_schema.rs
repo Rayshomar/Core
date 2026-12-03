@@ -18,7 +18,7 @@ use sqlx::migrate::Migrator;
 static MIGRATOR: Migrator = sqlx::migrate!("db/migrations");
 
 /// Tables built by the migrations (`db/Design.md` §4).
-const TABLES: [&str; 24] = [
+const TABLES: [&str; 26] = [
     "organization",
     "deployer",
     "election",
@@ -41,12 +41,14 @@ const TABLES: [&str; 24] = [
     "result",
     "tally_attestation",
     "board_entry",
+    "db_board_ballot_state",
+    "db_board_ballot_checkpoint",
     "state_transition",
     "wasm_artifact",
 ];
 
 /// Every fixed-length `bytea` column: table, column, required length in bytes.
-const FIXED_LENGTH: [(&str, &str, usize); 34] = [
+const FIXED_LENGTH: [(&str, &str, usize); 36] = [
     ("deployer", "address", 20),
     ("election_attempt", "bbsc_address", 20),
     ("election_attempt", "eligibility_root", 32),
@@ -60,6 +62,8 @@ const FIXED_LENGTH: [(&str, &str, usize); 34] = [
     ("contract", "address", 20),
     ("contract", "deploy_tx", 32),
     ("ballot", "leaf", 32),
+    ("db_board_ballot_state", "leaf", 32),
+    ("board_entry", "tally_guard", 36),
     ("ballot", "payload_hash", 32),
     ("ballot", "user_op_hash", 32),
     ("ballot", "tx_hash", 32),

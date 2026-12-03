@@ -45,9 +45,13 @@ sequenceDiagram
 2. **Tally attestations** (§3). Verifiers re-verify, recompute and attest. After *q* attestations for the posted `tally_hash`, and only if the counted list has at least `min_counted` entries, the BBSC opens the decryption window with a deadline.
 3. **Partials.** Core-API posts its own partial first, with its operator key. Then each authority's agent fetches $\mathbf{c}_{\text{tally}}$, checks its hash and the open window, computes `$(\delta_k, \pi_k^{\text{dec}})$` and posts them through the SAC/PSC path ([BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)), with its leaf, through a bundler its operator chooses ([BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship), [BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)).
 4. **Result** (§4). Verifiers run `verify_partial` on every posted partial, combine *t* valid ones, decode the result per ballot type and attest it. Once *q* result attestations exist, anyone may post the result, and the attempt becomes `Finished`. Core-API also verifies partials and may record its findings (`postPartialVerification`), but they are informational.
-5. **Failure.** If the tally attestations are missing at their deadline, fewer than *t* partials were posted by the decryption deadline, or no result has *q* attestations when the result window ends (`invalid_partials`, §4), Core-API marks the attempt `Failed` ([BA-15](../adr/Base_Architecture.md#ba-15-election-attempts-and-transitions), [BA-23](../adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results)). The deadlines are part of one schedule ([BA-16](../adr/Base_Architecture.md#ba-16-deadline-schedule)).
+5. **Failure.** Core-API fails the attempt after the attestation deadline if the tally falls short of *q* attestations, after the decryption deadline if fewer than *t* parties posted partials, or after the result deadline if at least *t* parties posted partials and no result hash has *q* attestations (`invalid_partials`, §4). The deadlines are part of one schedule ([BA-15](../adr/Base_Architecture.md#ba-15-election-attempts-and-transitions), [BA-16](../adr/Base_Architecture.md#ba-16-deadline-schedule), [BA-23](../adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results)).
+
+> **Proposed:** When the tally has fewer than `min_counted` ballots, the decryption window stays closed even with *q* tally attestations. `DbBoard` and the scheduler use `attestation_timeout` after the tally attestation deadline in this case (S12). The corresponding BBSC rule is tracked in #28.
 
 ## 3. Tally attestations
+
+> **Status:** 🚧 `DbBoard` authenticates tally attestations from the configured verifier set and opens the decryption window at the *q*-th distinct attestation of the posted tally if the length of the verified, committed counted list reaches `min_counted` ([TD-04], [TD-05], [TD-15]). The BBSC is #28 and verifier and agent commands are #44 and #45.
 
 A threshold decryption service can be misused as a **decryption oracle**. If the coordinator posted an individual ballot (or a "tally" of a single ballot) as $\mathbf{c}_{\text{tally}}$, honest key holders would decrypt that voter's choices ([security model T18](../security-model.md#4-threats-and-mitigations)). Core-API is the coordinator *and* holds a share, and it also posts the verification flags that decide which ballots are counted (T22). So the check is delegated to **verifiers** and enforced on chain:
 
@@ -74,6 +78,8 @@ A threshold decryption service can be misused as a **decryption oracle**. If the
 - If all *q* attesting verifiers collude with Core, the protection fails ([security model T19](../security-model.md#4-threats-and-mitigations)). Anyone can recompute the tally later and detect it.
 
 ## 4. Result attestation and failure
+
+> **Status:** 🚧 `DbBoard` accepts partials within the decryption window, with Core first, and counts each configured party once ([TD-11], [TD-12], [TD-13]). Findings are informational. The board accepts signed result attestations from the opening of the decryption window through the result deadline. It accepts the result with *q* distinct attestations of one hash and enforces the failure rules ([SM-22], [SM-23]). The BBSC is #28 and Core-API's result posting is #42.
 
 Core-API holds one share and could otherwise see the result first and then turn the attempt into a failure ([security model T24](../security-model.md#4-threats-and-mitigations)). So ([BA-23](../adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results)):
 

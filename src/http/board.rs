@@ -80,8 +80,9 @@ pub struct Entry {
     /// The operator's EIP-191 signature over `entry_hash` (`r‖s‖v`).
     #[schema(value_type = String)]
     signature: Bytes,
-    /// The submitter's signature over `keccak256(payload)` ([DF-13]); absent on Core's own
-    /// entries.
+    /// Kind-2 ballot signatures use the no-chain ballot signature hash over attempt and leaf
+    /// metadata and the ballot hash ([DF-20], [DF-21]). DKG messages, partials and attestations
+    /// use `keccak256(payload)` ([DF-13]). Core's own entries have no submitter signature.
     #[schema(value_type = Option<String>)]
     submitter_signature: Option<Bytes>,
 }

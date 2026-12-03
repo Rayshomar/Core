@@ -5,6 +5,7 @@
 
 pub mod auth;
 pub mod bulletin;
+pub mod clock;
 pub mod config;
 pub mod elections;
 pub mod error;
@@ -58,14 +59,16 @@ pub async fn run(
     let mut scheduler = None;
     if let Some(signer) = &secrets.operator_signer {
         let core_instance_id = config.core_instance_id.parse()?;
-        let lifecycle = elections::transitions::Lifecycle::no_chain(
+        let clock = system_clock();
+        let lifecycle = elections::transitions::Lifecycle::no_chain_with_clock(
             db.clone(),
             signer.clone(),
             core_instance_id,
+            clock.clone(),
         );
         let reconciled = lifecycle.reconcile_all().await?;
         tracing::info!(reconciled, "attempts reconciled with their boards");
-        let worker = Scheduler::new(db.clone(), lifecycle, system_clock(), Arc::new(NoTally));
+        let worker = Scheduler::new(db.clone(), lifecycle, clock, Arc::new(NoTally));
         let every = Duration::from_secs(config.scheduler_tick_secs);
         scheduler = Some(tokio::spawn(worker.run(every, stopped)));
         tracing::info!(tick_secs = config.scheduler_tick_secs, "scheduler started");

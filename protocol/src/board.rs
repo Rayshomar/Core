@@ -16,12 +16,31 @@
 //!   itself), and Core stores that signature in the entry ([DF-13]).
 //! - `publishKeys` has no entry kind of its own (ADR-0069 point 5): it is a kind-9 [`Transition`]
 //!   with action [`TransitionAction::PublishKeys`] whose `data` is `abi.encode(PublishedKeys)`.
-//!   An abort's `data` is `abi.encode(BlobRef blame)`; the other actions have empty `data`.
+//!   An abort's `data` is `abi.encode(BlobRef blame)`; a partial verification's `data` is
+//!   `abi.encode(PartialVerification)`; the other actions have empty `data`.
+//! - A ballot entry (kind 2) is [`Ballot`], with its fixed-size fields first, so a guard can read
+//!   them by offset without loading the bytes. The board ID supplies the ballot signature's
+//!   domain when verifying the log. The voter's signature is the entry's submitter signature.
+//! - A verification entry (kind 3) is one batch, [`BallotVerification`], the shape #135 proposes
+//!   for `postVerification`: a `rejected`'s reason code is in the witness slot, a `skipped`'s
+//!   witness the newer verified ballot's index, and any other witness is zero.
+//! - A cipher tally entry (kind 5) is [`CipherTally`]; `tally_hash` is the hash of its cipher
+//!   tally.
+//! - Result attestations share kind 6 with tally attestations, as data formats §6 has no kind for
+//!   them and `tally_attestation.subject` already tells them apart: [`Attestation`]. A verifier
+//!   signs `keccak256(payload)` with its account key as a kind-2 credential does ([DF-13],
+//!   [DF-21]).
+//! - A partial decryption entry (kind 7) is [`PartialDecryption`], a result entry (kind 8)
+//!   [`ElectionResult`] (not `Result`, which would shadow the prelude's in this module).
 
-use alloy_primitives::{Address, B256, Bytes, keccak256};
+use alloy_primitives::{Address, B256, Bytes, U256, keccak256};
 use alloy_sol_types::SolValue;
 
-use crate::encoding::{BoardEntryKind, CredentialKind, Party, board_entry_hash};
+use crate::encoding::{
+    BoardEntryKind, CredentialKind, Party, ballot_metadata, board_entry_hash,
+    no_chain_ballot_signature_hash, session_id,
+};
+use crate::merkle::{Role, leaf, verify_proof};
 use crate::signature::{eth_signed_message_hash, recover, verify_pop};
 
 #[allow(missing_docs)] // the documentation is the module's and the field comments
@@ -99,12 +118,123 @@ mod sol_types {
             uint8 action;
             /// Reason of an abort, a cancel or a failure; empty otherwise.
             string reason;
-            /// Action data: `abi.encode(PublishedKeys)`, `abi.encode(BlobRef blame)` or empty.
+            /// Action data: `abi.encode(PublishedKeys)`, `abi.encode(BlobRef blame)`,
+            /// `abi.encode(PartialVerification)` or empty.
             bytes data;
+        }
+
+        /// Payload of a ballot entry (kind 2).
+        #[derive(Debug, Default, PartialEq, Eq, Hash)]
+        struct Ballot {
+            /// The eligibility leaf of `role`, `kind`, `credential` and `weight`.
+            bytes32 leaf;
+            /// The ballot's index on the board: consecutive, from 0.
+            uint64 index;
+            /// `keccak256(payload)`.
+            bytes32 payloadHash;
+            /// The leaf's role code.
+            uint8 role;
+            /// The leaf's credential kind code.
+            uint8 kind;
+            /// The leaf's weight.
+            uint64 weight;
+            /// The no-chain board ID used in the signature metadata ([DF-20]).
+            address boardId;
+            /// The leaf's stored credential.
+            bytes credential;
+            /// The leaf's Merkle proof.
+            bytes32[] merkleProof;
+            /// Reference to the ballot bytes.
+            BlobRef data;
+            /// The ballot bytes, always on the board (BA-11).
+            bytes payload;
+        }
+
+        /// Payload of a ballot verification entry (kind 3): one batch of equally long lists.
+        #[derive(Debug, Default, PartialEq, Eq, Hash)]
+        struct BallotVerification {
+            /// The ballots' indices.
+            uint64[] indices;
+            /// The final statuses: `BallotStatus` codes.
+            uint8[] statuses;
+            /// A `rejected`'s reason code, or a `skipped`'s witness index; zero otherwise.
+            uint64[] witnesses;
+        }
+
+        /// Payload of a cipher tally entry (kind 5).
+        #[derive(Debug, Default, PartialEq, Eq, Hash)]
+        struct CipherTally {
+            /// Number of counted ballots.
+            uint32 countedCount;
+            /// Hash of the counted-ballot list.
+            bytes32 countedListHash;
+            /// The counted-ballot list.
+            BlobRef countedList;
+            /// The cipher tally; its `hash` is `tally_hash`.
+            BlobRef cipherTally;
+            /// The counted ballot indices, in ascending board index order.
+            uint64[] countedIndices;
+            /// The cipher tally bytes under calldata or storage; empty under off-chain DA.
+            bytes cipherTallyBytes;
+        }
+
+        // The reference-only layout previously written by development builds.
+        struct LegacyCipherTally {
+            uint32 countedCount;
+            bytes32 countedListHash;
+            BlobRef countedList;
+            BlobRef cipherTally;
+        }
+
+        /// Payload of an attestation entry (kind 6), of a tally or of a result.
+        #[derive(Debug, Default, PartialEq, Eq, Hash)]
+        struct Attestation {
+            /// The attempt's `session_id` ([DF-17]).
+            bytes32 sessionId;
+            /// An `AttestationSubject` code.
+            uint8 subject;
+            /// The attesting verifier's address.
+            address verifier;
+            /// The attested `tally_hash` or `result_hash`.
+            bytes32 attestedHash;
+        }
+
+        /// Payload of a partial decryption entry (kind 7).
+        #[derive(Debug, Default, PartialEq, Eq, Hash)]
+        struct PartialDecryption {
+            /// The attempt's `session_id` ([DF-17]).
+            bytes32 sessionId;
+            /// The party's leaf; zero for Core-API.
+            bytes32 leaf;
+            /// Reference to the partial's bytes.
+            BlobRef data;
+            /// The partial's bytes under `calldata` or `storage`; empty under `offchain`.
+            bytes payload;
+        }
+
+        /// Payload of a result entry (kind 8).
+        #[derive(Debug, Default, PartialEq, Eq, Hash)]
+        struct ElectionResult {
+            /// `keccak256(result)`.
+            bytes32 resultHash;
+            /// The result bytes.
+            bytes result;
+        }
+
+        /// The `data` of a `PartialVerification` transition: Core's finding, informational.
+        #[derive(Debug, Default, PartialEq, Eq, Hash)]
+        struct PartialVerification {
+            /// The party's leaf; zero for Core-API.
+            bytes32 leaf;
+            /// Whether its partial verified.
+            bool valid;
         }
     }
 }
-pub use sol_types::{Configuration, DkgMessage, Eligibility, PublishedKeys, Transition};
+pub use sol_types::{
+    Attestation, Ballot, BallotVerification, CipherTally, Configuration, DkgMessage,
+    ElectionResult, Eligibility, PartialDecryption, PartialVerification, PublishedKeys, Transition,
+};
 
 /// The `to` of a DKG message sent to every party.
 pub const BROADCAST: u16 = u16::MAX;
@@ -127,6 +257,8 @@ pub enum TransitionAction {
     Abort = 6,
     /// `fail(reason)`: `→ Failed` under the conditions of contracts/Design.md §2.2.
     Fail = 7,
+    /// `postPartialVerification`: Core's finding on a partial, informational; the phase stays.
+    PartialVerification = 8,
 }
 
 impl TryFrom<u8> for TransitionAction {
@@ -141,6 +273,7 @@ impl TryFrom<u8> for TransitionAction {
             5 => Self::Cancel,
             6 => Self::Abort,
             7 => Self::Fail,
+            8 => Self::PartialVerification,
             _ => return Err(crate::Error::UnknownCode(code)),
         })
     }
@@ -149,6 +282,117 @@ impl TryFrom<u8> for TransitionAction {
 impl From<TransitionAction> for u8 {
     fn from(action: TransitionAction) -> u8 {
         action as u8
+    }
+}
+
+/// A ballot's status (BA-20): `pending` from submission, then one final status. **Proposed** codes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum BallotStatus {
+    /// Not yet flagged; never a target of `postVerification`.
+    Pending = 0,
+    /// Verified.
+    Verified = 1,
+    /// Rejected, with a reason code.
+    Rejected = 2,
+    /// Not verified as a newer ballot of the leaf is, under `last_counts` only.
+    Skipped = 3,
+}
+
+impl TryFrom<u8> for BallotStatus {
+    type Error = crate::Error;
+
+    fn try_from(code: u8) -> Result<Self, crate::Error> {
+        Ok(match code {
+            0 => Self::Pending,
+            1 => Self::Verified,
+            2 => Self::Rejected,
+            3 => Self::Skipped,
+            _ => return Err(crate::Error::UnknownCode(code)),
+        })
+    }
+}
+
+impl From<BallotStatus> for u8 {
+    fn from(status: BallotStatus) -> u8 {
+        status as u8
+    }
+}
+
+/// What an [`Attestation`] attests. **Proposed** codes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum AttestationSubject {
+    /// The posted cipher tally ([TD-15]).
+    Tally = 1,
+    /// A decrypted result ([SM-22]).
+    Result = 2,
+}
+
+impl TryFrom<u8> for AttestationSubject {
+    type Error = crate::Error;
+
+    fn try_from(code: u8) -> Result<Self, crate::Error> {
+        Ok(match code {
+            1 => Self::Tally,
+            2 => Self::Result,
+            _ => return Err(crate::Error::UnknownCode(code)),
+        })
+    }
+}
+
+impl From<AttestationSubject> for u8 {
+    fn from(subject: AttestationSubject) -> u8 {
+        subject as u8
+    }
+}
+
+/// What a voter's client submits for one ballot (ballot submission §7); the leaf is computed from
+/// `role`, `kind`, `credential` and `weight`. **Proposed.**
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BallotSubmission {
+    /// The leaf's role.
+    pub role: Role,
+    /// The leaf's credential kind.
+    pub kind: CredentialKind,
+    /// The leaf's stored credential.
+    pub credential: Bytes,
+    /// The leaf's weight.
+    pub weight: u64,
+    /// The leaf's Merkle proof ([BS-03]).
+    pub proof: Vec<B256>,
+    /// The ballot bytes.
+    pub bytes: Bytes,
+    /// The signature by the credential over the no-chain ballot signature hash ([BS-04], [DF-20],
+    /// [DF-21]); on chain, what the SAC checks instead.
+    pub signature: Bytes,
+}
+
+impl Ballot {
+    /// Whether the fields identify an eligible voter in `root` ([BS-03]).
+    pub fn has_valid_proof(&self, root: B256) -> bool {
+        self.role == u8::from(Role::Voter)
+            && CredentialKind::try_from(self.kind).is_ok_and(|kind| {
+                leaf(Role::Voter, kind, &self.credential, self.weight) == self.leaf
+                    && verify_proof(root, self.leaf, &self.merkleProof)
+            })
+    }
+
+    /// Whether `signature` authenticates the recorded payload hash for this board and leaf
+    /// ([BS-04], [DF-20], [DF-21]). No-chain ballots use kinds 1 and 2.
+    pub fn has_valid_signature(&self, signature: &[u8]) -> bool {
+        CredentialKind::try_from(self.kind).is_ok_and(|kind| {
+            matches!(kind, CredentialKind::P256 | CredentialKind::Secp256k1)
+                && verify_pop(
+                    kind,
+                    &self.credential,
+                    no_chain_ballot_signature_hash(
+                        &ballot_metadata(U256::ZERO, self.boardId, self.leaf),
+                        self.payloadHash,
+                    ),
+                    signature,
+                )
+        })
     }
 }
 
@@ -169,7 +413,10 @@ pub struct BoardEntry {
     pub entry_hash: B256,
     /// Core's operator signature over `entry_hash` (EIP-191, `r‖s‖v`).
     pub signature: Bytes,
-    /// The submitter's signature over `keccak256(payload)` ([DF-13]); `None` for Core's own entries.
+    /// For kind-2 ballot entries, the voter's signature over the no-chain ballot signature
+    /// hash binds the attempt, leaf and ballot hash ([DF-20], [DF-21]). For DKG messages,
+    /// partials and attestations, it covers `keccak256(payload)` ([DF-13]). Core's own
+    /// entries have no submitter signature.
     pub submitter_signature: Option<Bytes>,
 }
 
@@ -198,8 +445,7 @@ pub enum LogError {
         /// The entry.
         seq: u64,
     },
-    /// A DKG message's submitter signature is missing or not by the party its leaf names, or one
-    /// of Core's own entries carries one.
+    /// A submitter signature is missing or invalid for the leaf, or a Core entry carries one.
     SubmitterSignature {
         /// The entry.
         seq: u64,
@@ -208,8 +454,8 @@ pub enum LogError {
 
 /// Whether `sig` is `party`'s signature over `keccak256(payload)` in the encoding of its credential
 /// kind ([DF-13], [DF-21]): the rules of [`verify_pop`], with the payload hash as the message.
-/// Only kinds 1 and 2 sign DKG messages; a kind-3 (EOA) credential is for proofs of possession and
-/// replacement only ([DF-21], [EL-02]).
+/// Only kinds 1 and 2 sign DKG messages and partials; a kind-3 (EOA) credential is for proofs of
+/// possession and replacement only ([DF-21], [EL-02]).
 pub fn verify_submitter(party: &Party, payload: &[u8], sig: &[u8]) -> bool {
     CredentialKind::try_from(party.kind).is_ok_and(|kind| {
         matches!(kind, CredentialKind::P256 | CredentialKind::Secp256k1)
@@ -217,14 +463,113 @@ pub fn verify_submitter(party: &Party, payload: &[u8], sig: &[u8]) -> bool {
     })
 }
 
+/// Whether the verifier's account key signed `keccak256(payload)` as a kind-2 credential
+/// ([DF-13], [DF-21]). Check membership against the board's configuration separately.
+pub fn verify_attestation(verifier: Address, payload: &[u8], signature: &[u8]) -> bool {
+    recover(keccak256(payload), signature) == Some(verifier)
+}
+
+fn has_party_signature(parties: &[Party], leaf: B256, entry: &BoardEntry) -> bool {
+    match (&entry.submitter_signature, leaf.is_zero()) {
+        (None, own) => own,
+        (Some(sig), false) => parties
+            .iter()
+            .find(|p| p.leaf == leaf)
+            .is_some_and(|p| verify_submitter(p, &entry.payload, sig)),
+        (Some(_), true) => false,
+    }
+}
+
+/// The configuration's strategy for objects that remain inline on a board (BA-11).
+pub fn inline_strategy(storage_strategy: u8) -> u8 {
+    if storage_strategy == 2 { 2 } else { 1 }
+}
+
+impl CipherTally {
+    /// Decodes a logged tally for board events and storage replay. Older reference-only entries
+    /// remain readable, with empty inline data. The second value is the validated count,
+    /// which is absent for legacy entries.
+    pub fn decode_logged(bytes: &[u8]) -> alloy_sol_types::Result<(Self, Option<u32>)> {
+        // A decode alone can ignore trailing ABI words. Match the original encoding to
+        // recognize exactly the old layout, even if it can also be parsed as the new one.
+        if let Ok(legacy) = sol_types::LegacyCipherTally::abi_decode_validate(bytes)
+            && legacy.abi_encode() == bytes
+        {
+            return Ok((
+                Self {
+                    countedCount: legacy.countedCount,
+                    countedListHash: legacy.countedListHash,
+                    countedList: legacy.countedList,
+                    cipherTally: legacy.cipherTally,
+                    ..Self::default()
+                },
+                None,
+            ));
+        }
+        let tally = Self::abi_decode_validate(bytes)?;
+        let count = tally
+            .checked_count()
+            .filter(|_| tally.has_valid_cipher_tally());
+        Ok((tally, count))
+    }
+
+    /// Returns the length of the canonical list if the count and both commitments to that list
+    /// agree ([TD-05], [DF-05]). The board separately checks which indices it counted.
+    pub fn checked_count(&self) -> Option<u32> {
+        let count = u32::try_from(self.countedIndices.len()).ok()?;
+        (count == self.countedCount
+            && self.countedIndices.windows(2).all(|pair| pair[0] < pair[1])
+            && matches!(self.countedList.strategy, 1 | 2)
+            && self.countedListHash == self.countedList.hash
+            && self
+                .countedList
+                .matches_board_payload(&self.countedIndices.abi_encode()))
+        .then_some(count)
+    }
+
+    /// Checks the cipher tally's inline bytes or off-chain reference ([DF-05]).
+    pub fn has_valid_cipher_tally(&self) -> bool {
+        self.cipherTally
+            .matches_board_payload(&self.cipherTallyBytes)
+    }
+}
+
+impl PartialDecryption {
+    /// Checks the partial's inline bytes or off-chain reference ([DF-05]).
+    pub fn has_valid_data(&self) -> bool {
+        self.data.matches_board_payload(&self.payload)
+    }
+}
+
 /// Checks a served board log from its first entry ([DF-14]): consecutive `seq` from 0, each
 /// `prev_hash` the previous `entry_hash` (zero first), each `entry_hash` the hash of its fields,
-/// each operator signature recovering to `operator`, entry 0 a configuration, and each DKG
-/// message's submitter signature valid for the party-list leaf it names ([DF-13]).
+/// each operator signature recovering to `operator`, entry 0 a configuration, and valid DKG,
+/// ballot, attestation and partial submitter signatures ([DF-13], [BS-04], [DF-20], [DF-21]).
+/// Ballot proofs are checked against the configuration's eligibility root ([BS-03]).
+/// The counted list, inline cipher tally, inline partials and result are checked against their hashes.
 ///
-/// Only the kinds of this slice (configuration, DKG message, transition) are accepted; the others
-/// get their rules with #38.
+/// The first ballot supplies the board ID. Use [`verify_log_for_board`] to verify against an
+/// independently known board ID. DKG messages, attestations and partials must name the
+/// same session, which is bound to the board ID when one is known.
 pub fn verify_log(entries: &[BoardEntry], operator: Address) -> Result<(), LogError> {
+    verify_log_inner(entries, operator, None)
+}
+
+/// Like [`verify_log`], with the ballot signature domain and the DKG, attestation and
+/// partial session fixed to the expected `board_id` ([DF-13], [DF-14]).
+pub fn verify_log_for_board(
+    entries: &[BoardEntry],
+    operator: Address,
+    board_id: Address,
+) -> Result<(), LogError> {
+    verify_log_inner(entries, operator, Some(board_id))
+}
+
+fn verify_log_inner(
+    entries: &[BoardEntry],
+    operator: Address,
+    mut board_id: Option<Address>,
+) -> Result<(), LogError> {
     let Some(first) = entries.first() else {
         return Err(LogError::NoConfiguration);
     };
@@ -233,6 +578,10 @@ pub fn verify_log(entries: &[BoardEntry], operator: Address) -> Result<(), LogEr
     }
     let mut prev = B256::ZERO;
     let mut parties: Vec<Party> = Vec::new();
+    let mut verifiers = Vec::new();
+    let mut root = B256::ZERO;
+    let mut storage_strategy = 0;
+    let mut expected_session = board_id.map(|id| session_id(U256::ZERO, id));
     for (i, e) in entries.iter().enumerate() {
         let seq = i as u64;
         if e.seq != seq || e.prev_hash != prev {
@@ -248,29 +597,119 @@ pub fn verify_log(entries: &[BoardEntry], operator: Address) -> Result<(), LogEr
         let submitter = LogError::SubmitterSignature { seq };
         match BoardEntryKind::try_from(e.kind) {
             Ok(BoardEntryKind::Configuration) if seq == 0 => {
-                parties = Configuration::abi_decode(&e.payload)
-                    .map_err(|_| payload)?
-                    .parties;
+                let configuration = Configuration::abi_decode(&e.payload).map_err(|_| payload)?;
+                root = configuration.eligibility.root;
+                storage_strategy = configuration.config.storageStrategy;
+                parties = configuration.parties;
+                verifiers = configuration.config.verifierPolicy.verifiers;
+                if e.submitter_signature.is_some() {
+                    return Err(submitter);
+                }
+            }
+            Ok(BoardEntryKind::Ballot) => {
+                let ballot = Ballot::abi_decode_validate(&e.payload).map_err(|_| payload)?;
+                if board_id.is_none() {
+                    let session = session_id(U256::ZERO, ballot.boardId);
+                    if *expected_session.get_or_insert(session) != session {
+                        return Err(payload);
+                    }
+                }
+                if ballot.boardId != *board_id.get_or_insert(ballot.boardId)
+                    || ballot.leaf.is_zero()
+                    || parties.iter().any(|party| party.leaf == ballot.leaf)
+                    || !ballot.has_valid_proof(root)
+                    || ballot.data.strategy != inline_strategy(storage_strategy)
+                    || ballot.payloadHash != ballot.data.hash
+                    || !ballot.data.matches_board_payload(&ballot.payload)
+                {
+                    return Err(payload);
+                }
+                if !e
+                    .submitter_signature
+                    .as_ref()
+                    .is_some_and(|sig| ballot.has_valid_signature(sig))
+                {
+                    return Err(submitter);
+                }
+            }
+            Ok(BoardEntryKind::BallotVerification) => {
+                let batch =
+                    BallotVerification::abi_decode_validate(&e.payload).map_err(|_| payload)?;
+                if batch.indices.len() != batch.statuses.len()
+                    || batch.indices.len() != batch.witnesses.len()
+                {
+                    return Err(payload);
+                }
                 if e.submitter_signature.is_some() {
                     return Err(submitter);
                 }
             }
             Ok(BoardEntryKind::DkgMessage) => {
                 let m = DkgMessage::abi_decode(&e.payload).map_err(|_| payload)?;
-                let valid = match (&e.submitter_signature, m.leaf.is_zero()) {
-                    (None, own) => own,
-                    (Some(sig), false) => parties
-                        .iter()
-                        .find(|p| p.leaf == m.leaf)
-                        .is_some_and(|p| verify_submitter(p, &e.payload, sig)),
-                    (Some(_), true) => false,
-                };
-                if !valid {
+                if m.sessionId != *expected_session.get_or_insert(m.sessionId) {
+                    return Err(payload);
+                }
+                if !has_party_signature(&parties, m.leaf, e) {
+                    return Err(submitter);
+                }
+            }
+            Ok(BoardEntryKind::CipherTally) => {
+                let (tally, checked_count) =
+                    CipherTally::decode_logged(&e.payload).map_err(|_| payload)?;
+                if checked_count.is_none()
+                    || tally.cipherTally.strategy != storage_strategy
+                    || tally.countedList.strategy != inline_strategy(storage_strategy)
+                {
+                    return Err(payload);
+                }
+                if e.submitter_signature.is_some() {
+                    return Err(submitter);
+                }
+            }
+            Ok(BoardEntryKind::TallyAttestation) => {
+                let a = Attestation::abi_decode_validate(&e.payload).map_err(|_| payload)?;
+                if AttestationSubject::try_from(a.subject).is_err()
+                    || a.sessionId != *expected_session.get_or_insert(a.sessionId)
+                {
+                    return Err(payload);
+                }
+                if a.verifier == operator
+                    || !verifiers.contains(&a.verifier)
+                    || !e
+                        .submitter_signature
+                        .as_ref()
+                        .is_some_and(|sig| verify_attestation(a.verifier, &e.payload, sig))
+                {
+                    return Err(submitter);
+                }
+            }
+            Ok(BoardEntryKind::PartialDecryption) => {
+                let p = PartialDecryption::abi_decode_validate(&e.payload).map_err(|_| payload)?;
+                if p.sessionId != *expected_session.get_or_insert(p.sessionId)
+                    || p.data.strategy != storage_strategy
+                    || !p.has_valid_data()
+                {
+                    return Err(payload);
+                }
+                if !has_party_signature(&parties, p.leaf, e) {
+                    return Err(submitter);
+                }
+            }
+            Ok(BoardEntryKind::Result) => {
+                let result =
+                    ElectionResult::abi_decode_validate(&e.payload).map_err(|_| payload)?;
+                if result.resultHash != keccak256(&result.result) {
+                    return Err(payload);
+                }
+                if e.submitter_signature.is_some() {
                     return Err(submitter);
                 }
             }
             Ok(BoardEntryKind::Transition) => {
-                Transition::abi_decode(&e.payload).map_err(|_| payload)?;
+                let t = Transition::abi_decode(&e.payload).map_err(|_| payload)?;
+                if t.action == u8::from(TransitionAction::PartialVerification) {
+                    PartialVerification::abi_decode_validate(&t.data).map_err(|_| payload)?;
+                }
                 if e.submitter_signature.is_some() {
                     return Err(submitter);
                 }
@@ -346,6 +785,23 @@ mod tests {
             payload,
             &raw
         ));
+    }
+
+    /// [TD-05] A legacy entry's count remains visible for inspection but is unvalidated.
+    #[test]
+    fn decode_logged_keeps_legacy_tallies_readable() {
+        let legacy = sol_types::LegacyCipherTally {
+            countedCount: 2,
+            countedListHash: B256::repeat_byte(1),
+            countedList: Default::default(),
+            cipherTally: Default::default(),
+        };
+        let (tally, checked_count) = CipherTally::decode_logged(&legacy.abi_encode()).unwrap();
+        assert_eq!(tally.countedCount, 2);
+        assert_eq!(tally.countedListHash, legacy.countedListHash);
+        assert!(tally.countedIndices.is_empty());
+        assert!(tally.cipherTallyBytes.is_empty());
+        assert_eq!(checked_count, None);
     }
 
     /// [DF-14] A configuration and Core's own entries verify; another operator, a changed byte or a

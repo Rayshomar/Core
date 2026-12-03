@@ -18,14 +18,16 @@
 //! - **Stopped:** a ballot is pending while its status is `on_chain` (on the board, no final
 //!   status yet, `db/Design.md` §4.8). With none, the attempt moves to `finishing` and the
 //!   [`TallyHook`] runs; with one still pending after `end_at` + `verification_window_secs`, it
-//!   fails with `verification_timeout` ([BS-19], ADR-0067).
-//! - **Finishing**, from the mirrored `tally`, `tally_attestation`, `partial_decryption` and
-//!   `result` rows, each counted by its `created_at`:
-//!   - `postTally` is the tally row's `computed_at`, until the board records the post (#38, #42);
-//!     no tally row, no deadline;
+//!   fails with `verification_timeout` ([BS-19], [BS-24], ADR-0067).
+//! - **Finishing** uses the signed log's accepted entries in append order for `DbBoard`. Other
+//!   boards use the mirrored tally, attestation and partial-decryption timestamps:
+//!   - the tally row's `computed_at` records the board's `postTally` time. Until then the
+//!     attestation deadline is unset;
 //!   - fewer than *q* tally attestations of the posted cipher-tally hash by `postTally` +
-//!     `attestation_window_secs`: `attestation_timeout`;
-//!   - the decryption window opens at the *q*-th of them; fewer than *t* partials by its opening
+//!     `attestation_window_secs`, or fewer than `min_counted` counted ballots (**Proposed**):
+//!     `attestation_timeout`;
+//!   - with a large enough tally, the decryption window opens at the *q*-th attestation.
+//!     Fewer than *t* partials by its opening
 //!     + `decryption_window_secs`: `threshold_not_reached`;
 //!   - *t* or more, but no result hash with *q* result attestations by the decryption window's
 //!     end + `result_window_secs`: `invalid_partials` ([SM-23], BA-23, ADR-0067). With *q* of
@@ -37,28 +39,21 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use protocol::ids::AttemptId;
 use sqlx::PgPool;
 use tokio::sync::watch;
 use uuid::Uuid;
 
+use crate::bulletin::DbBoard;
+pub use crate::bulletin::{
+    ATTESTATION_TIMEOUT, INVALID_PARTIALS, THRESHOLD_NOT_REACHED, VERIFICATION_TIMEOUT,
+};
+pub use crate::clock::{Clock, system_clock};
 use crate::elections::transitions::{Actor, Edge, Lifecycle};
 use crate::error::ApiError;
 use crate::secrets::BoxFuture;
-
-/// The current time, Unix seconds.
-pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
-
-/// The system clock.
-pub fn system_clock() -> Clock {
-    Arc::new(|| {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs() as i64)
-    })
-}
 
 /// What runs once an attempt has entered `finishing`: the tally (#42).
 pub trait TallyHook: Send + Sync + fmt::Debug {
@@ -76,15 +71,6 @@ impl TallyHook for NoTally {
     }
 }
 
-/// `verification_timeout` ([BS-19], ADR-0067).
-pub const VERIFICATION_TIMEOUT: &str = "verification_timeout";
-/// `attestation_timeout` (BA-16).
-pub const ATTESTATION_TIMEOUT: &str = "attestation_timeout";
-/// Fewer than *t* partials at the decryption deadline (BA-23).
-pub const THRESHOLD_NOT_REACHED: &str = "threshold_not_reached";
-/// *t* or more partials but no attested result at the result deadline ([SM-23], BA-23, ADR-0067).
-pub const INVALID_PARTIALS: &str = "invalid_partials";
-
 /// The Scheduler worker.
 pub struct Scheduler {
     db: PgPool,
@@ -100,10 +86,12 @@ pub struct Scheduler {
 struct Due {
     id: Uuid,
     state: String,
+    has_db_board: bool,
     start_at: i64,
     end_at: i64,
     threshold: i16,
     attestations_required: i16,
+    min_counted: i32,
     verification_window_secs: i32,
     attestation_window_secs: i32,
     decryption_window_secs: i32,
@@ -151,9 +139,12 @@ impl Scheduler {
         let now = (self.clock)();
         let due: Vec<Due> = sqlx::query_as(
             "SELECT a.id, a.state::text AS state,
+                    EXISTS (SELECT 1 FROM board_entry b
+                             WHERE b.attempt_id = a.id AND b.seq = 0 AND b.kind = 'configuration')
+                        AS has_db_board,
                     EXTRACT(EPOCH FROM e.start_at)::bigint AS start_at,
                     EXTRACT(EPOCH FROM e.end_at)::bigint AS end_at,
-                    e.threshold, e.attestations_required, e.verification_window_secs,
+                    e.threshold, e.attestations_required, e.min_counted, e.verification_window_secs,
                     e.attestation_window_secs, e.decryption_window_secs, e.result_window_secs
              FROM election e JOIN election_attempt a ON a.id = e.current_attempt_id
              WHERE a.state IN ('ready', 'in_progress', 'stopped', 'finishing') ORDER BY a.id",
@@ -198,19 +189,25 @@ impl Scheduler {
 
     /// The failure reason of a missed Finishing deadline, if any (module docs).
     async fn finishing(&self, d: &Due, now: i64) -> Result<Option<&'static str>, ApiError> {
-        let tally: Option<(Vec<u8>, i64)> = sqlx::query_as(
-            "SELECT cipher_tally_hash, ceil(EXTRACT(EPOCH FROM computed_at))::bigint
+        if d.has_db_board {
+            return Ok(DbBoard::scheduled_tally_failure(&self.db, d.id, now).await?);
+        }
+        let tally: Option<(Vec<u8>, i64, i32)> = sqlx::query_as(
+            "SELECT cipher_tally_hash, ceil(EXTRACT(EPOCH FROM computed_at))::bigint, counted_count
              FROM tally WHERE attempt_id = $1",
         )
         .bind(d.id)
         .fetch_optional(&self.db)
         .await
         .map_err(ApiError::internal)?;
-        let Some((tally_hash, posted)) = tally else {
+        let Some((tally_hash, posted, counted)) = tally else {
             return Ok(None);
         };
 
         let attestation_deadline = posted + i64::from(d.attestation_window_secs);
+        if counted < d.min_counted {
+            return Ok((now > attestation_deadline).then_some(ATTESTATION_TIMEOUT));
+        }
         let opened: Option<i64> = sqlx::query_scalar(
             "SELECT ceil(EXTRACT(EPOCH FROM created_at))::bigint FROM tally_attestation
              WHERE attempt_id = $1 AND subject = 'tally' AND attested_hash = $2

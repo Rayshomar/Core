@@ -153,8 +153,8 @@ When the ballot came through Core-API's bundler endpoint, step 3 already ran bef
 
 **Order and deadline** ([BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap), [BA-16](../adr/Base_Architecture.md#ba-16-deadline-schedule)):
 - Under `last_counts`, Core verifies each leaf's ballots from newest to oldest. Once one is verified, the leaf's older pending ballots are marked `skipped` without verification, each with the newer verified ballot's index as witness.
-- **[BS-19]** Every ballot MUST have a final status within `verification_window_secs` after the end time. 🚧 Scheduler side: Core-API moves a stopped attempt to `Finishing` once no ballot is pending, and fails it with `verification_timeout` when one is still pending after the window ([`workers::scheduler`](../../src/workers/scheduler.rs)); the verifier is #41, the board's rule [BS-24] is #38.
-- **[BS-24]** If a ballot is still `pending` when the verification window ends, the BBSC MUST allow the operator's `fail()` from `Closed` with reason `verification_timeout` ([ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md)).
+- **[BS-19]** Every ballot MUST have a final status within `verification_window_secs` after the end time. 🚧 Core-API moves a stopped attempt to `Finishing` once every status is final. When a ballot is still pending after the window, the scheduler calls `fail(verification_timeout)` on the board ([`workers::scheduler`](../../src/workers/scheduler.rs), [BS-24]). The verifier is #41.
+- **[BS-24]** If a ballot is still `pending` when the verification window ends, the BBSC MUST allow the operator's `fail()` from `Closed` with reason `verification_timeout` ([ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md)). 🚧 `DbBoard` accepts this failure from `Closed` strictly after the deadline if the log still has a pending ballot. The BBSC is #28.
 
 **Re-verification.** Before attesting the tally, every verifier repeats steps 2–3 for every ballot that can affect the counted list, and does not rely on Core's flags ([BA-22](../adr/Base_Architecture.md#ba-22-tally-attestations)). Anyone else can do the same with the CLI.
 
@@ -168,6 +168,9 @@ When the ballot came through Core-API's bundler endpoint, step 3 already ran bef
 - The DB is a cache of the BBSC ([P2](../overview.md#10-design-principles)); the indexer can rebuild it. See [db/Design.md](../../db/Design.md).
 
 ## 7. No-chain mode
+
+> **Status:** 🚧 Partly implemented. [`DbBoard`](../../src/Design.md#7-bulletin-board-abstraction) checks voter role, party-list exclusion, Merkle proof, signature, voting window, cap and the `single` policy before appending. It appends write-once verification batches. The intake endpoint, ciphertext proof check and size limit are #41. `last_counts` is #61.
+
 For development and tests only ([BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)).
 - The voter's client sends `ct` with an SSK signature over `keccak256(abi.encode(bytes metadata, bytes32 payload_hash))` ([ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md); untagged by exception, [data formats §3](data-formats.md#3-hashing-and-domain-separation), [DF-20]) and their Merkle proof to Core-API.
 - Core-API performs the SAC + BBSC checks itself, verifies the proof, and appends an entry to the DB board ([data formats §6](data-formats.md#6-no-chain-board-entries)).
