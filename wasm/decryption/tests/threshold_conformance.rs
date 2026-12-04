@@ -3,13 +3,16 @@
 #[path = "../../dkg/tests/common/mod.rs"]
 mod common;
 
-use std::sync::OnceLock;
+use std::cell::RefCell;
+use std::sync::{Arc, OnceLock};
 
 use alloy_primitives::keccak256;
 use common::{BOARD, session, sign};
 use decryption::insecure_dev::{Error, Partial, Tally, combine, partial_decrypt, verify_partial};
 use dkg::insecure_dev::{InsecureDev, Output, check_public_outputs, dkg_finalize};
-use dkg::{Backend, Message, Round, State, dkg_init, dkg_round};
+use dkg::{
+    ArtifactRef, Backend, Message, Round, State, dkg_init, dkg_round, dkg_round_with_publisher,
+};
 use k256::ecdsa::SigningKey;
 use protocol::board::BROADCAST;
 use protocol::encoding::{B256, U256};
@@ -36,6 +39,10 @@ struct Ceremony {
     session: B256,
     threshold: u8,
     context: ElectionContext,
+    saved_state: Vec<u8>,
+    evk_artifact: Arc<[u8]>,
+    evk_reference: ArtifactRef,
+    broadcast_len: usize,
 }
 
 fn addressed_to(messages: &[Message], party: u16) -> Vec<Message> {
@@ -67,6 +74,12 @@ fn ceremony() -> &'static Ceremony {
         let mut replay: State = serde_json::from_slice(&stored).unwrap();
         let mut done = [false; 3];
         let mut replay_done = false;
+        let uploaded = RefCell::new(None::<Arc<[u8]>>);
+        const EVK_URI: &str = "ipfs://bafkreiffuws2ljnfuws2ljnfuws2ljnfuws2ljnfuws2ljnfuws2ljnfuu";
+        let publish = |bytes: &[u8]| {
+            *uploaded.borrow_mut() = Some(Arc::from(bytes));
+            Ok(EVK_URI.to_string())
+        };
         for _ in 0..backend.rounds() {
             let mut outgoing = Vec::new();
             if !replay_done {
@@ -84,7 +97,18 @@ fn ceremony() -> &'static Ceremony {
                 }
                 let party = u16::try_from(i + 1).unwrap();
                 let inbox = addressed_to(&incoming, party);
-                match dkg_round(state, &backend, &inbox, &|digest| sign(key, digest)).unwrap() {
+                let result = if i == 2 && state.current_round() == Some(0) {
+                    dkg_round_with_publisher(
+                        state,
+                        &backend,
+                        &inbox,
+                        &|digest| sign(key, digest),
+                        &publish,
+                    )
+                } else {
+                    dkg_round(state, &backend, &inbox, &|digest| sign(key, digest))
+                };
+                match result.unwrap() {
                     Round::Continue(messages) => outgoing.extend(messages),
                     Round::Done => done[i] = true,
                 }
@@ -96,10 +120,26 @@ fn ceremony() -> &'static Ceremony {
             incoming = outgoing;
         }
         assert!(done.into_iter().all(|done| done), "ceremony did not finish");
-        let replayed_hash = dkg_finalize(replay, PASSPHRASE).unwrap().transcript_hash;
+        let evk_artifact = uploaded.into_inner().unwrap();
+        let evk_reference = ArtifactRef {
+            hash: keccak256(&evk_artifact),
+            size: evk_artifact.len() as u64,
+            uri: EVK_URI.to_string(),
+        };
+        let fetch = |reference: &ArtifactRef| {
+            assert_eq!(reference.hash, evk_reference.hash);
+            assert_eq!(reference.uri, evk_reference.uri);
+            Ok(Arc::clone(&evk_artifact))
+        };
+        let broadcast_len = states[2].received().last().unwrap().payload.len();
+        let saved_state = serde_json::to_vec(&states[0]).unwrap();
+        let replayed_hash = backend
+            .finalize(replay, PASSPHRASE, &fetch)
+            .unwrap()
+            .transcript_hash;
         let outputs: Vec<_> = states
             .into_iter()
-            .map(|state| dkg_finalize(state, PASSPHRASE).unwrap())
+            .map(|state| backend.finalize(state, PASSPHRASE, &fetch).unwrap())
             .collect();
         let [ek_hash, evk_hash, crs_hash] = hashes(&outputs[2]);
         Ceremony {
@@ -108,6 +148,10 @@ fn ceremony() -> &'static Ceremony {
             keys,
             session: params.session_id,
             threshold: params.t,
+            saved_state,
+            evk_artifact,
+            evk_reference,
+            broadcast_len,
             context: ElectionContext {
                 chain_id: U256::ZERO,
                 bbsc_address: BOARD,
@@ -124,6 +168,24 @@ fn ceremony() -> &'static Ceremony {
             },
         }
     })
+}
+
+/// [DF-05] [KG-13] Even with calldata election storage, the signed dealer broadcast
+/// commits only to an off-chain EvK reference; altered fetched bytes fail finalization.
+#[test]
+fn calldata_ceremony_fetches_and_authenticates_offchain_evk() {
+    let ceremony = ceremony();
+    assert!(ceremony.evk_reference.uri.starts_with("ipfs://"));
+    assert!(ceremony.broadcast_len < ceremony.evk_artifact.len());
+    assert!(ceremony.evk_reference.matches(&ceremony.evk_artifact));
+    let state: State = serde_json::from_slice(&ceremony.saved_state).unwrap();
+    let mut altered = ceremony.evk_artifact.to_vec();
+    altered[0] ^= 1;
+    let bad = Arc::<[u8]>::from(altered);
+    assert!(matches!(
+        dkg_finalize(state, PASSPHRASE, &|_| Ok(Arc::clone(&bad))),
+        Err(dkg::Error::PublicOutputMismatch("EvK"))
+    ));
 }
 
 /// [KG-09] [KG-13] [KG-14] [DF-09] Explicit native opt-in enables a complete ceremony.
@@ -340,9 +402,23 @@ fn excessive_tally_entries_are_rejected_before_signing() {
         report_invalid: false,
     };
     let signer = |_: B256| -> Vec<u8> { panic!("oversized tally reached signer") };
-    assert!(matches!(partial_decrypt(&ceremony.outputs[0].sealed_dsk, PASSPHRASE, tally, &signer), Err(Error::InvalidTally)));
-    let valid = Tally { entries: &ciphertexts().entries, ..tally };
+    assert!(matches!(
+        partial_decrypt(&ceremony.outputs[0].sealed_dsk, PASSPHRASE, tally, &signer),
+        Err(Error::InvalidTally)
+    ));
+    let valid = Tally {
+        entries: &ciphertexts().entries,
+        ..tally
+    };
     let partials = signed_partials(ceremony, valid);
-    assert!(!verify_partial(&public.verification_keys[0], 1, tally, &partials[0]));
-    assert!(matches!(combine(public, ceremony.threshold, tally, &partials[..2]), Err(Error::InvalidTally)));
+    assert!(!verify_partial(
+        &public.verification_keys[0],
+        1,
+        tally,
+        &partials[0]
+    ));
+    assert!(matches!(
+        combine(public, ceremony.threshold, tally, &partials[..2]),
+        Err(Error::InvalidTally)
+    ));
 }

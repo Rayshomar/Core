@@ -1,6 +1,6 @@
 //! Pending storage conformance for data formats §7 and ADR-0066 point 5.
 
-use protocol::sealed_secret::{Error, KdfParams, Kind, SealedSecret, MAX_CIPHERTEXT_LEN};
+use protocol::sealed_secret::{Error, KdfParams, Kind, MAX_CIPHERTEXT_LEN, SealedSecret};
 
 const SHARE: &[u8] = b"example share bytes used only for this test";
 const PASSPHRASE: &[u8] = b"correct sample passphrase";
@@ -61,6 +61,9 @@ fn envelope_rejects_tampering_and_malformed_input() {
 fn envelope_rejects_oversized_body_before_unlock() {
     let mut sealed = SealedSecret::seal(KIND, KDF, PASSPHRASE, SHARE).unwrap();
     sealed.ciphertext.resize(MAX_CIPHERTEXT_LEN + 1, 0);
-    assert_eq!(SealedSecret::from_bytes(&sealed.to_bytes()).err(), Some(Error::TooLarge));
+    assert_eq!(
+        SealedSecret::from_bytes(&sealed.to_bytes()).err(),
+        Some(Error::TooLarge)
+    );
     assert_eq!(sealed.open(KIND, PASSPHRASE).err(), Some(Error::TooLarge));
 }

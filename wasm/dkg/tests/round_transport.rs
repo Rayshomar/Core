@@ -4,7 +4,10 @@ mod common;
 
 use alloy_primitives::keccak256;
 use common::{session, sign};
-use dkg::{Backend, Error, Message, Outgoing, Params, Received, Round, State, MAX_ROUND_ZERO_BOARD_BYTES, MAX_ROUND_ZERO_PAYLOAD_BYTES, dkg_init, dkg_round};
+use dkg::{
+    Backend, BackendAdvance, Error, MAX_ROUND_ZERO_BOARD_BYTES, MAX_ROUND_ZERO_PAYLOAD_BYTES,
+    Message, Outgoing, Params, Received, Round, State, dkg_init, dkg_round,
+};
 use protocol::board::{BROADCAST, DkgMessage};
 use protocol::encoding::BlobRef;
 use zeroize::Zeroizing;
@@ -57,6 +60,21 @@ impl Backend for TwoRounds {
             _ => Err(Error::Backend),
         }
     }
+
+    fn advance_with_snapshot(
+        &self,
+        state: &State,
+        inbox: &[Received<'_>],
+        _publish: &dyn Fn(&[u8]) -> Result<String, Error>,
+    ) -> Result<BackendAdvance, Error> {
+        let outgoing = self.advance(state, inbox)?;
+        let mut snapshot = state.backend_snapshot().to_vec();
+        snapshot.push(state.current_round().unwrap() as u8);
+        Ok(BackendAdvance {
+            outgoing,
+            snapshot: Zeroizing::new(snapshot),
+        })
+    }
 }
 
 fn from_board(params: &Params, message: &Message) -> Message {
@@ -74,7 +92,7 @@ fn from_board(params: &Params, message: &Message) -> Message {
         },
         payload: payload.into(),
     };
-    Message::from_board(params, &entry, &entry.payload).unwrap()
+    Message::from_board(params, &TwoRounds, &entry, &entry.payload).unwrap()
 }
 
 /// [DF-05] [KG-09] A matching BlobRef does not waive the round-zero size bound.
@@ -89,13 +107,28 @@ fn oversized_round_zero_is_rejected_before_decode_or_signature_work() {
         round: 0,
         leaf: params.parties[0].leaf,
         to: BROADCAST,
-        data: BlobRef { hash: keccak256(&bytes), size: bytes.len() as u64, strategy: 1, uri: String::new() },
+        data: BlobRef {
+            hash: keccak256(&bytes),
+            size: bytes.len() as u64,
+            strategy: 1,
+            uri: String::new(),
+        },
         payload: bytes.clone().into(),
     };
-    assert!(matches!(Message::from_board(&params, &entry, &bytes), Err(Error::TooLarge)));
-    let mut message = dkg_init(&params, &backend, 2, &|digest| sign(&keys[1], digest)).unwrap().1;
+    assert!(matches!(
+        Message::from_board(&params, &backend, &entry, &bytes),
+        Err(Error::TooLarge)
+    ));
+    let mut message = dkg_init(&params, &backend, 2, &|digest| sign(&keys[1], digest))
+        .unwrap()
+        .1;
     message.payload.resize(MAX_ROUND_ZERO_PAYLOAD_BYTES + 1, 0);
-    assert!(matches!(dkg_round(&mut state, &backend, &[message], &|digest| sign(&keys[0], digest)), Err(Error::TooLarge)));
+    assert!(matches!(
+        dkg_round(&mut state, &backend, &[message], &|digest| sign(
+            &keys[0], digest
+        )),
+        Err(Error::TooLarge)
+    ));
     assert_eq!(state.current_round(), Some(0));
 }
 
@@ -131,6 +164,7 @@ fn private_round_resumes_from_a_saved_board_ceremony() {
     let outgoing: Vec<_> = outgoing.iter().map(|m| from_board(&params, m)).collect();
     let snapshot = serde_json::to_vec(&states[0]).unwrap();
     let mut recipient: State = serde_json::from_slice(&snapshot).unwrap();
+    assert_eq!(recipient.backend_snapshot(), &[0]);
     let sign_recipient = |digest| sign(&keys[0], digest);
 
     let public = outgoing
@@ -158,6 +192,7 @@ fn private_round_resumes_from_a_saved_board_ceremony() {
         dkg_round(&mut recipient, &backend, &outgoing, &sign_recipient).unwrap(),
         Round::Done
     ));
+    assert_eq!(recipient.backend_snapshot(), &[0, 1]);
 
     assert!(matches!(
         dkg_round(&mut states[1], &backend, &outgoing, &|digest| sign(
