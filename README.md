@@ -37,6 +37,8 @@ scripts/     repository tooling (requirement-ID check)
 research/    standalone experiments outside the workspace (tally-determinism: FEAS-03 harness)
 ```
 
+The [ERC-4337 feasibility harness](research/erc4337/README.md) is a separate Foundry project for FEAS-05.
+
 ## Quick start (development)
 
 Requirements:
