@@ -4,7 +4,7 @@ mod common;
 
 use alloy_primitives::keccak256;
 use common::{session, sign};
-use dkg::{Backend, Error, Message, Outgoing, Params, Received, Round, State, dkg_init, dkg_round};
+use dkg::{Backend, Error, Message, Outgoing, Params, Received, Round, State, MAX_ROUND_ZERO_BOARD_BYTES, MAX_ROUND_ZERO_PAYLOAD_BYTES, dkg_init, dkg_round};
 use protocol::board::{BROADCAST, DkgMessage};
 use protocol::encoding::BlobRef;
 use zeroize::Zeroizing;
@@ -75,6 +75,28 @@ fn from_board(params: &Params, message: &Message) -> Message {
         payload: payload.into(),
     };
     Message::from_board(params, &entry, &entry.payload).unwrap()
+}
+
+/// [DF-05] [KG-09] A matching BlobRef does not waive the round-zero size bound.
+#[test]
+fn oversized_round_zero_is_rejected_before_decode_or_signature_work() {
+    let backend = TwoRounds;
+    let (params, keys) = session(backend.backend_id());
+    let (mut state, _) = dkg_init(&params, &backend, 1, &|digest| sign(&keys[0], digest)).unwrap();
+    let bytes = vec![0; MAX_ROUND_ZERO_BOARD_BYTES + 1];
+    let entry = DkgMessage {
+        sessionId: params.session_id,
+        round: 0,
+        leaf: params.parties[0].leaf,
+        to: BROADCAST,
+        data: BlobRef { hash: keccak256(&bytes), size: bytes.len() as u64, strategy: 1, uri: String::new() },
+        payload: bytes.clone().into(),
+    };
+    assert!(matches!(Message::from_board(&params, &entry, &bytes), Err(Error::TooLarge)));
+    let mut message = dkg_init(&params, &backend, 2, &|digest| sign(&keys[1], digest)).unwrap().1;
+    message.payload.resize(MAX_ROUND_ZERO_PAYLOAD_BYTES + 1, 0);
+    assert!(matches!(dkg_round(&mut state, &backend, &[message], &|digest| sign(&keys[0], digest)), Err(Error::TooLarge)));
+    assert_eq!(state.current_round(), Some(0));
 }
 
 /// [KG-09] [KG-19] [DF-08] Round 1 survives a restart and uses the authenticated

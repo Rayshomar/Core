@@ -24,6 +24,11 @@ use tfhe::{CompactCiphertextList, FheUint8, FheUint16, with_server_key_as_contex
 const PASSPHRASE: &[u8] = b"local threshold conformance only";
 const RESULT: [u8; 2] = [3, 1];
 
+fn approved_shape() -> &'static BallotShape {
+    static SHAPE: OnceLock<BallotShape> = OnceLock::new();
+    SHAPE.get_or_init(|| BallotShape(vec![EntryKind::Bool; RESULT.len()]))
+}
+
 struct Ceremony {
     outputs: Vec<Output>,
     replayed_hash: B256,
@@ -218,6 +223,8 @@ fn verified_distinct_partials_recover_the_same_tally() {
         session: ceremony.session,
         context: &ceremony.context,
         entries: &ciphertexts().entries,
+        shape: approved_shape(),
+        report_invalid: false,
     };
     let partials = signed_partials(ceremony, tally);
     let mut swapped = tally.entries.to_vec();
@@ -279,6 +286,8 @@ fn decryption_refuses_bad_tfhe_entries_before_issuing_a_partial() {
         session: ceremony.session,
         context: &ceremony.context,
         entries: &ciphertexts.entries,
+        shape: approved_shape(),
+        report_invalid: false,
     };
     let first = &ceremony.outputs[0].sealed_dsk;
     let signer = |digest| sign(&ceremony.keys[0], digest);
@@ -313,4 +322,27 @@ fn decryption_refuses_bad_tfhe_entries_before_issuing_a_partial() {
         ),
         Err(Error::Ciphertext(FheError::TooLarge))
     ));
+}
+
+/// [DF-02] [TD-10] A tally with more conformant entries than the approved ballot shape
+/// fails before signing and cannot be verified or combined.
+#[test]
+fn excessive_tally_entries_are_rejected_before_signing() {
+    let ceremony = ceremony();
+    let public = &ceremony.outputs[2].public;
+    let mut entries = ciphertexts().entries.clone();
+    entries.push(entries[0].clone());
+    let tally = Tally {
+        session: ceremony.session,
+        context: &ceremony.context,
+        entries: &entries,
+        shape: approved_shape(),
+        report_invalid: false,
+    };
+    let signer = |_: B256| -> Vec<u8> { panic!("oversized tally reached signer") };
+    assert!(matches!(partial_decrypt(&ceremony.outputs[0].sealed_dsk, PASSPHRASE, tally, &signer), Err(Error::InvalidTally)));
+    let valid = Tally { entries: &ciphertexts().entries, ..tally };
+    let partials = signed_partials(ceremony, valid);
+    assert!(!verify_partial(&public.verification_keys[0], 1, tally, &partials[0]));
+    assert!(matches!(combine(public, ceremony.threshold, tally, &partials[..2]), Err(Error::InvalidTally)));
 }
