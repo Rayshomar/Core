@@ -318,8 +318,10 @@ fn interpolate_key(partials: &[Partial]) -> Zeroizing<[u8; SHARE_LEN]> {
             }
         }
         let weight = field_mul(numerator, field_inverse(denominator));
-        for (output, share) in key.chunks_exact_mut(2).zip(partial.share.chunks_exact(2)) {
-            let term = field_mul(weight, u16::from_be_bytes([share[0], share[1]])).to_be_bytes();
+        let (words, _) = key.as_chunks_mut::<2>();
+        let (share_words, _) = partial.share.as_chunks::<2>();
+        for (output, share) in words.iter_mut().zip(share_words) {
+            let term = field_mul(weight, u16::from_be_bytes(*share)).to_be_bytes();
             output[0] ^= term[0];
             output[1] ^= term[1];
         }

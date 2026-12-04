@@ -32,7 +32,7 @@ Requirements:
 
 ## 3. Hashing and domain separation
 
-> **Status:** 🚧 Partly implemented: every row of the encoding table below except the replacement, the no-chain ballot signature hash ([DF-20]), and `ElectionConfig` with `config_hash`, are in [`protocol::encoding`](../../protocol/src/encoding.rs) (rustdoc: `cargo doc -p protocol`), tested against Foundry vectors. The development tally and partial digests are computed in the [native backend](../../wasm/dkg/src/insecure_dev/decryption.rs). The eligibility leaves are in [`protocol::merkle`](../../protocol/src/merkle.rs), tested against OpenZeppelin vectors. Remaining: the replacement hash and the registration statistics (#59), the BBSC side (#26).
+> **Status:** 🚧 Partly implemented: The shared encodings, including the no-chain ballot signature hash ([DF-20]) and `ElectionConfig` with `config_hash`, live in [`protocol::encoding`](../../protocol/src/encoding.rs) and are tested against Foundry vectors. The development tally and partial digests live in the [native backend](../../wasm/dkg/src/insecure_dev/decryption.rs). The eligibility leaves are in [`protocol::merkle`](../../protocol/src/merkle.rs), tested against OpenZeppelin vectors. Remaining: the replacement hash and the registration statistics (#59), the BBSC side (#26).
 
 The hash function is **keccak256** everywhere data is referenced on chain, so contracts can verify it cheaply. Every hashed message starts with a domain tag, except the one listed as an exception:
 

@@ -150,11 +150,12 @@ pub fn dkg_finalize(state: State, passphrase: &[u8]) -> Result<Output, Error> {
         .map(|message| message.signing_hash(params))
         .collect();
     let transcript_hash = transcript_hash(params.session_id, approvals, public);
+    let (commitments, _) = output.commitments.as_chunks::<32>();
     let verification_keys = params
         .parties
         .iter()
         .enumerate()
-        .zip(output.commitments.chunks_exact(32))
+        .zip(commitments)
         .map(|((index, party), commitment)| {
             VerificationKey::abi_encode_params(&(
                 params.session_id,
@@ -260,11 +261,13 @@ fn client_key_aad(session: B256) -> Vec<u8> {
 
 fn shamir_share(key: &[u8; SHARE_LEN], coefficients: &[u8], x: u16) -> Zeroizing<Vec<u8>> {
     let mut share = Zeroizing::new(vec![0; SHARE_LEN]);
-    for (i, output) in share.chunks_exact_mut(2).enumerate() {
+    let (words, _) = share.as_chunks_mut::<2>();
+    let (coefficients, _) = coefficients.as_chunks::<SHARE_LEN>();
+    for (i, output) in words.iter_mut().enumerate() {
         let offset = i * 2;
         let mut value = 0;
         // Horner's rule, starting at the highest degree. Each degree has 16 independent words.
-        for coefficient in coefficients.chunks_exact(SHARE_LEN).rev() {
+        for coefficient in coefficients.iter().rev() {
             value = field_mul(value, x)
                 ^ u16::from_be_bytes([coefficient[offset], coefficient[offset + 1]]);
         }
