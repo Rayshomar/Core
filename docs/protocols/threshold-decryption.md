@@ -10,7 +10,7 @@ Only the **cipher tally** is ever decrypted, never an individual ballot. Before 
 
 ## 1. Interface
 
-> **Status:** 🚧 The native [development backend](../../wasm/decryption/src/insecure_dev.rs) implements all three operations and exercises them in an in-process encrypted tally conformance test ([TD-01], [DF-01], [DF-02]). Core Finishing (#42), the key-holder agent (#44), verifier commands (#45) and production backend evaluation (#68) are separate work.
+> **Status:** 🚧 The [shared decryption interface](../../wasm/decryption/src/lib.rs) exposes backend-neutral tally and partial data. The [development backend](../../wasm/decryption/src/insecure_dev.rs) implements all three operations and exercises them in an in-process encrypted tally conformance test ([TD-01], [TD-10], [DF-01], [DF-02]). Core Finishing (#42), the key-holder agent (#44), verifier commands (#45) and production backend evaluation (#68) are separate work.
 
 | Function | Input | Output | Who runs it |
 |---|---|---|---|

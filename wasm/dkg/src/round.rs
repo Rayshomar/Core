@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::hpke::{self, Ciphertext, SecretKey};
-use crate::{Backend, Error, Message, Outgoing, Params, Received, Round};
+use crate::{Backend, Error, MAX_DKG_SIGNATURE_BYTES, Message, Outgoing, Params, Received, Round};
 
 /// A local ceremony snapshot. Its serialization contains the ephemeral private key and
 /// belongs in the host's authenticated encrypted storage. Only [`Message`]s go on the board.
@@ -20,6 +20,8 @@ pub struct State {
     outgoing: Vec<Message>,
     received: Vec<Message>,
     blame: Vec<Blame>,
+    #[serde(default)]
+    backend_snapshot: Zeroizing<Vec<u8>>,
 }
 
 impl State {
@@ -49,6 +51,11 @@ impl State {
         &self.received
     }
 
+    /// Opaque backend state persisted in the encrypted local snapshot ([KG-09]).
+    pub fn backend_snapshot(&self) -> &[u8] {
+        &self.backend_snapshot
+    }
+
     pub(crate) fn receive<'a>(&self, message: &'a Message) -> Result<Received<'a>, Error> {
         let plaintext = if message.to == BROADCAST {
             None
@@ -65,6 +72,7 @@ impl State {
         round: u16,
         payload: Outgoing,
         sign: &dyn Fn(B256) -> Vec<u8>,
+        limit: usize,
     ) -> Result<Message, Error> {
         let to = payload.recipient();
         let payload = match payload {
@@ -81,6 +89,9 @@ impl State {
                 hpke::seal(&key, &info, &payload)?.into_payload()
             }
         };
+        if payload.len() > limit {
+            return Err(Error::TooLarge);
+        }
         sign_message(&self.params, round, self.party, to, payload, sign)
     }
 
@@ -140,6 +151,7 @@ pub fn dkg_init(
             outgoing: vec![message.clone()],
             received: Vec::new(),
             blame: Vec::new(),
+            backend_snapshot: Zeroizing::new(Vec::new()),
         },
         message,
     ))
@@ -164,6 +176,19 @@ pub fn dkg_round(
     messages: &[Message],
     sign: &dyn Fn(B256) -> Vec<u8>,
 ) -> Result<Round, Error> {
+    dkg_round_with_publisher(state, backend, messages, sign, &|_| Err(Error::Backend))
+}
+
+/// Like [`dkg_round`], with a host-supplied upload operation for public objects that
+/// must stay off chain ([KG-09], [KG-13], [DF-05]). The returned URI enters the signed
+/// broadcast only after the upload succeeds. The host chooses the IPFS implementation.
+pub fn dkg_round_with_publisher(
+    state: &mut State,
+    backend: &dyn Backend,
+    messages: &[Message],
+    sign: &dyn Fn(B256) -> Vec<u8>,
+    publish: &dyn Fn(&[u8]) -> Result<String, Error>,
+) -> Result<Round, Error> {
     if backend.backend_id() != state.params.backend_id || backend.rounds() != state.rounds {
         return Err(Error::Backend);
     }
@@ -176,7 +201,8 @@ pub fn dkg_round(
         .values()
         .map(|message| state.receive(message))
         .collect::<Result<Vec<_>, _>>()?;
-    let outgoing = backend.advance(state, &received)?;
+    let transition = backend.advance_with_snapshot(state, &received, publish)?;
+    let outgoing = transition.outgoing;
     let next = round + 1;
     let done = next == state.rounds;
     let routes = if done {
@@ -194,7 +220,10 @@ pub fn dkg_round(
     state.received.extend(inbox.into_values().cloned());
     let outgoing = outgoing
         .into_iter()
-        .map(|payload| state.signed_outgoing(next, payload, sign))
+        .map(|payload| {
+            let limit = backend.payload_limit(next, payload.recipient(), &state.params);
+            state.signed_outgoing(next, payload, sign, limit)
+        })
         .collect::<Result<Vec<_>, _>>();
     let outgoing = match outgoing {
         Ok(outgoing) => outgoing,
@@ -205,6 +234,7 @@ pub fn dkg_round(
     };
     state.current_round = next;
     state.outgoing.clone_from(&outgoing);
+    state.backend_snapshot = transition.snapshot;
     Ok(if done {
         Round::Done
     } else {
@@ -276,6 +306,11 @@ fn authenticate_inbox<'a>(
     }
     let mut inbox = BTreeMap::new();
     for message in messages {
+        if message.payload.len() > backend.payload_limit(round, message.to, &state.params)
+            || message.signature.len() > MAX_DKG_SIGNATURE_BYTES
+        {
+            return Err(Error::TooLarge);
+        }
         let slot = (message.from, message.to);
         if message.session_id != state.params.session_id
             || message.round != round

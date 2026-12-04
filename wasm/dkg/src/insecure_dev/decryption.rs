@@ -9,7 +9,8 @@ use chacha20poly1305::{Key, KeyInit, XChaCha20Poly1305, XNonce};
 use protocol::board::{BROADCAST, verify_party_digest};
 use protocol::encoding::{B256, Party, session_id};
 use protocol::fhe::{
-    self, ElectionContext, ObjectKind, read_development_client_key, read_tally_entry,
+    self, BallotShape, ElectionContext, ObjectKind, crs_max_bits, read_development_client_key,
+    read_tally_entry,
 };
 use protocol::sealed_secret::{self, Kind, SealedSecret};
 use tfhe::integer::{ClientKey, RadixCiphertext};
@@ -74,12 +75,19 @@ pub struct Tally<'a> {
     pub context: &'a ElectionContext,
     /// Cipher tally entries in result order.
     pub entries: &'a [Vec<u8>],
+    /// Ballot shape approved by the election configuration ([TD-10]).
+    pub shape: &'a BallotShape,
+    /// Whether the approved election includes one invalid-count entry ([TD-10]).
+    pub report_invalid: bool,
 }
 
 impl Tally<'_> {
     fn digest(self) -> Result<B256, Error> {
         let ctx = self.context;
-        if self.session != session_id(ctx.chain_id, ctx.bbsc_address) || self.entries.is_empty() {
+        if self.session != session_id(ctx.chain_id, ctx.bbsc_address)
+            || crs_max_bits(ctx.tfhe_params, self.shape).is_err()
+            || self.entries.len() != self.shape.0.len() + usize::from(self.report_invalid)
+        {
             return Err(Error::InvalidTally);
         }
         let limit = ObjectKind::Ciphertext.size_limit();
@@ -146,6 +154,9 @@ pub fn partial_decrypt(
     sign: &dyn Fn(B256) -> Vec<u8>,
 ) -> Result<Partial, Error> {
     let digest = tally.digest()?;
+    if sealed_dsk.ciphertext.len() != 32 + 2 + SHARE_LEN + TAG_LEN {
+        return Err(Error::InvalidShare);
+    }
     let secret = Zeroizing::new(sealed_dsk.open(Kind::DecryptionShare, passphrase)?);
     let (session, rest) = secret
         .split_first_chunk::<32>()

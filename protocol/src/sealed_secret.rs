@@ -11,12 +11,16 @@ const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 24;
 const TAG_LEN: usize = 16;
 const PREFIX_LEN: usize = HEADER_LEN + SALT_LEN + NONCE_LEN;
+/// Maximum ciphertext body accepted by the version 1 sealed-secret envelope ([DF-09]).
+pub const MAX_CIPHERTEXT_LEN: usize = 1024 * 1024;
 
 /// Failure to encode, decode or authenticate a sealed secret.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     /// Malformed or unsupported header or body.
     Format,
+    /// Ciphertext exceeds the supported envelope size.
+    TooLarge,
     /// Argon2id parameters outside the supported bounds.
     Kdf,
     /// The operating system could not supply randomness.
@@ -29,6 +33,7 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Format => "invalid sealed-secret format",
+            Self::TooLarge => "sealed-secret ciphertext is too large",
             Self::Kdf => "unsupported sealed-secret KDF parameters",
             Self::Randomness => "sealed-secret randomness unavailable",
             Self::Authentication => "sealed-secret authentication failed",
@@ -126,6 +131,9 @@ impl SealedSecret {
         passphrase: &[u8],
         secret: &[u8],
     ) -> Result<Self, Error> {
+        if secret.len() > MAX_CIPHERTEXT_LEN - TAG_LEN {
+            return Err(Error::TooLarge);
+        }
         let mut sealed = Self {
             header: Header {
                 version: VERSION,
@@ -153,6 +161,9 @@ impl SealedSecret {
 
     /// Opens an envelope of the expected kind ([DF-09]).
     pub fn open(&self, expected_kind: Kind, passphrase: &[u8]) -> Result<Vec<u8>, Error> {
+        if self.ciphertext.len() > MAX_CIPHERTEXT_LEN {
+            return Err(Error::TooLarge);
+        }
         if self.header.version != VERSION
             || self.header.kind != expected_kind
             || self.ciphertext.len() < TAG_LEN
@@ -183,6 +194,9 @@ impl SealedSecret {
     /// Parses a stored envelope, checking the header and KDF costs without stretching a passphrase.
     /// Authenticate the result with [`Self::open`] before using it ([DF-09]).
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        if bytes.len() > PREFIX_LEN + MAX_CIPHERTEXT_LEN {
+            return Err(Error::TooLarge);
+        }
         let (header, body) = bytes
             .split_first_chunk::<HEADER_LEN>()
             .ok_or(Error::Format)?;

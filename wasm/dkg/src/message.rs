@@ -3,7 +3,7 @@ use protocol::board::{BROADCAST, DkgMessage, verify_party_digest};
 use protocol::encoding::{B256, DkgApproval, dkg_message_hash};
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Params};
+use crate::{Backend, Error, MAX_DKG_SIGNATURE_BYTES, Params};
 
 type BoardPayload = (sol_data::Bytes, sol_data::Bytes);
 
@@ -73,7 +73,16 @@ impl Message {
 
     /// Reconstructs a message from a board entry and its BlobRef-checked bytes.
     /// Use [`crate::dkg_round`] or [`crate::verify_round_zero`] to authenticate the result.
-    pub fn from_board(params: &Params, entry: &DkgMessage, bytes: &[u8]) -> Result<Self, Error> {
+    pub fn from_board(
+        params: &Params,
+        backend: &dyn Backend,
+        entry: &DkgMessage,
+        bytes: &[u8],
+    ) -> Result<Self, Error> {
+        let payload_limit = backend.payload_limit(entry.round, entry.to, params);
+        if bytes.len() > payload_limit.saturating_add(MAX_DKG_SIGNATURE_BYTES + 192) {
+            return Err(Error::TooLarge);
+        }
         let from = params
             .parties
             .iter()
@@ -85,6 +94,12 @@ impl Message {
         }
         let (payload, signature) =
             BoardPayload::abi_decode_params_validate(bytes).map_err(|_| Error::InvalidPayload)?;
+        if payload.len() > payload_limit {
+            return Err(Error::TooLarge);
+        }
+        if signature.len() > MAX_DKG_SIGNATURE_BYTES {
+            return Err(Error::TooLarge);
+        }
         Ok(Self {
             session_id: entry.sessionId,
             round: entry.round,
@@ -96,6 +111,9 @@ impl Message {
     }
 
     pub(crate) fn verify_signature(&self, params: &Params) -> Result<(), Error> {
+        if self.signature.len() > MAX_DKG_SIGNATURE_BYTES {
+            return Err(Error::TooLarge);
+        }
         let party = params.party(self.from).ok_or(Error::UnexpectedMessage)?;
         if !verify_party_digest(party, self.signing_hash(params), &self.signature) {
             return Err(Error::InvalidSignature);

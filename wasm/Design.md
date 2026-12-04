@@ -112,8 +112,8 @@ Core-API, the CLI and the SAC accept a WebAuthn assertion only with the UP and U
 | Function | Inputs | Output |
 |---|---|---|
 | `dkg_init` | DKG session parameters, own index, backend and SSK signer | `state`, round-0 message (signed approval with ephemeral encryption key) |
-| `dkg_round` | `state`, backend, the round's messages addressed to this party and SSK signer | Updated `state`, outgoing messages or `done` |
-| `dkg_finalize` | Completed `state`, passphrase | `{ sealed_dsk, public_outputs, transcript_hash }` |
+| `dkg_round` / `dkg_round_with_publisher` | `state`, backend, the round's messages, SSK signer, and for a dealer upload a host publisher | Updated `state`, outgoing messages or `done`; the publisher supplies the EvK's IPFS URI before its reference is signed |
+| Backend `finalize` | Completed `state`, passphrase and a host fetcher for referenced public objects | `{ sealed_dsk, public_outputs, transcript_hash }` after checking the fetched EvK's size and hash |
 | `dkg_blame` | `state` | misbehaving parties with evidence |
 | `check_public_outputs` | Local public outputs, published EK, EvK and CRS hashes | Success or the mismatched artifact |
 | `export_backup` | `sealed_dsk`, `unlock_key`, `passphrase` | Backup file in the sealed-secret envelope, bound to `session_id`, party index and `backend_id` ([KG-20](../docs/protocols/key-generation.md#6-storing-dsk-shares)) |
@@ -122,10 +122,10 @@ Core-API, the CLI and the SAC accept a WebAuthn assertion only with the UP and U
 **Agent loop:**
 1. Read parameters from the BBSC through the authority's own RPC endpoint ([BA-10](../docs/adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)). Check that the authority's SPK is in the party list; show all parties' SPK fingerprints ([data formats §3](../docs/protocols/data-formats.md#3-hashing-and-domain-separation)) for the out-of-band comparison and ask the authority to compare all 32 digits ([ADR-0072](../docs/adr/0072-spk-fingerprint-and-webauthn-signature-rules.md)), and, for approval, the election parameters $\mathcal{P}$ decoded from the configuration (ballot type and parameters, window, re-voting policy, ballot cap, deadlines, labels) with the verifier set, *q* and `min_counted` ([BA-21](../docs/adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)).
 2. `dkg_init`, whose round-0 message signs `config_hash` and the approved verifier parameters, then post the message.
-3. Each round: fetch the round's messages, check their on-chain hashes, `dkg_round`, post the outputs.
-4. `dkg_finalize`, store `sealed_dsk`, `check_public_outputs` once Core publishes the key references.
+3. Each round: fetch the round's messages, check their on-chain hashes, advance the backend, then post the outputs. The development dealer uploads the EvK to IPFS before signing its broadcast, including in calldata and storage elections.
+4. Fetch the EvK through the signed reference, finalize the backend, store `sealed_dsk`, and check the published key hashes.
 
-`state` is serializable, so the agent can resume after a restart. Its local snapshot includes the ephemeral private key and is kept in authenticated encrypted storage.
+`state` is serializable, so the agent can resume after a restart. Its local snapshot includes the ephemeral private key and opaque backend state and is kept in authenticated encrypted storage. The shared finalization result and decryption interface keep dealer-specific data behind the selected backend.
 
 **Storage.** `sealed_dsk` is stored in the agent's encrypted keystore (unlocked with a passphrase; the OS keychain later, [ADR-0066](../docs/adr/0066-cryptographic-building-blocks.md)). The authority SHOULD keep a **passphrase-encrypted backup** offline (`export_backup`) and MUST delete it when the attempt ends ([BA-08](../docs/adr/Base_Architecture.md#ba-08-native-key-holder-agent)). Losing both reduces the number of available key holders (security model T8). A stolen backup is protected only by its passphrase (T20).
 
@@ -169,7 +169,7 @@ The web app should show progress. The target proof time, the device class and th
 
 **Purpose.** Let an authority contribute its partial decryption of the cipher tally ([threshold decryption](../docs/protocols/threshold-decryption.md)).
 
-> **Status:** 🚧 The [native development crate](decryption/src/insecure_dev.rs) implements partial creation, public verification and tally recovery. The agent's context and attestation checks are #44, Core Finishing is #42 and the verifier flow is #45. The development proof exposes the key once a threshold of shares is public. See [threshold decryption §1.1](../docs/protocols/threshold-decryption.md#11-development-proof).
+> **Status:** 🚧 The [shared interface](decryption/src/lib.rs) supplies backend-neutral tally and partial types. The [native development crate](decryption/src/insecure_dev.rs) implements partial creation, public verification and tally recovery. The tally shape bounds its entry count before hashing or signing. The agent's context and attestation checks are #44, Core Finishing is #42 and the verifier flow is #45. The development proof exposes the key once a threshold of shares is public. See [threshold decryption §1.1](../docs/protocols/threshold-decryption.md#11-development-proof).
 
 | Function | Inputs | Output |
 |---|---|---|

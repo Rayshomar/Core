@@ -2,21 +2,26 @@
 //! The dealer holds the full client key during generation. The exception to KG-01–KG-05
 //! is specified in key generation §7 and ADR-0066.
 
-use std::sync::Arc;
-
+use crate::{
+    ArtifactRef, Backend, BackendAdvance, Error, Finalized, Message, Outgoing, Params, Received,
+    State,
+};
 use alloy_primitives::keccak256;
 use alloy_sol_types::{SolType, SolValue, sol_data};
 use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{Key, KeyInit, XChaCha20Poly1305, XNonce};
 use protocol::board::BROADCAST;
-use protocol::encoding::B256;
+use protocol::encoding::{B256, BlobRef, valid_ipfs_authority};
 use protocol::fhe::{MAX_BALLOT_BLOCKS, ObjectKind, TfheParams, safe_serialize};
 use protocol::sealed_secret::{KdfParams, Kind, SealedSecret};
+use std::sync::Arc;
 use tfhe::zk::CompactPkeCrs;
 use tfhe::{ClientKey, CompactPublicKey, ServerKey};
 use zeroize::Zeroizing;
 
-use crate::{Backend, Error, Message, Outgoing, Params, Received, State};
+pub use crate::{PublicOutputs, check_public_outputs};
+/// Development backend's finalization result, through the shared interface.
+pub type Output = Finalized;
 
 pub mod decryption;
 
@@ -46,6 +51,24 @@ impl Backend for InsecureDev {
         2
     }
 
+    fn payload_limit(&self, round: u16, recipient: u16, params: &Params) -> usize {
+        match (round, recipient) {
+            (0, BROADCAST) => 32,
+            (DEALER_ROUND, BROADCAST) => {
+                (ObjectKind::Ek.size_limit()
+                    + ObjectKind::Crs.size_limit()
+                    + ObjectKind::ClientKey.size_limit()) as usize
+                    + 2_048
+                    + NONCE_LEN
+                    + TAG_LEN
+                    + 4 * 4
+                    + params.parties.len() * 32
+            }
+            (DEALER_ROUND, _) => 32 + SHARE_LEN + TAG_LEN,
+            _ => 0,
+        }
+    }
+
     fn recipients(&self, round: u16, party: u16, params: &Params) -> Vec<u16> {
         match round {
             0 => vec![BROADCAST],
@@ -60,14 +83,13 @@ impl Backend for InsecureDev {
         let params = state.params();
         match state.current_round() {
             Some(0) => {
-                let tfhe = TfheParams::from_id(&params.tfhe_params)
-                    .map_err(|_| Error::InvalidParameters)?;
+                TfheParams::from_id(&params.tfhe_params).map_err(|_| Error::InvalidParameters)?;
                 let bits = params.crs_max_bits as usize;
                 if !(2..=2 * MAX_BALLOT_BLOCKS).contains(&bits) || !bits.is_multiple_of(2) {
                     return Err(Error::InvalidParameters);
                 }
                 if usize::from(state.party()) == params.parties.len() {
-                    deal(params, tfhe, bits)
+                    Err(Error::Backend)
                 } else {
                     Ok(Vec::new())
                 }
@@ -84,37 +106,54 @@ impl Backend for InsecureDev {
             _ => Err(Error::Backend),
         }
     }
-}
 
-/// Byte encodings of the public DKG outputs.
-pub struct PublicOutputs {
-    /// Encryption key.
-    pub ek: Arc<[u8]>,
-    /// Evaluation key, including casting.
-    pub evk: Arc<[u8]>,
-    /// Public proof parameters.
-    pub crs: Arc<[u8]>,
-    /// A verification key for each party in party-list order.
-    pub verification_keys: Vec<Vec<u8>>,
-    /// A 24-byte XChaCha20-Poly1305 nonce followed by the encrypted TFHE client key and tag.
-    /// Associated data is `abi.encode("rayshomar/insecure-dev/client-key/v1", session_id)`.
-    pub backend_data: Vec<u8>,
-}
+    fn advance_with_snapshot(
+        &self,
+        state: &State,
+        inbox: &[Received<'_>],
+        publish: &dyn Fn(&[u8]) -> Result<String, Error>,
+    ) -> Result<BackendAdvance, Error> {
+        if state.current_round() == Some(0)
+            && usize::from(state.party()) == state.params().parties.len()
+        {
+            let params = state.params();
+            let tfhe =
+                TfheParams::from_id(&params.tfhe_params).map_err(|_| Error::InvalidParameters)?;
+            let bits = params.crs_max_bits as usize;
+            if !(2..=2 * MAX_BALLOT_BLOCKS).contains(&bits) || !bits.is_multiple_of(2) {
+                return Err(Error::InvalidParameters);
+            }
+            let outgoing = deal(params, tfhe, bits, publish)?;
+            Ok(BackendAdvance {
+                outgoing,
+                snapshot: Zeroizing::new(state.backend_snapshot().to_vec()),
+            })
+        } else {
+            Ok(BackendAdvance {
+                outgoing: self.advance(state, inbox)?,
+                snapshot: Zeroizing::new(state.backend_snapshot().to_vec()),
+            })
+        }
+    }
 
-/// Output of finalizing one local DKG state.
-pub struct Output {
-    /// This party's sealed storage share.
-    pub sealed_dsk: SealedSecret,
-    /// Artifacts all parties agree on.
-    pub public: PublicOutputs,
-    /// Hash of the completed public transcript.
-    pub transcript_hash: B256,
+    fn finalize(
+        &self,
+        state: State,
+        passphrase: &[u8],
+        fetch: &dyn Fn(&ArtifactRef) -> Result<Arc<[u8]>, Error>,
+    ) -> Result<Finalized, Error> {
+        dkg_finalize(state, passphrase, fetch)
+    }
 }
 
 /// Finalizes the authenticated dealer round and seals the local share ([KG-09], [DF-09]).
 /// The envelope's plaintext is the 32-byte session ID, the big-endian u16 party index
 /// and the 32-byte share, in that order.
-pub fn dkg_finalize(state: State, passphrase: &[u8]) -> Result<Output, Error> {
+pub fn dkg_finalize(
+    state: State,
+    passphrase: &[u8],
+    fetch: &dyn Fn(&ArtifactRef) -> Result<Arc<[u8]>, Error>,
+) -> Result<Output, Error> {
     let params = state.params();
     if params.backend_id != ID {
         return Err(Error::Backend);
@@ -129,7 +168,17 @@ pub fn dkg_finalize(state: State, passphrase: &[u8]) -> Result<Output, Error> {
     let [private, public] = last_round else {
         return Err(Error::MissingMessages);
     };
+    let backend = InsecureDev;
+    if private.payload.len() > backend.payload_limit(DEALER_ROUND, state.party(), params)
+        || public.payload.len() > backend.payload_limit(DEALER_ROUND, BROADCAST, params)
+    {
+        return Err(Error::TooLarge);
+    }
     let output = DealerPayload::parse(&public.payload, params.parties.len())?;
+    let evk = fetch(&output.evk)?;
+    if !output.evk.matches(&evk) || !valid_cid_reference(&output.evk.uri) {
+        return Err(Error::PublicOutputMismatch("EvK"));
+    }
     let private = state.receive(private)?;
     let party = state.party();
     output.check_share(params.session_id, party, private.payload())?;
@@ -166,12 +215,12 @@ pub fn dkg_finalize(state: State, passphrase: &[u8]) -> Result<Output, Error> {
             ))
         })
         .collect();
-    Ok(Output {
+    Ok(Finalized {
         sealed_dsk,
         transcript_hash,
         public: PublicOutputs {
             ek: output.ek.into(),
-            evk: output.evk.into(),
+            evk,
             crs: output.crs.into(),
             verification_keys,
             backend_data: output.encrypted_key.to_vec(),
@@ -179,24 +228,12 @@ pub fn dkg_finalize(state: State, passphrase: &[u8]) -> Result<Output, Error> {
     })
 }
 
-/// Checks published hashes of EK, EvK and CRS, in that order ([KG-13]).
-pub fn check_public_outputs(outputs: &PublicOutputs, hashes: [B256; 3]) -> Result<(), Error> {
-    for ((bytes, name), expected) in [
-        (&outputs.ek, "EK"),
-        (&outputs.evk, "EvK"),
-        (&outputs.crs, "CRS"),
-    ]
-    .into_iter()
-    .zip(hashes)
-    {
-        if keccak256(bytes) != expected {
-            return Err(Error::PublicOutputMismatch(name));
-        }
-    }
-    Ok(())
-}
-
-fn deal(params: &Params, tfhe: TfheParams, crs_max_bits: usize) -> Result<Vec<Outgoing>, Error> {
+fn deal(
+    params: &Params,
+    tfhe: TfheParams,
+    crs_max_bits: usize,
+    publish: &dyn Fn(&[u8]) -> Result<String, Error>,
+) -> Result<Vec<Outgoing>, Error> {
     let session = params.session_id;
     let mut key = Zeroizing::new([0; SHARE_LEN]);
     getrandom::fill(key.as_mut()).map_err(|_| Error::Randomness)?;
@@ -205,11 +242,29 @@ fn deal(params: &Params, tfhe: TfheParams, crs_max_bits: usize) -> Result<Vec<Ou
     let ek = safe_serialize(&CompactPublicKey::new(&client)).map_err(|_| Error::Artifact)?;
     let evk = safe_serialize(&ServerKey::new(&client)).map_err(|_| Error::Artifact)?;
     drop(client);
+    // The host uploads the whole EvK before the signed broadcast can name its CID. It
+    // remains off chain even when the election uses calldata or contract storage.
+    let evk_uri = publish(&evk)?;
+    if !valid_cid_reference(&evk_uri) {
+        return Err(Error::InvalidPayload);
+    }
+    let evk_reference = ArtifactRef {
+        hash: keccak256(&evk),
+        size: evk.len() as u64,
+        uri: evk_uri,
+    };
     let crs =
         CompactPkeCrs::from_config(tfhe.config(), crs_max_bits).map_err(|_| Error::Artifact)?;
     let crs = safe_serialize(&crs).map_err(|_| Error::Artifact)?;
 
-    let fields = [&ek, &evk, &crs, &encrypted_key];
+    let evk_ref = BlobRef {
+        hash: evk_reference.hash,
+        size: evk_reference.size,
+        strategy: 3,
+        uri: evk_reference.uri,
+    }
+    .abi_encode();
+    let fields = [&ek, &evk_ref, &crs, &encrypted_key];
     let parties = params.parties.len();
     let mut public = Vec::with_capacity(
         fields.iter().map(|bytes| 4 + bytes.len()).sum::<usize>() + parties * 32,
@@ -228,6 +283,13 @@ fn deal(params: &Params, tfhe: TfheParams, crs_max_bits: usize) -> Result<Vec<Ou
     }
     outgoing.push(Outgoing::Broadcast(public));
     Ok(outgoing)
+}
+
+fn valid_cid_reference(uri: &str) -> bool {
+    let Some(text) = uri.strip_prefix("ipfs://") else {
+        return false;
+    };
+    valid_ipfs_authority(text)
 }
 
 fn encrypt_client(
@@ -319,7 +381,7 @@ fn transcript_hash(session: B256, approvals: Vec<B256>, public: &Message) -> B25
 
 struct DealerPayload<'a> {
     ek: &'a [u8],
-    evk: &'a [u8],
+    evk: ArtifactRef,
     crs: &'a [u8],
     encrypted_key: &'a [u8],
     commitments: &'a [u8],
@@ -328,7 +390,21 @@ struct DealerPayload<'a> {
 impl<'a> DealerPayload<'a> {
     fn parse(mut bytes: &'a [u8], parties: usize) -> Result<Self, Error> {
         let ek = take_field(&mut bytes, ObjectKind::Ek.size_limit())?;
-        let evk = take_field(&mut bytes, ObjectKind::Evk.size_limit())?;
+        let evk_ref = take_field(&mut bytes, 2_048)?;
+        let evk_blob = <BlobRef as SolValue>::abi_decode_validate(evk_ref)
+            .map_err(|_| Error::InvalidPayload)?;
+        if evk_blob.strategy != 3
+            || evk_blob.size == 0
+            || evk_blob.size > ObjectKind::Evk.size_limit()
+            || !valid_cid_reference(&evk_blob.uri)
+        {
+            return Err(Error::InvalidPayload);
+        }
+        let evk = ArtifactRef {
+            hash: evk_blob.hash,
+            size: evk_blob.size,
+            uri: evk_blob.uri,
+        };
         let crs = take_field(&mut bytes, ObjectKind::Crs.size_limit())?;
         let encrypted_key = take_field(
             &mut bytes,

@@ -1,8 +1,11 @@
 //! Offline DKG rounds and authenticated point-to-point transport. Design: `wasm/Design.md`.
 
+use std::sync::Arc;
+
 use alloy_sol_types::SolValue;
 use protocol::board::BROADCAST;
 use protocol::encoding::{B256, ElectionConfig, Party, VerifierPolicy, config_hash};
+use protocol::sealed_secret::SealedSecret;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -11,7 +14,86 @@ mod message;
 mod round;
 
 pub use message::Message;
-pub use round::{Blame, State, dkg_blame, dkg_init, dkg_round, verify_round_zero};
+pub use round::{
+    Blame, State, dkg_blame, dkg_init, dkg_round, dkg_round_with_publisher, verify_round_zero,
+};
+
+/// A round-zero approval contains exactly one X25519 public key ([KG-09]).
+pub const MAX_ROUND_ZERO_PAYLOAD_BYTES: usize = 32;
+/// Maximum encoded DKG signature, including WebAuthn authenticator and client data.
+pub const MAX_DKG_SIGNATURE_BYTES: usize = 64 * 1024;
+/// Maximum ABI board wrapper for a round-zero key and its signature ([DF-05]).
+pub const MAX_ROUND_ZERO_BOARD_BYTES: usize =
+    MAX_ROUND_ZERO_PAYLOAD_BYTES + MAX_DKG_SIGNATURE_BYTES + 192;
+/// Conservative upper bound for backend messages other than round zero ([DF-05]).
+pub const MAX_BACKEND_PAYLOAD_BYTES: usize = 16 * 1024 * 1024;
+
+/// Backend-neutral public artifacts from a completed ceremony ([KG-13]).
+pub struct PublicOutputs {
+    /// Encryption key bytes.
+    pub ek: Arc<[u8]>,
+    /// Evaluation key bytes, fetched from the signed off-chain reference.
+    pub evk: Arc<[u8]>,
+    /// Public proof parameters.
+    pub crs: Arc<[u8]>,
+    /// Per-party verification data in party-list order.
+    pub verification_keys: Vec<Vec<u8>>,
+    /// Backend-owned public data needed for verification and combination.
+    pub backend_data: Vec<u8>,
+}
+
+/// Backend-neutral result of finalizing a local DKG state ([KG-13], [KG-14]).
+pub struct Finalized {
+    /// This party's sealed storage share.
+    pub sealed_dsk: SealedSecret,
+    /// Public artifacts agreed by all parties.
+    pub public: PublicOutputs,
+    /// Hash of the completed public transcript.
+    pub transcript_hash: B256,
+}
+
+/// Checks published EK, EvK and CRS hashes before their use ([KG-13]).
+pub fn check_public_outputs(outputs: &PublicOutputs, hashes: [B256; 3]) -> Result<(), Error> {
+    for ((bytes, name), expected) in [
+        (&outputs.ek, "EK"),
+        (&outputs.evk, "EvK"),
+        (&outputs.crs, "CRS"),
+    ]
+    .into_iter()
+    .zip(hashes)
+    {
+        if alloy_primitives::keccak256(bytes) != expected {
+            return Err(Error::PublicOutputMismatch(name));
+        }
+    }
+    Ok(())
+}
+
+/// One backend transition, including opaque private restart state.
+pub struct BackendAdvance {
+    /// Payloads for the next round.
+    pub outgoing: Vec<Outgoing>,
+    /// Backend-owned state held only in the host's encrypted local snapshot.
+    pub snapshot: Zeroizing<Vec<u8>>,
+}
+
+/// A content-addressed public object referenced by a signed DKG message ([DF-05], [KG-13]).
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ArtifactRef {
+    /// Keccak-256 of the bytes.
+    pub hash: B256,
+    /// Exact byte length.
+    pub size: u64,
+    /// Bare `ipfs://CID` location.
+    pub uri: String,
+}
+
+impl ArtifactRef {
+    /// Checks fetched bytes before use ([DF-05]).
+    pub fn matches(&self, bytes: &[u8]) -> bool {
+        bytes.len() as u64 == self.size && alloy_primitives::keccak256(bytes) == self.hash
+    }
+}
 
 /// Backend metadata, routing and round processing.
 pub trait Backend {
@@ -19,6 +101,14 @@ pub trait Backend {
     fn backend_id(&self) -> &str;
     /// Number of rounds, including round 0.
     fn rounds(&self) -> u16;
+    /// Maximum payload bytes accepted before signature hashing, copying or HPKE ([KG-09]).
+    fn payload_limit(&self, round: u16, _recipient: u16, _params: &Params) -> usize {
+        if round == 0 {
+            MAX_ROUND_ZERO_PAYLOAD_BYTES
+        } else {
+            MAX_BACKEND_PAYLOAD_BYTES
+        }
+    }
     /// Number of broadcasts in the default schedule, either zero or one.
     /// For a backend with explicit routing, use the length of [`Self::recipients`].
     fn messages_per_party(&self, round: u16, _party: u16) -> usize {
@@ -44,6 +134,30 @@ pub trait Backend {
     /// An approval-only backend can use the default empty output.
     fn advance(&self, _state: &State, _inbox: &[Received<'_>]) -> Result<Vec<Outgoing>, Error> {
         Ok(Vec::new())
+    }
+
+    /// Advances a round while preserving backend-private resumable state ([KG-09]).
+    fn advance_with_snapshot(
+        &self,
+        state: &State,
+        inbox: &[Received<'_>],
+        _publish: &dyn Fn(&[u8]) -> Result<String, Error>,
+    ) -> Result<BackendAdvance, Error> {
+        Ok(BackendAdvance {
+            outgoing: self.advance(state, inbox)?,
+            snapshot: Zeroizing::new(state.backend_snapshot().to_vec()),
+        })
+    }
+
+    /// Finalizes any backend through the same sealed-share and public-output boundary
+    /// ([KG-13], [KG-14]). Backends may use their private snapshot and authenticated transcript.
+    fn finalize(
+        &self,
+        _state: State,
+        _passphrase: &[u8],
+        _fetch: &dyn Fn(&ArtifactRef) -> Result<Arc<[u8]>, Error>,
+    ) -> Result<Finalized, Error> {
+        Err(Error::Backend)
     }
 }
 
@@ -185,6 +299,9 @@ pub enum Error {
     /// The payload could not be decoded or did not match its reference.
     #[error("invalid DKG payload")]
     InvalidPayload,
+    /// A board wrapper or a round message exceeds its route's input bound.
+    #[error("DKG message exceeds its size limit")]
+    TooLarge,
     /// The current round's expected inbox is incomplete.
     #[error("missing DKG messages")]
     MissingMessages,

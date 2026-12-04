@@ -273,8 +273,8 @@ impl BlobRef {
     }
 }
 
-/// Accepts a complete CID written as an unescaped URI authority.
-fn valid_ipfs_authority(text: &str) -> bool {
+/// Accepts a complete CID written as an unescaped URI authority ([DF-05]).
+pub fn valid_ipfs_authority(text: &str) -> bool {
     // A 64-byte multihash plus CID headers fits under this bound even in base2.
     // Allow only the literal RFC 3986 reg-name characters. The signed reference is a bare
     // CID, so no percent escapes, port, userinfo, path, query, or fragment are permitted.

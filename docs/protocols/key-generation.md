@@ -43,7 +43,7 @@ Security requirements on any backend:
 
 ## 3. Module interface
 
-> **Status:** 🚧 [The crate](../../wasm/dkg/src/lib.rs) implements initialization, round advancement and blame for conflicting signed messages, with [finalization](../../wasm/dkg/src/insecure_dev.rs) for `insecure-dev/v1`. Core-API coordination is #40 and the key-holder agent is #44.
+> **Status:** 🚧 [The crate](../../wasm/dkg/src/lib.rs) implements initialization, round advancement, backend-owned restart state, a shared finalization result and blame for conflicting signed messages, with [finalization](../../wasm/dkg/src/insecure_dev.rs) for `insecure-dev/v1`. Core-API coordination is #40 and the key-holder agent is #44.
 
 Authorities run the [DKG crate](../../wasm/Design.md) natively in their **key-holder agent** (`rayshomar-cli`), never in a page served by the Interface ([BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent)). The agent and Core-API's key service expose the same round-based interface:
 
@@ -56,7 +56,7 @@ Authorities run the [DKG crate](../../wasm/Design.md) natively in their **key-ho
 
 The crate performs no network I/O. The agent fetches and posts messages, reading the chain through an RPC endpoint the authority chooses ([BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)).
 
-Each backend supplies its round count and the destination of each message slot. The crate verifies the complete inbox addressed to the local party, in sender and recipient order, before handing it to the backend. A snapshot includes the party's ephemeral private key and the messages it already signed, so the host stores it in authenticated encrypted storage and can republish those messages after restarting.
+Each backend supplies its round count, destination and size limit for each message slot. The crate checks the size before hashing, decoding or opening HPKE, then verifies the complete inbox addressed to the local party in sender and recipient order. A snapshot includes the party's ephemeral private key, backend-owned private state and messages it already signed, so the host stores it in authenticated encrypted storage and can republish those messages after restarting. The development dealer gives its EvK bytes to the host's IPFS uploader before signing a broadcast containing only its off-chain reference. Every party verifies the fetched EvK size and hash before finalization.
 
 ## 4. Message transport
 
@@ -96,7 +96,7 @@ sequenceDiagram
 
 ## 5. Coordination and failure
 
-> **Status:** 🚧 [The DKG crate](../../wasm/dkg/src/insecure_dev.rs) checks the published EK, EvK and CRS hashes independently ([KG-13]). Board coordination is #40.
+> **Status:** 🚧 [The DKG crate](../../wasm/dkg/src/lib.rs) checks the published EK, EvK and CRS hashes independently ([KG-13]). Board coordination is #40.
 
 - Core-API opens the session, sets a deadline per round (`dkg_round_secs`, longer than the chain's forced-inclusion delay; [BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust), [BA-16](../adr/Base_Architecture.md#ba-16-deadline-schedule)), and closes a round when every expected message is present or the deadline passes.
 - If a round cannot complete (missing or invalid messages beyond what the backend tolerates, or an authority that does not approve the session parameters), Core-API aborts the session and calls `abort(reason)` on the BBSC. The attempt becomes `Failed` with the blame output recorded, and the election may open a new attempt ([BA-15](../adr/Base_Architecture.md#ba-15-election-attempts-and-transitions), [overview §8.3](../overview.md#83-starting)). Each attempt has exactly one DKG session.
