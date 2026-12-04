@@ -4,6 +4,8 @@ This standalone Foundry project supports [issue #25](../../docs/reviews/2026-10-
 
 The `vendor/v07`, `vendor/v08` and `vendor/v09` trees contain the official [eth-infinitism/account-abstraction](https://github.com/eth-infinitism/account-abstraction) EntryPoint `core/`, `interfaces/` and `utils/` sources at release tags `v0.7.0` (`7af70c8993a6f42973f520ae0752386a5032abe7`), `v0.8.0` (`4cbc06072cdc19fd60f285c5997f4f7f57a588de`) and `v0.9.0` (`b36a1ed52ae00da6f8a4c8d50181e2877e4fa410`). Their GPL-3.0 license is in `vendor/LICENSE`. The prototype uses the repository's OpenZeppelin pin and Solidity `0.8.37`. `via_ir` is enabled for the scripts' JSON encoding. Local tests use the Osaka EVM so `0x100` has P-256; `forge test --evm-version cancun` exercises the Solidity fallback when the precompile is absent.
 
+The runner is plain Node.js instead of a separate Rust or TypeScript package: Foundry builds and signs each version's UserOp, while Node only sends JSON-RPC requests and saves responses. This keeps the prototype on one signing implementation and needs no additional package lockfile.
+
 ## Simplifications
 
 - `ProtoAccount` binds a leaf to its signature kind and credential but omits Merkle membership, role checks and the production credential schema. It permits only `execute(board, submitBallot(leaf, data))`, checks the signed leaf against the call, and uses `uint192(keccak256(leaf))` as nonce key.
