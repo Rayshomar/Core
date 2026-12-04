@@ -8,6 +8,7 @@ use std::sync::{Arc, OnceLock};
 
 use alloy_primitives::keccak256;
 use common::{BOARD, session, sign};
+use decryption::Backend as DecryptionBackend;
 use decryption::insecure_dev::{Error, Partial, Tally, combine, partial_decrypt, verify_partial};
 use dkg::insecure_dev::{InsecureDev, Output, check_public_outputs, dkg_finalize};
 use dkg::{
@@ -421,4 +422,39 @@ fn excessive_tally_entries_are_rejected_before_signing() {
         combine(public, ceremony.threshold, tally, &partials[..2]),
         Err(Error::InvalidTally)
     ));
+}
+
+/// [TD-01] The next Core and agent layers can use the shared decryption boundary
+/// without importing the development dealer's partial or tally types.
+#[test]
+fn shared_backend_interface_verifies_and_combines() {
+    let ceremony = ceremony();
+    let backend: &dyn DecryptionBackend = &decryption::insecure_dev::InsecureDev;
+    assert_eq!(backend.backend_id(), "insecure-dev/v1");
+    let tally = decryption::Tally {
+        session: ceremony.session,
+        context: &ceremony.context,
+        entries: &ciphertexts().entries,
+        shape: approved_shape(),
+        report_invalid: false,
+    };
+    let partials: Vec<_> = ceremony.outputs[..2]
+        .iter()
+        .zip(&ceremony.keys[..2])
+        .map(|(output, key)| {
+            backend
+                .partial_decrypt(&output.sealed_dsk, PASSPHRASE, tally, &|digest| {
+                    sign(key, digest)
+                })
+                .unwrap()
+        })
+        .collect();
+    let public = &ceremony.outputs[2].public;
+    assert!(backend.verify_partial(&public.verification_keys[0], 1, tally, &partials[0]));
+    assert_eq!(
+        backend
+            .combine(public, ceremony.threshold, tally, &partials)
+            .unwrap(),
+        RESULT.map(u64::from)
+    );
 }
