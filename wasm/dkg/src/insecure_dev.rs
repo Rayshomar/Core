@@ -18,6 +18,8 @@ use zeroize::Zeroizing;
 
 use crate::{Backend, Error, Message, Outgoing, Params, Received, State};
 
+pub mod decryption;
+
 const ID: &str = "insecure-dev/v1";
 const DEALER_ROUND: u16 = 1;
 const SHARE_LEN: usize = 32;
@@ -236,7 +238,7 @@ fn encrypt_client(
     let secret = Zeroizing::new(safe_serialize(client).map_err(|_| Error::Artifact)?);
     let mut nonce = [0; NONCE_LEN];
     getrandom::fill(&mut nonce).map_err(|_| Error::Randomness)?;
-    let aad = ("rayshomar/insecure-dev/client-key/v1", session).abi_encode_params();
+    let aad = client_key_aad(session);
     let ciphertext = XChaCha20Poly1305::new(Key::from_slice(key))
         .encrypt(
             XNonce::from_slice(&nonce),
@@ -250,6 +252,10 @@ fn encrypt_client(
     bytes.extend_from_slice(&nonce);
     bytes.extend_from_slice(&ciphertext);
     Ok(bytes)
+}
+
+fn client_key_aad(session: B256) -> Vec<u8> {
+    ("rayshomar/insecure-dev/client-key/v1", session).abi_encode_params()
 }
 
 fn shamir_share(key: &[u8; SHARE_LEN], coefficients: &[u8], x: u16) -> Zeroizing<Vec<u8>> {

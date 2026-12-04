@@ -169,13 +169,15 @@ The web app should show progress. The target proof time, the device class and th
 
 **Purpose.** Let an authority contribute its partial decryption of the cipher tally ([threshold decryption](../docs/protocols/threshold-decryption.md)).
 
+> **Status:** 🚧 The [native development crate](decryption/src/insecure_dev.rs) implements partial creation, public verification and tally recovery. The agent's context and attestation checks are #44, Core Finishing is #42 and the verifier flow is #45. The development proof exposes the key once a threshold of shares is public. See [threshold decryption §1.1](../docs/protocols/threshold-decryption.md#11-development-proof).
+
 | Function | Inputs | Output |
 |---|---|---|
 | `check_tally_context` | `ElectionContext`, counted-ballot list, ballot records, cipher-tally `BlobRef` + bytes | OK, or a reason. Checks the hash, that the counted list has at least `min_counted` entries, at most one per leaf, the tally's shape, and that the recorded width is at least the minimum computed from the leaf list ([BA-05](../docs/adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width)). Whether the flags behind the list are right is checked by the verifiers ([BA-22](../docs/adr/Base_Architecture.md#ba-22-tally-attestations)). |
 | `check_decryption_window` | `ElectionContext`, BBSC decryption state, `tally_hash`, approved verifier set | OK only if the window is open for exactly this `tally_hash`, i.e. *q* attestations from the approved verifier set exist ([BA-22](../docs/adr/Base_Architecture.md#ba-22-tally-attestations)) |
-| `partial_decrypt` | `sealed_dsk`, `unlock_key`, cipher tally, `session_id` | `{ share, proof }` |
-| `verify_partial` | $\mathrm{VK}_k$, cipher tally, `share`, `proof` | bool |
-| `combine` | ≥ *t* valid shares | plaintext tally |
+| `partial_decrypt` | Sealed share, passphrase, session-bound cipher tally and party signer | Signed party share |
+| `verify_partial` | $\mathrm{VK}_k$, party index, session-bound cipher tally and signed share | bool |
+| `combine` | Approved DKG outputs and threshold, cipher tally and distinct signed shares | Plaintext tally |
 | `decode_result` | ballot type, parameters, plaintext tally | result JSON |
 
 Recomputing the homomorphic tally is done by the **verifiers** the authorities approved, who re-verify every ballot and attest on chain ([BA-22](../docs/adr/Base_Architecture.md#ba-22-tally-attestations)). The agent reads the state for both checks through the authority's own RPC endpoint ([BA-10](../docs/adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)). `partial_decrypt` MUST be called only after both `check_tally_context` and `check_decryption_window` succeed. This protects against the decryption-oracle attack ([security model T18](../docs/security-model.md#4-threats-and-mitigations)). Core-API's partial is posted first; the agent waits for it ([BA-23](../docs/adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results)). The agent posts its partial with its leaf, through a bundler its operator chooses, with fallbacks, never only through Core-API's endpoint ([BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship), [BA-10](../docs/adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)).
@@ -201,7 +203,7 @@ wasm-dist/                 build output (git-ignored)
 - **TFHE-rs features (WASM):** the integer client API, `zk-pok`, and the client JS/WASM API features listed in TFHE-rs's *JS on WASM API* guide. The browser API covers key handling, encryption, decryption and proofs, **not** homomorphic computation, which stays native (Core-API, CLI).
 - **RNG:** `getrandom` must use its browser backend (the configuration is version-specific).
 - **Targets:** `wasm-pack build --target web` for browsers, `--target nodejs` for tests. Release builds of TFHE-rs for WASM are slow, so use `--dev` while iterating.
-- **Development ceremony:** use the native `insecure-dev` feature. Core-API forwards its feature to the DKG crate and gates the single-attestation allowance on it. Release builds use the default graph, checked with `scripts/release-features.sh` ([KG-14], BA-06). See [README](README.md#native-development-ceremony) for the local commands.
+- **Development ceremony and tally recovery:** use the native `insecure-dev` feature. Core-API forwards its feature to the DKG crate and gates the single-attestation allowance on it. The optimized FHE CI job exercises the in-process ceremony and recovery through the decryption crate. Release builds use the default graph, checked with `scripts/release-features.sh` ([KG-14], BA-06). See [README](README.md#native-development-ceremony) for the local commands.
 - **TFHE-rs version and parameter set** are recorded on the BBSC, and modules MUST be built with the same version Core-API uses ([data formats §1](../docs/protocols/data-formats.md#1-principles)).
 
 **Serving and pinning:**

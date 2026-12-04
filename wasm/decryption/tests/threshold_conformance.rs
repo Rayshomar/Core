@@ -211,7 +211,6 @@ fn signed_partials(ceremony: &Ceremony, tally: Tally<'_>) -> Vec<Partial> {
 /// [TD-01] A verifier recomputes the tally binding from public bytes. Valid subsets give the
 /// same expected plaintext. Wrong party, session, tally or signature never counts.
 #[test]
-#[ignore = "pending #39"]
 fn verified_distinct_partials_recover_the_same_tally() {
     let ceremony = ceremony();
     let public = &ceremony.outputs[2].public;
@@ -273,7 +272,6 @@ fn verified_distinct_partials_recover_the_same_tally() {
 /// [DF-01] [DF-02] To create a partial, a party accepts only bounded, versioned entries
 /// conformant with the advertised TFHE parameters and tally width.
 #[test]
-#[ignore = "pending #39"]
 fn decryption_refuses_bad_tfhe_entries_before_issuing_a_partial() {
     let ceremony = ceremony();
     let ciphertexts = ciphertexts();

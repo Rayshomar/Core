@@ -4,9 +4,9 @@
 //! `docs/protocols/ballot-submission.md` §1 and §5 ([SM-03], [BS-25]),
 //! `docs/protocols/key-generation.md` §1 (`tfhe_params`, `crs_max_bits`).
 //!
-//! Features: everything here except [`verify_ballot`] is in the default `client` feature and
-//! builds for wasm32. `server` adds [`verify_ballot`], which expands ballots homomorphically and
-//! is native only. `test-keys` adds [`test_keys`].
+//! The default `client` feature builds for wasm32. `server` adds [`verify_ballot`], which expands
+//! ballots homomorphically and is native only. `test-keys` adds [`test_keys`]. The recovered
+//! development client key reader is available only with native `insecure-dev`.
 //!
 //! Untrusted bytes are read only through [`read_ek`], [`read_evk`], [`read_crs`] and
 //! [`read_ballot`], which check the size limit, the election's hash or shape, and conformance;
@@ -415,6 +415,31 @@ pub fn safe_serialize<T: TfheObject>(obj: &T) -> Result<Vec<u8>, Error> {
 /// after their hash is checked, by [`read_evk`].
 pub fn safe_deserialize<T: SafeDeserialize>(bytes: &[u8]) -> Result<T, Error> {
     read(bytes, T::KIND.size_limit())
+}
+
+/// Reads the development dealer's client key after its envelope has been authenticated.
+/// Checks the version, size, compute parameters and decryption key dimension before returning
+/// the integer key used for tally entries ([DF-01], [DF-02], [KG-14]).
+#[cfg(all(feature = "insecure-dev", not(target_arch = "wasm32")))]
+pub fn read_development_client_key(
+    params: TfheParams,
+    bytes: &[u8],
+) -> Result<tfhe::integer::ClientKey, Error> {
+    let expected = params.compute().into();
+    // TFHE's key reader or key view can panic on structurally invalid key material.
+    std::panic::catch_unwind(|| {
+        let client: tfhe::ClientKey = read(bytes, ObjectKind::ClientKey.size_limit())?;
+        if client.computation_parameters() != expected {
+            return Err(Error::NotConformant);
+        }
+        let (integer, ..) = client.into_raw_parts();
+        let key = integer.into_raw_parts();
+        if key.encryption_key().lwe_dimension() != key.parameters().encryption_lwe_dimension() {
+            return Err(Error::NotConformant);
+        }
+        Ok(tfhe::integer::ClientKey::from_raw_parts(key))
+    })
+    .map_err(|_| Error::Malformed)?
 }
 
 /// Reads `T` within its kind's size limit, after checking `keccak256(bytes) == hash`, and checks

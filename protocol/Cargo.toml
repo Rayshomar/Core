@@ -41,6 +41,8 @@ client = ["dep:tfhe"]
 server = ["client", "dep:rayon", "dep:pulp", "tfhe/experimental-force_fft_algo_dif4"]
 # Local keys, CRS and ballots for tests; never in release builds.
 test-keys = ["client"]
+# Reading the authenticated client key recovered by the native development backend.
+insecure-dev = ["client"]
 
 [dev-dependencies]
 # The raw format refused by every reader ([DF-04]); the version TFHE-rs 1.8.1 uses.

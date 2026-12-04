@@ -1,6 +1,6 @@
 # Threshold Decryption
 
-> **Status:** 📐 Interface designed · protocol: development backend now, production backend to be chosen ([BA-06](../adr/Base_Architecture.md#ba-06-threshold-key-backend)) · **Scope:** turning the cipher tally into a public result in state `Finishing` · **Last updated:** 2026-11-01
+> **Status:** 🚧 Native development interface implemented · production backend to be chosen ([BA-06](../adr/Base_Architecture.md#ba-06-threshold-key-backend)) · **Scope:** turning the cipher tally into a public result in state `Finishing` · **Last updated:** 2026-12-04
 >
 > Decisions: [BA-06](../adr/Base_Architecture.md#ba-06-threshold-key-backend) (interface), [BA-07](../adr/Base_Architecture.md#ba-07-core-api-key-share) (Core holds one share), [BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent) (key-holder agent), [BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust) (chain data, independent submission), [BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability) (pinning), [BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship) (partials per party), [BA-16](../adr/Base_Architecture.md#ba-16-deadline-schedule) (deadlines), [BA-21](../adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters) (verifier set), [BA-22](../adr/Base_Architecture.md#ba-22-tally-attestations) (tally attestations, re-verification, minimum counted set), [BA-23](../adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results) (Core first, attested results), [ADR-0066](../adr/0066-cryptographic-building-blocks.md) (*q* = 1 with `insecure-dev`), [ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md) (verifier attestations, `invalid_partials`), [ADR-0068](../adr/0068-v1-scope-archive-and-retention.md) (disagreement reports deferred). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `TD-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
@@ -10,6 +10,8 @@ Only the **cipher tally** is ever decrypted, never an individual ballot. Before 
 
 ## 1. Interface
 
+> **Status:** 🚧 The native [development backend](../../wasm/decryption/src/insecure_dev.rs) implements all three operations and exercises them in an in-process encrypted tally conformance test ([TD-01], [DF-01], [DF-02]). Core Finishing (#42), the key-holder agent (#44), verifier commands (#45) and production backend evaluation (#68) are separate work.
+
 | Function | Input | Output | Who runs it |
 |---|---|---|---|
 | `partial_decrypt` | $\mathrm{DSK}_k$, cipher tally $\mathbf{c}_{\text{tally}}$, `session_id` | share $\delta_k$, proof $\pi_k^{\text{dec}}$ | Each key holder: authorities in their key-holder agent ([BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent)), Core-API natively |
@@ -17,6 +19,12 @@ Only the **cipher tally** is ever decrypted, never an individual ballot. Before 
 | `combine` | ≥ *t* valid $(k, \delta_k)$ | plaintext tally vector | Verifiers, Core-API, anyone |
 
 **[TD-01]** Any backend-specific preprocessing of $\mathbf{c}_{\text{tally}}$ (for example, preparing ciphertexts so noise flooding is possible) is part of the backend and MUST be deterministic and publicly recomputable.
+
+### 1.1 Development proof
+
+`insecure-dev/v1` uses each party's Shamir share as its partial ([ADR-0066](../adr/0066-cryptographic-building-blocks.md) point 3). The party opens its sealed share for the supplied session and checks each cipher tally entry against the recorded TFHE parameters and tally width ([data formats §2](data-formats.md#2-tfhe-objects)). It signs the partial digest defined in [data formats §3](data-formats.md#3-hashing-and-domain-separation) with its DKG credential. Computing the digest requires only the public context and the exact tally bytes in entry order. The backend performs no homomorphic preprocessing.
+
+`verify_partial` looks up the session, party, credential and share commitment from the party's approved [verification key](key-generation.md#7-backends), checks the session and party index, recomputes the commitment from the supplied share and verifies the signature. `combine` checks the EK, EvK and CRS hashes, rejects invalid or duplicate partials and interpolates the key from the approved threshold of distinct shares. It authenticates and reads the encrypted client key with a size limit and compute parameter checks, then decrypts the bounded, conformant entries. The caller supplies the approved session, threshold and outputs and checks the attestation gate before requesting a partial (§§2–3). Publishing a threshold of development shares exposes the full key ([key generation §7](key-generation.md#7-backends)).
 
 ## 2. Flow
 
