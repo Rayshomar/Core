@@ -5,8 +5,9 @@ mod common;
 use alloy_primitives::keccak256;
 use common::{session, sign};
 use dkg::{
-    Backend, BackendAdvance, Error, MAX_ROUND_ZERO_BOARD_BYTES, MAX_ROUND_ZERO_PAYLOAD_BYTES,
-    Message, Outgoing, Params, Received, Round, State, dkg_init, dkg_round,
+    Backend, BackendAdvance, Error, MAX_DKG_SIGNATURE_BYTES, MAX_ROUND_ZERO_BOARD_BYTES,
+    MAX_ROUND_ZERO_PAYLOAD_BYTES, Message, Outgoing, Params, Received, Round, State, dkg_init,
+    dkg_round,
 };
 use protocol::board::{BROADCAST, DkgMessage};
 use protocol::encoding::BlobRef;
@@ -123,6 +124,16 @@ fn oversized_round_zero_is_rejected_before_decode_or_signature_work() {
         .unwrap()
         .1;
     message.payload.resize(MAX_ROUND_ZERO_PAYLOAD_BYTES + 1, 0);
+    assert!(matches!(
+        dkg_round(&mut state, &backend, &[message], &|digest| sign(
+            &keys[0], digest
+        )),
+        Err(Error::TooLarge)
+    ));
+    let mut message = dkg_init(&params, &backend, 2, &|digest| sign(&keys[1], digest))
+        .unwrap()
+        .1;
+    message.signature.resize(MAX_DKG_SIGNATURE_BYTES + 1, 0);
     assert!(matches!(
         dkg_round(&mut state, &backend, &[message], &|digest| sign(
             &keys[0], digest
