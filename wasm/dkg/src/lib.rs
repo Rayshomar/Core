@@ -88,6 +88,9 @@ pub struct ArtifactRef {
     pub uri: String,
 }
 
+/// Host callback that fetches a public artifact by its signed reference.
+pub type ArtifactFetcher<'a> = dyn Fn(&ArtifactRef) -> Result<Arc<[u8]>, Error> + 'a;
+
 impl ArtifactRef {
     /// Checks fetched bytes before use ([DF-05]).
     pub fn matches(&self, bytes: &[u8]) -> bool {
@@ -155,7 +158,7 @@ pub trait Backend {
         &self,
         _state: State,
         _passphrase: &[u8],
-        _fetch: &dyn Fn(&ArtifactRef) -> Result<Arc<[u8]>, Error>,
+        _fetch: &ArtifactFetcher<'_>,
     ) -> Result<Finalized, Error> {
         Err(Error::Backend)
     }

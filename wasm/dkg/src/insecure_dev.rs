@@ -3,8 +3,8 @@
 //! is specified in key generation §7 and ADR-0066.
 
 use crate::{
-    ArtifactRef, Backend, BackendAdvance, Error, Finalized, Message, Outgoing, Params, Received,
-    State,
+    ArtifactFetcher, ArtifactRef, Backend, BackendAdvance, Error, Finalized, Message, Outgoing,
+    Params, Received, State,
 };
 use alloy_primitives::keccak256;
 use alloy_sol_types::{SolType, SolValue, sol_data};
@@ -14,7 +14,6 @@ use protocol::board::BROADCAST;
 use protocol::encoding::{B256, BlobRef, valid_ipfs_authority};
 use protocol::fhe::{MAX_BALLOT_BLOCKS, ObjectKind, TfheParams, safe_serialize};
 use protocol::sealed_secret::{KdfParams, Kind, SealedSecret};
-use std::sync::Arc;
 use tfhe::zk::CompactPkeCrs;
 use tfhe::{ClientKey, CompactPublicKey, ServerKey};
 use zeroize::Zeroizing;
@@ -140,7 +139,7 @@ impl Backend for InsecureDev {
         &self,
         state: State,
         passphrase: &[u8],
-        fetch: &dyn Fn(&ArtifactRef) -> Result<Arc<[u8]>, Error>,
+        fetch: &ArtifactFetcher<'_>,
     ) -> Result<Finalized, Error> {
         dkg_finalize(state, passphrase, fetch)
     }
@@ -152,7 +151,7 @@ impl Backend for InsecureDev {
 pub fn dkg_finalize(
     state: State,
     passphrase: &[u8],
-    fetch: &dyn Fn(&ArtifactRef) -> Result<Arc<[u8]>, Error>,
+    fetch: &ArtifactFetcher<'_>,
 ) -> Result<Output, Error> {
     let params = state.params();
     if params.backend_id != ID {
