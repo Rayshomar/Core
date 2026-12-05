@@ -67,7 +67,7 @@ fn round_zero_signatures_commit_to_the_approved_configuration() {
     let commitment = keccak256(Approval::abi_encode_params(&(
         &params.backend_id,
         &params.tfhe_params,
-        &params.parties,
+        params.parties.as_slice(),
         params.t,
         params.crs_max_bits,
         params.config_hash,
