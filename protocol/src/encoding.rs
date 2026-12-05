@@ -105,6 +105,33 @@ pub struct DkgApproval<'a> {
 }
 
 impl DkgApproval<'_> {
+    /// Fixed-size commitment shared by all round-zero messages ([KG-08], [SM-20], [SM-27]).
+    pub fn commitment(&self) -> B256 {
+        keccak256(self.encode())
+    }
+
+    /// Byte length of the canonical ABI encoding, saturating on overflow so callers can
+    /// check an input budget before encoding or hashing ([KG-08], [SM-20], [SM-27]).
+    pub fn encoded_size(&self) -> usize {
+        fn words(len: usize) -> usize {
+            len.div_ceil(32)
+        }
+
+        // Seven top-level fields, two string lengths, the party array length,
+        // three verifier policy fields and the verifier array length.
+        let header = 14usize
+            .saturating_add(words(self.backend_id.len()))
+            .saturating_add(words(self.tfhe_params.len()))
+            .saturating_add(self.verifier_policy.verifiers.len());
+        self.parties
+            .iter()
+            .fold(header, |size, party| {
+                // Array offset, three party fields, credential length and padded credential.
+                size.saturating_add(5 + words(party.credential.len()))
+            })
+            .saturating_mul(32)
+    }
+
     /// ABI-encoded approval fields for the signed round-0 message ([KG-08], [SM-20], [SM-27]).
     pub fn encode(&self) -> Vec<u8> {
         <(
@@ -127,15 +154,15 @@ impl DkgApproval<'_> {
     }
 }
 
-/// Digest of the DKG message's typed routing, payload and round-0 approval bytes
-/// ([DF-17], [KG-08], [KG-09], [SM-20], [SM-27]). Later rounds use empty approval bytes.
+/// Digest of the DKG message's typed routing, payload and round-0 approval commitment
+/// ([DF-17], [KG-08], [KG-09], [SM-20], [SM-27]). Later rounds use a zero commitment.
 pub fn dkg_message_hash(
     session: B256,
     round: u16,
     from: u16,
     to: u16,
     payload: &[u8],
-    approval: &[u8],
+    approval_commitment: B256,
 ) -> B256 {
     keccak256(<(
         sol_data::String,
@@ -144,7 +171,7 @@ pub fn dkg_message_hash(
         sol_data::Uint<16>,
         sol_data::Uint<16>,
         sol_data::Bytes,
-        sol_data::Bytes,
+        sol_data::FixedBytes<32>,
     )>::abi_encode_params(&(
         "rayshomar/dkg-message/v1",
         session,
@@ -152,7 +179,7 @@ pub fn dkg_message_hash(
         from,
         to,
         payload,
-        approval,
+        approval_commitment,
     )))
 }
 

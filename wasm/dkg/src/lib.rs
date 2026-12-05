@@ -20,6 +20,8 @@ pub use round::{
 
 /// A round-zero approval contains exactly one X25519 public key ([KG-09]).
 pub const MAX_ROUND_ZERO_PAYLOAD_BYTES: usize = 32;
+/// Maximum canonical ABI size of the round-zero approval fields ([KG-08], [SM-20], [SM-27]).
+pub const MAX_DKG_APPROVAL_BYTES: usize = 16 * 1024 * 1024;
 /// Maximum encoded DKG credential signature, including WebAuthn authenticator and client data.
 /// The development backend applies this limit to partial proofs from the same credentials.
 pub const MAX_DKG_SIGNATURE_BYTES: usize = 64 * 1024;
@@ -303,8 +305,8 @@ pub enum Error {
     /// The payload could not be decoded or did not match its reference.
     #[error("invalid DKG payload")]
     InvalidPayload,
-    /// A board wrapper or a round message exceeds its route's input bound.
-    #[error("DKG message exceeds its size limit")]
+    /// An approval, board wrapper or round message exceeds its input bound.
+    #[error("DKG input exceeds its size limit")]
     TooLarge,
     /// The current round's expected inbox is incomplete.
     #[error("missing DKG messages")]

@@ -160,6 +160,7 @@ pub fn dkg_finalize(
     if state.current_round().is_some() {
         return Err(Error::Incomplete);
     }
+    let approval_commitment = crate::message::bounded_approval(params)?.commitment();
     let (round_zero, last_round) = state
         .received()
         .split_at_checked(params.parties.len())
@@ -193,10 +194,9 @@ pub fn dkg_finalize(
         &share,
     )?;
 
-    let approval = crate::message::round_zero_approval(params);
     let approvals: Vec<_> = round_zero
         .iter()
-        .map(|message| message.signing_hash_with_approval(&approval))
+        .map(|message| message.signing_hash_with_commitment(approval_commitment))
         .collect();
     let transcript_hash = transcript_hash(params.session_id, approvals, public);
     let (commitments, _) = output.commitments.as_chunks::<32>();

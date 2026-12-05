@@ -3,11 +3,11 @@ use protocol::board::{BROADCAST, DkgMessage, verify_party_digest};
 use protocol::encoding::{B256, DkgApproval, dkg_message_hash};
 use serde::{Deserialize, Serialize};
 
-use crate::{Backend, Error, MAX_DKG_SIGNATURE_BYTES, Params, hpke};
+use crate::{Backend, Error, MAX_DKG_APPROVAL_BYTES, MAX_DKG_SIGNATURE_BYTES, Params, hpke};
 
 type BoardPayload = (sol_data::Bytes, sol_data::Bytes);
 
-pub(crate) fn round_zero_approval(params: &Params) -> Vec<u8> {
+fn approval_fields(params: &Params) -> DkgApproval<'_> {
     DkgApproval {
         backend_id: &params.backend_id,
         tfhe_params: &params.tfhe_params,
@@ -17,7 +17,14 @@ pub(crate) fn round_zero_approval(params: &Params) -> Vec<u8> {
         config_hash: params.config_hash,
         verifier_policy: &params.verifier_policy,
     }
-    .encode()
+}
+
+pub(crate) fn bounded_approval(params: &Params) -> Result<DkgApproval<'_>, Error> {
+    let approval = approval_fields(params);
+    if approval.encoded_size() > MAX_DKG_APPROVAL_BYTES {
+        return Err(Error::TooLarge);
+    }
+    Ok(approval)
 }
 
 /// Signed round message ([KG-08], [KG-09]).
@@ -55,22 +62,24 @@ impl Message {
 
     /// Digest the sender signs, including each session approval field in round 0
     /// ([KG-08], [KG-09], [SM-20], [SM-27]).
+    /// Pass previously validated parameters. Use the ceremony functions to check input bounds.
     pub fn signing_hash(&self, params: &Params) -> B256 {
-        if self.round == 0 {
-            self.signing_hash_with_approval(&round_zero_approval(params))
+        let commitment = if self.round == 0 {
+            approval_fields(params).commitment()
         } else {
-            self.signing_hash_with_approval(&[])
-        }
+            B256::ZERO
+        };
+        self.signing_hash_with_commitment(commitment)
     }
 
-    pub(crate) fn signing_hash_with_approval(&self, approval: &[u8]) -> B256 {
+    pub(crate) fn signing_hash_with_commitment(&self, commitment: B256) -> B256 {
         dkg_message_hash(
             self.session_id,
             self.round,
             self.from,
             self.to,
             &self.payload,
-            approval,
+            commitment,
         )
     }
 
