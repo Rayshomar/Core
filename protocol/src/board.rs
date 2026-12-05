@@ -457,9 +457,15 @@ pub enum LogError {
 /// Only kinds 1 and 2 sign DKG messages and partials; a kind-3 (EOA) credential is for proofs of
 /// possession and replacement only ([DF-21], [EL-02]).
 pub fn verify_submitter(party: &Party, payload: &[u8], sig: &[u8]) -> bool {
+    verify_party_digest(party, keccak256(payload), sig)
+}
+
+/// Whether a party's P-256 or secp256k1 credential signed a precomputed digest
+/// ([DF-21], [KG-08], [KG-09]).
+pub fn verify_party_digest(party: &Party, digest: B256, sig: &[u8]) -> bool {
     CredentialKind::try_from(party.kind).is_ok_and(|kind| {
         matches!(kind, CredentialKind::P256 | CredentialKind::Secp256k1)
-            && verify_pop(kind, &party.credential, keccak256(payload), sig)
+            && verify_pop(kind, &party.credential, digest, sig)
     })
 }
 

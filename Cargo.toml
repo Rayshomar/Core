@@ -75,9 +75,11 @@ uuid = { version = "1.29.0", features = ["v7"] }
 zeroize = "1.8.2"
 
 [features]
-# The insecure-dev key backend (BA-06, D-10): q = 1 is accepted only with it ([TD-02]). Empty
-# until #39 wires it to the backend; never in release builds.
-insecure-dev = []
+# The native development key backend also enables q = 1 ([TD-02], BA-06).
+insecure-dev = ["dep:dkg", "dkg/insecure-dev"]
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+dkg = { path = "wasm/dkg", optional = true }
 
 [dev-dependencies]
 # The WebAuthn challenges of the registration conformance tests.

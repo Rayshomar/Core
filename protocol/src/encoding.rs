@@ -85,6 +85,114 @@ pub fn session_id(chain_id: U256, bbsc: Address) -> B256 {
     )
 }
 
+/// Canonical round-0 approval fields ([KG-08], [SM-20], [SM-27]).
+/// Obtain the configuration hash with [`config_hash`] from the same board configuration.
+pub struct DkgApproval<'a> {
+    /// Approved backend identifier.
+    pub backend_id: &'a str,
+    /// Approved TFHE parameter-set identifier.
+    pub tfhe_params: &'a str,
+    /// Party list in board order.
+    pub parties: &'a [Party],
+    /// Decryption threshold.
+    pub t: u8,
+    /// Plaintext-bit capacity of the CRS.
+    pub crs_max_bits: u32,
+    /// Hash of the approved configuration.
+    pub config_hash: B256,
+    /// Approved verifier set, quorum and minimum counted ballots.
+    pub verifier_policy: &'a VerifierPolicy,
+}
+
+impl DkgApproval<'_> {
+    /// Fixed-size commitment shared by all round-zero messages ([KG-08], [SM-20], [SM-27]).
+    pub fn commitment(&self) -> B256 {
+        keccak256(self.encode())
+    }
+
+    /// Byte length of the canonical ABI encoding, saturating on overflow so callers can
+    /// check an input budget before encoding or hashing ([KG-08], [SM-20], [SM-27]).
+    pub fn encoded_size(&self) -> usize {
+        fn words(len: usize) -> usize {
+            len.div_ceil(32)
+        }
+
+        // Seven top-level fields, two string lengths, the party array length,
+        // three verifier policy fields and the verifier array length.
+        let header = 14usize
+            .saturating_add(words(self.backend_id.len()))
+            .saturating_add(words(self.tfhe_params.len()))
+            .saturating_add(self.verifier_policy.verifiers.len());
+        self.parties
+            .iter()
+            .fold(header, |size, party| {
+                // Array offset, three party fields, credential length and padded credential.
+                size.saturating_add(5 + words(party.credential.len()))
+            })
+            .saturating_mul(32)
+    }
+
+    /// ABI-encoded approval fields for the signed round-0 message ([KG-08], [SM-20], [SM-27]).
+    pub fn encode(&self) -> Vec<u8> {
+        <(
+            sol_data::String,
+            sol_data::String,
+            sol_data::Array<Party>,
+            sol_data::Uint<8>,
+            sol_data::Uint<32>,
+            sol_data::FixedBytes<32>,
+            VerifierPolicy,
+        )>::abi_encode_params(&(
+            self.backend_id,
+            self.tfhe_params,
+            self.parties,
+            self.t,
+            self.crs_max_bits,
+            self.config_hash,
+            self.verifier_policy.clone(),
+        ))
+    }
+}
+
+/// Digest of the DKG message's typed routing, payload and round-0 approval commitment
+/// ([DF-17], [KG-08], [KG-09], [SM-20], [SM-27]). Later rounds use a zero commitment.
+pub fn dkg_message_hash(
+    session: B256,
+    round: u16,
+    from: u16,
+    to: u16,
+    payload: &[u8],
+    approval_commitment: B256,
+) -> B256 {
+    keccak256(<(
+        sol_data::String,
+        sol_data::FixedBytes<32>,
+        sol_data::Uint<16>,
+        sol_data::Uint<16>,
+        sol_data::Uint<16>,
+        sol_data::Bytes,
+        sol_data::FixedBytes<32>,
+    )>::abi_encode_params(&(
+        "rayshomar/dkg-message/v1",
+        session,
+        round,
+        from,
+        to,
+        payload,
+        approval_commitment,
+    )))
+}
+
+/// Typed HPKE `info` for a DKG private message ([KG-19], [DF-08]).
+pub fn dkg_hpke_info(session: B256, round: u16, recipient: u16) -> Vec<u8> {
+    <(
+        sol_data::String,
+        sol_data::FixedBytes<32>,
+        sol_data::Uint<16>,
+        sol_data::Uint<16>,
+    )>::abi_encode_params(&("rayshomar/dkg-hpke/v1", session, round, recipient))
+}
+
 /// No-chain board entry hash: `keccak256(abi.encode("rayshomar/board/v1", uint64 seq,
 /// bytes32 prev_hash, uint8 kind, bytes payload, uint64 timestamp))` ([DF-17], data formats §6).
 /// `kind` is a [`BoardEntryKind`] code.
@@ -192,8 +300,8 @@ impl BlobRef {
     }
 }
 
-/// Accepts a complete CID written as an unescaped URI authority.
-fn valid_ipfs_authority(text: &str) -> bool {
+/// Accepts a complete CID written as an unescaped URI authority ([DF-05]).
+pub fn valid_ipfs_authority(text: &str) -> bool {
     // A 64-byte multihash plus CID headers fits under this bound even in base2.
     // Allow only the literal RFC 3986 reg-name characters. The signed reference is a bare
     // CID, so no percent escapes, port, userinfo, path, query, or fragment are permitted.
