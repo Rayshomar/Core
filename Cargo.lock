@@ -1214,10 +1214,14 @@ name = "decryption"
 version = "0.0.0"
 dependencies = [
  "alloy-primitives",
+ "alloy-sol-types",
+ "base64",
  "dkg",
  "k256",
+ "p256",
  "protocol",
  "serde_json",
+ "sha2 0.10.9",
  "tfhe",
 ]
 

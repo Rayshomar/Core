@@ -458,3 +458,158 @@ fn shared_backend_interface_verifies_and_combines() {
         RESULT.map(u64::from)
     );
 }
+
+fn webauthn_assertion(key: &p256::ecdsa::SigningKey, challenge: B256) -> Vec<u8> {
+    use alloy_sol_types::SolValue;
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use p256::ecdsa::{Signature, signature::hazmat::PrehashSigner as _};
+    use sha2::{Digest, Sha256};
+
+    let prefix = r#"{"type":"webauthn.get","#;
+    let client_data = format!(
+        r#"{prefix}"challenge":"{}","origin":"https://vote.example","crossOrigin":false}}"#,
+        URL_SAFE_NO_PAD.encode(challenge)
+    );
+    let mut authenticator_data = Sha256::digest(b"vote.example").to_vec();
+    authenticator_data.push(0x05); // User present and user verified.
+    authenticator_data.extend_from_slice(&1u32.to_be_bytes());
+    let digest = Sha256::new()
+        .chain_update(&authenticator_data)
+        .chain_update(Sha256::digest(client_data.as_bytes()))
+        .finalize();
+    let signature: Signature = key.sign_prehash(&digest).unwrap();
+    let signature = signature.normalize_s().unwrap_or(signature).to_bytes();
+    (
+        B256::from_slice(&signature[..32]),
+        B256::from_slice(&signature[32..]),
+        U256::from(prefix.len()),
+        U256::from(1),
+        authenticator_data.as_slice(),
+        client_data.as_str(),
+    )
+        .abi_encode_params()
+}
+
+/// [DF-21] [TD-01] Both decryption APIs accept a valid kind-1 WebAuthn assertion
+/// and combine its share with a second party's. One byte over the proof limit fails.
+#[test]
+fn webauthn_partial_verifies_and_combines_at_the_proof_limit() {
+    use alloy_sol_types::{SolType, SolValue, sol_data};
+
+    let ceremony = ceremony();
+    let mut public = dkg::PublicOutputs {
+        ek: Arc::clone(&ceremony.outputs[2].public.ek),
+        evk: Arc::clone(&ceremony.outputs[2].public.evk),
+        crs: Arc::clone(&ceremony.outputs[2].public.crs),
+        verification_keys: ceremony.outputs[2].public.verification_keys.clone(),
+        backend_data: ceremony.outputs[2].public.backend_data.clone(),
+    };
+    // Keep the ceremony's real share commitment and supply a kind-1 credential in its VK.
+    type VerificationKey = (
+        sol_data::FixedBytes<32>,
+        sol_data::Uint<16>,
+        sol_data::Uint<8>,
+        sol_data::Bytes,
+        sol_data::FixedBytes<32>,
+    );
+    let (session, party, _, _, commitment) =
+        VerificationKey::abi_decode_params_validate(&public.verification_keys[0]).unwrap();
+    let key = p256::ecdsa::SigningKey::from_slice(&[0x42; 32]).unwrap();
+    let point = key.verifying_key().to_encoded_point(false);
+    public.verification_keys[0] =
+        (session, party, 1u8, &point.as_bytes()[1..], commitment).abi_encode_params();
+    let vk = &public.verification_keys[0];
+    let native_tally = Tally {
+        session,
+        context: &ceremony.context,
+        entries: &ciphertexts().entries,
+        shape: approved_shape(),
+        report_invalid: false,
+    };
+    let shared_tally = decryption::Tally {
+        session,
+        context: native_tally.context,
+        entries: native_tally.entries,
+        shape: native_tally.shape,
+        report_invalid: false,
+    };
+    let backend: &dyn DecryptionBackend = &decryption::insecure_dev::InsecureDev;
+    let sign_webauthn = |digest| {
+        let mut assertion = webauthn_assertion(&key, digest);
+        assert!(assertion.len() > 128);
+        // DF-21 permits trailing bytes. Keep the signature valid at the exact limit.
+        assertion.resize(dkg::MAX_DKG_SIGNATURE_BYTES, 0);
+        assertion
+    };
+    let shares = &ceremony.outputs;
+    let mut native = [
+        partial_decrypt(
+            &shares[0].sealed_dsk,
+            PASSPHRASE,
+            native_tally,
+            &sign_webauthn,
+        )
+        .unwrap(),
+        partial_decrypt(&shares[1].sealed_dsk, PASSPHRASE, native_tally, &|digest| {
+            sign(&ceremony.keys[1], digest)
+        })
+        .unwrap(),
+    ];
+    let mut shared = [
+        backend
+            .partial_decrypt(
+                &shares[0].sealed_dsk,
+                PASSPHRASE,
+                shared_tally,
+                &sign_webauthn,
+            )
+            .unwrap(),
+        backend
+            .partial_decrypt(&shares[1].sealed_dsk, PASSPHRASE, shared_tally, &|digest| {
+                sign(&ceremony.keys[1], digest)
+            })
+            .unwrap(),
+    ];
+    assert!(verify_partial(vk, party, native_tally, &native[0]));
+    assert!(backend.verify_partial(vk, party, shared_tally, &shared[0]));
+    let expected = RESULT.map(u64::from);
+    assert_eq!(
+        combine(&public, ceremony.threshold, native_tally, &native).unwrap(),
+        expected
+    );
+    assert_eq!(
+        backend
+            .combine(&public, ceremony.threshold, shared_tally, &shared)
+            .unwrap(),
+        expected
+    );
+
+    native[0].proof.push(0);
+    shared[0].proof.push(0);
+    assert!(!verify_partial(vk, party, native_tally, &native[0]));
+    assert!(!backend.verify_partial(vk, party, shared_tally, &shared[0]));
+    assert!(matches!(
+        combine(&public, ceremony.threshold, native_tally, &native),
+        Err(Error::InvalidPartial(index)) if index == party
+    ));
+    assert!(
+        backend
+            .combine(&public, ceremony.threshold, shared_tally, &shared)
+            .is_err()
+    );
+    let oversized_signature = |_| native[0].proof.clone();
+    assert!(matches!(
+        partial_decrypt(&shares[0].sealed_dsk, PASSPHRASE, native_tally, &oversized_signature),
+        Err(Error::InvalidPartial(index)) if index == party
+    ));
+    assert!(
+        backend
+            .partial_decrypt(
+                &shares[0].sealed_dsk,
+                PASSPHRASE,
+                shared_tally,
+                &oversized_signature
+            )
+            .is_err()
+    );
+}
