@@ -3,13 +3,14 @@
 mod common;
 
 use alloy_primitives::keccak256;
-use alloy_sol_types::{SolType, SolValue, sol_data};
+use alloy_sol_types::{SolType, sol_data};
 use common::{session, sign};
 use dkg::{
     Backend, BackendAdvance, Error, Params, Received, Round, State, dkg_init, dkg_round,
     dkg_round_with_publisher, verify_round_zero,
 };
 use protocol::board::{BROADCAST, verify_party_digest};
+use protocol::encoding::{Party, VerifierPolicy};
 
 struct ApprovalFixture;
 
@@ -54,18 +55,24 @@ fn round_zero_signatures_commit_to_the_approved_configuration() {
             .unwrap()
         })
         .unzip();
-    let commitment = keccak256(
-        (
-            params.backend_id.as_str(),
-            params.tfhe_params.as_str(),
-            params.parties.clone(),
-            params.t,
-            params.crs_max_bits,
-            params.config_hash,
-            params.verifier_policy.clone(),
-        )
-            .abi_encode_params(),
+    type Approval = (
+        sol_data::String,
+        sol_data::String,
+        sol_data::Array<Party>,
+        sol_data::Uint<8>,
+        sol_data::Uint<32>,
+        sol_data::FixedBytes<32>,
+        VerifierPolicy,
     );
+    let commitment = keccak256(Approval::abi_encode_params(&(
+        &params.backend_id,
+        &params.tfhe_params,
+        &params.parties,
+        params.t,
+        params.crs_max_bits,
+        params.config_hash,
+        params.verifier_policy.clone(),
+    )));
     for (message, party) in messages.iter().zip(&params.parties) {
         type SignedMessage = (
             sol_data::String,
