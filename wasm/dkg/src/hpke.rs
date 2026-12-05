@@ -70,6 +70,12 @@ fn entropy() -> Result<Zeroizing<[u8; 32]>, Error> {
     Ok(seed)
 }
 
+pub(crate) fn valid_public_key(key: &[u8; 32]) -> bool {
+    // X25519 clamps the fixed public scalar. A low-order input produces an all-zero result,
+    // including equivalent noncanonical encodings accepted by X25519.
+    x25519_dalek::x25519([0; 32], *key) != [0; 32]
+}
+
 /// Encrypts under the RFC 9180 base-mode suite of [DF-08], using empty associated data.
 pub fn seal(recipient: &[u8; 32], info: &[u8], payload: &[u8]) -> Result<Ciphertext, Error> {
     let recipient =

@@ -24,6 +24,7 @@ protocol = { path = "../../protocol", default-features = false }
 rand = { version = "0.10.3", default-features = false, features = ["std_rng"] }
 serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"
+x25519-dalek = { version = "3.0.0", default-features = false }
 zeroize = { version = "1.8.2", features = ["derive", "serde"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

@@ -24,6 +24,8 @@ Only the **cipher tally** is ever decrypted, never an individual ballot. Before 
 
 `insecure-dev/v1` uses each party's Shamir share as its partial ([ADR-0066](../adr/0066-cryptographic-building-blocks.md) point 3). The party opens its sealed share for the supplied session and checks each cipher tally entry against the recorded TFHE parameters and tally width ([data formats §2](data-formats.md#2-tfhe-objects)). It signs the partial digest defined in [data formats §3](data-formats.md#3-hashing-and-domain-separation) with its DKG credential. Computing the digest requires only the public context and the exact tally bytes in entry order. The backend performs no homomorphic preprocessing.
 
+The proof uses the DKG credential's signature encoding, including WebAuthn assertions ([data formats §3.1](data-formats.md#31-signature-encodings)). It has the same 64 KiB size limit as DKG signatures.
+
 `verify_partial` looks up the session, party, credential and share commitment from the party's approved [verification key](key-generation.md#7-backends), checks the session and party index, recomputes the commitment from the supplied share and verifies the signature. `combine` checks the EK, EvK and CRS hashes, rejects invalid or duplicate partials and interpolates the key from the approved threshold of distinct shares. It authenticates and reads the encrypted client key with a size limit and compute parameter checks, then decrypts the bounded, conformant entries. The caller supplies the approved session, threshold and outputs and checks the attestation gate before requesting a partial (§§2–3). Publishing a threshold of development shares exposes the full key ([key generation §7](key-generation.md#7-backends)).
 
 ## 2. Flow

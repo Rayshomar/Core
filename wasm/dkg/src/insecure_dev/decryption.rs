@@ -16,6 +16,8 @@ use protocol::sealed_secret::{self, Kind, SealedSecret};
 use tfhe::integer::{ClientKey, RadixCiphertext};
 use zeroize::Zeroizing;
 
+use crate::MAX_DKG_SIGNATURE_BYTES;
+
 use super::{
     NONCE_LEN, PublicOutputs, SHARE_LEN, TAG_LEN, VerificationKey, check_public_outputs,
     client_key_aad, field_mul, share_commitment,
@@ -177,6 +179,9 @@ pub fn partial_decrypt(
 
     let commitment = share_commitment(tally.session, party, share);
     let proof = sign(partial_hash(tally.session, party, digest, commitment));
+    if proof.len() > MAX_DKG_SIGNATURE_BYTES {
+        return Err(Error::InvalidPartial(party));
+    }
     Ok(Partial {
         party,
         share: share.to_vec(),
@@ -206,9 +211,10 @@ pub fn verify_partial(
     tally: Tally<'_>,
     partial: &Partial,
 ) -> bool {
-    tally
-        .digest()
-        .is_ok_and(|digest| verify_binding(verification_key, party, tally.session, digest, partial))
+    partial.proof.len() <= MAX_DKG_SIGNATURE_BYTES
+        && tally.digest().is_ok_and(|digest| {
+            verify_binding(verification_key, party, tally.session, digest, partial)
+        })
 }
 
 fn verify_binding(
@@ -263,6 +269,12 @@ pub fn combine(
     let parties = public.verification_keys.len();
     if threshold < 2 || partials.len() < threshold || partials.len() > parties {
         return Err(Error::Threshold);
+    }
+    if let Some(partial) = partials
+        .iter()
+        .find(|partial| partial.proof.len() > MAX_DKG_SIGNATURE_BYTES)
+    {
+        return Err(Error::InvalidPartial(partial.party));
     }
     let digest = tally.digest()?;
     let mut seen = HashSet::with_capacity(partials.len());

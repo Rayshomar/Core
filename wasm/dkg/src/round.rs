@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use protocol::board::BROADCAST;
@@ -6,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::hpke::{self, Ciphertext, SecretKey};
+use crate::message::round_zero_approval;
 use crate::{Backend, Error, MAX_DKG_SIGNATURE_BYTES, Message, Outgoing, Params, Received, Round};
 
 /// A local ceremony snapshot. Its serialization contains the ephemeral private key and
@@ -164,7 +166,7 @@ pub fn verify_round_zero(params: &Params, message: &Message) -> Result<(), Error
         return Err(Error::UnexpectedMessage);
     }
     message.round_zero_key()?;
-    message.verify_signature(params)
+    message.verify_signature(params, || message.signing_hash(params))
 }
 
 /// Authenticates the complete round inbox and advances local state ([KG-09], [KG-19], [DF-08]).
@@ -282,8 +284,9 @@ fn sign_message(
         payload,
         signature: Vec::new(),
     };
-    message.signature = sign(message.signing_hash(params));
-    message.verify_signature(params)?;
+    let digest = message.signing_hash(params);
+    message.signature = sign(digest);
+    message.verify_signature(params, || digest)?;
     Ok(message)
 }
 
@@ -305,6 +308,8 @@ fn authenticate_inbox<'a>(
         }
     }
     let mut inbox = BTreeMap::new();
+    // Every round-zero sender signs the same encoded approval fields.
+    let approval = OnceCell::new();
     for message in messages {
         if message.payload.len() > backend.payload_limit(round, message.to, &state.params)
             || message.signature.len() > MAX_DKG_SIGNATURE_BYTES
@@ -319,10 +324,16 @@ fn authenticate_inbox<'a>(
             return Err(Error::UnexpectedMessage);
         }
         if round == 0 {
-            verify_round_zero(&state.params, message)?;
-        } else {
-            message.verify_signature(&state.params)?;
+            message.round_zero_key()?;
         }
+        message.verify_signature(&state.params, || {
+            let approval = if round == 0 {
+                approval.get_or_init(|| round_zero_approval(&state.params))
+            } else {
+                &[][..]
+            };
+            message.signing_hash_with_approval(approval)
+        })?;
         if let Some(first) = inbox.insert(slot, message) {
             return Err(state.reject_conflict(first, message));
         }

@@ -3,6 +3,7 @@
 //! The dealer backend supplies the operations so its share encoding, field arithmetic and
 //! client key recovery can stay together.
 
+use dkg::MAX_DKG_SIGNATURE_BYTES;
 pub use dkg::insecure_dev::decryption::{
     Error, Partial, Tally, combine, partial_decrypt, verify_partial,
 };
@@ -81,5 +82,24 @@ fn dealer_partial(partial: &crate::Partial) -> Partial {
 }
 
 fn valid_partial(partial: &crate::Partial) -> bool {
-    partial.payload.len() == 32 && partial.proof.len() <= 128
+    partial.payload.len() == 32 && partial.proof.len() <= MAX_DKG_SIGNATURE_BYTES
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// [DF-21] The size check admits the ABI fields of a WebAuthn assertion.
+    #[test]
+    fn admits_webauthn_sized_proofs_before_credential_verification() {
+        // A WebAuthn assertion has six ABI head words, before the two dynamic fields.
+        let mut partial = crate::Partial {
+            party: 1,
+            payload: vec![0; 32],
+            proof: vec![0; 512],
+        };
+        assert!(valid_partial(&partial));
+        partial.proof.resize(MAX_DKG_SIGNATURE_BYTES + 1, 0);
+        assert!(!valid_partial(&partial));
+    }
 }

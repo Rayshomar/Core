@@ -1364,6 +1364,7 @@ dependencies = [
  "serde_json",
  "tfhe",
  "thiserror",
+ "x25519-dalek",
  "zeroize",
 ]
 

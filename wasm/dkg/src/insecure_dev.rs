@@ -193,9 +193,10 @@ pub fn dkg_finalize(
         &share,
     )?;
 
+    let approval = crate::message::round_zero_approval(params);
     let approvals: Vec<_> = round_zero
         .iter()
-        .map(|message| message.signing_hash(params))
+        .map(|message| message.signing_hash_with_approval(&approval))
         .collect();
     let transcript_hash = transcript_hash(params.session_id, approvals, public);
     let (commitments, _) = output.commitments.as_chunks::<32>();

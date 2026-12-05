@@ -3,9 +3,22 @@ use protocol::board::{BROADCAST, DkgMessage, verify_party_digest};
 use protocol::encoding::{B256, DkgApproval, dkg_message_hash};
 use serde::{Deserialize, Serialize};
 
-use crate::{Backend, Error, MAX_DKG_SIGNATURE_BYTES, Params};
+use crate::{Backend, Error, MAX_DKG_SIGNATURE_BYTES, Params, hpke};
 
 type BoardPayload = (sol_data::Bytes, sol_data::Bytes);
+
+pub(crate) fn round_zero_approval(params: &Params) -> Vec<u8> {
+    DkgApproval {
+        backend_id: &params.backend_id,
+        tfhe_params: &params.tfhe_params,
+        parties: &params.parties,
+        t: params.t,
+        crs_max_bits: params.crs_max_bits,
+        config_hash: params.config_hash,
+        verifier_policy: &params.verifier_policy,
+    }
+    .encode()
+}
 
 /// Signed round message ([KG-08], [KG-09]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,7 +38,8 @@ pub struct Message {
 }
 
 impl Message {
-    /// Extracts the ephemeral X25519 public key in a round-0 broadcast ([KG-09]).
+    /// Validates and extracts the ephemeral X25519 public key in a round-0 broadcast
+    /// ([KG-09], [DF-08]).
     /// Verify the approval before using its key.
     pub fn round_zero_key(&self) -> Result<[u8; 32], Error> {
         if self.round != 0 || self.to != BROADCAST {
@@ -35,34 +49,28 @@ impl Message {
             .as_slice()
             .try_into()
             .ok()
-            .filter(|key| *key != [0; 32])
+            .filter(hpke::valid_public_key)
             .ok_or(Error::InvalidPayload)
     }
 
     /// Digest the sender signs, including each session approval field in round 0
     /// ([KG-08], [KG-09], [SM-20], [SM-27]).
     pub fn signing_hash(&self, params: &Params) -> B256 {
-        let approval = if self.round == 0 {
-            DkgApproval {
-                backend_id: &params.backend_id,
-                tfhe_params: &params.tfhe_params,
-                parties: &params.parties,
-                t: params.t,
-                crs_max_bits: params.crs_max_bits,
-                config_hash: params.config_hash,
-                verifier_policy: &params.verifier_policy,
-            }
-            .encode()
+        if self.round == 0 {
+            self.signing_hash_with_approval(&round_zero_approval(params))
         } else {
-            Vec::new()
-        };
+            self.signing_hash_with_approval(&[])
+        }
+    }
+
+    pub(crate) fn signing_hash_with_approval(&self, approval: &[u8]) -> B256 {
         dkg_message_hash(
             self.session_id,
             self.round,
             self.from,
             self.to,
             &self.payload,
-            &approval,
+            approval,
         )
     }
 
@@ -110,14 +118,42 @@ impl Message {
         })
     }
 
-    pub(crate) fn verify_signature(&self, params: &Params) -> Result<(), Error> {
+    pub(crate) fn verify_signature(
+        &self,
+        params: &Params,
+        digest: impl FnOnce() -> B256,
+    ) -> Result<(), Error> {
         if self.signature.len() > MAX_DKG_SIGNATURE_BYTES {
             return Err(Error::TooLarge);
         }
         let party = params.party(self.from).ok_or(Error::UnexpectedMessage)?;
-        if !verify_party_digest(party, self.signing_hash(params), &self.signature) {
+        if !verify_party_digest(party, digest(), &self.signature) {
             return Err(Error::InvalidSignature);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// [KG-09] [DF-08] Refuse a nonzero X25519 key that cannot establish an HPKE secret.
+    #[test]
+    fn round_zero_rejects_nonzero_low_order_key() {
+        let mut payload = vec![0; 32];
+        payload[0] = 1;
+        let message = Message {
+            session_id: B256::ZERO,
+            round: 0,
+            from: 1,
+            to: BROADCAST,
+            payload,
+            signature: Vec::new(),
+        };
+        assert!(matches!(
+            message.round_zero_key(),
+            Err(Error::InvalidPayload)
+        ));
     }
 }

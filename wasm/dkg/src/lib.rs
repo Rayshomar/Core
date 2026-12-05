@@ -20,7 +20,8 @@ pub use round::{
 
 /// A round-zero approval contains exactly one X25519 public key ([KG-09]).
 pub const MAX_ROUND_ZERO_PAYLOAD_BYTES: usize = 32;
-/// Maximum encoded DKG signature, including WebAuthn authenticator and client data.
+/// Maximum encoded DKG credential signature, including WebAuthn authenticator and client data.
+/// The development backend applies this limit to partial proofs from the same credentials.
 pub const MAX_DKG_SIGNATURE_BYTES: usize = 64 * 1024;
 /// Maximum ABI board wrapper for a round-zero key and its signature ([DF-05]).
 pub const MAX_ROUND_ZERO_BOARD_BYTES: usize =
