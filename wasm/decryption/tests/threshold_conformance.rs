@@ -460,7 +460,7 @@ fn shared_backend_interface_verifies_and_combines() {
 }
 
 fn webauthn_assertion(key: &p256::ecdsa::SigningKey, challenge: B256) -> Vec<u8> {
-    use alloy_sol_types::SolValue;
+    use alloy_sol_types::{SolType, sol_data};
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use p256::ecdsa::{Signature, signature::hazmat::PrehashSigner as _};
     use sha2::{Digest, Sha256};
@@ -479,22 +479,29 @@ fn webauthn_assertion(key: &p256::ecdsa::SigningKey, challenge: B256) -> Vec<u8>
         .finalize();
     let signature: Signature = key.sign_prehash(&digest).unwrap();
     let signature = signature.normalize_s().unwrap_or(signature).to_bytes();
-    (
+    type Assertion = (
+        sol_data::FixedBytes<32>,
+        sol_data::FixedBytes<32>,
+        sol_data::Uint<256>,
+        sol_data::Uint<256>,
+        sol_data::Bytes,
+        sol_data::String,
+    );
+    Assertion::abi_encode_params(&(
         B256::from_slice(&signature[..32]),
         B256::from_slice(&signature[32..]),
         U256::from(prefix.len()),
         U256::from(1),
         authenticator_data.as_slice(),
         client_data.as_str(),
-    )
-        .abi_encode_params()
+    ))
 }
 
 /// [DF-21] [TD-01] Both decryption APIs accept a valid kind-1 WebAuthn assertion
 /// and combine its share with a second party's. One byte over the proof limit fails.
 #[test]
 fn webauthn_partial_verifies_and_combines_at_the_proof_limit() {
-    use alloy_sol_types::{SolType, SolValue, sol_data};
+    use alloy_sol_types::{SolType, sol_data};
 
     let ceremony = ceremony();
     let mut public = dkg::PublicOutputs {
@@ -516,8 +523,13 @@ fn webauthn_partial_verifies_and_combines_at_the_proof_limit() {
         VerificationKey::abi_decode_params_validate(&public.verification_keys[0]).unwrap();
     let key = p256::ecdsa::SigningKey::from_slice(&[0x42; 32]).unwrap();
     let point = key.verifying_key().to_encoded_point(false);
-    public.verification_keys[0] =
-        (session, party, 1u8, &point.as_bytes()[1..], commitment).abi_encode_params();
+    public.verification_keys[0] = VerificationKey::abi_encode_params(&(
+        session,
+        party,
+        1u8,
+        &point.as_bytes()[1..],
+        commitment,
+    ));
     let vk = &public.verification_keys[0];
     let native_tally = Tally {
         session,

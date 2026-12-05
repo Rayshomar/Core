@@ -3,7 +3,7 @@
 mod common;
 
 use alloy_primitives::keccak256;
-use alloy_sol_types::SolValue;
+use alloy_sol_types::{SolType, SolValue, sol_data};
 use common::{session, sign};
 use dkg::{
     Backend, BackendAdvance, Error, Params, Received, Round, State, dkg_init, dkg_round,
@@ -58,27 +58,33 @@ fn round_zero_signatures_commit_to_the_approved_configuration() {
         (
             params.backend_id.as_str(),
             params.tfhe_params.as_str(),
-            params.parties.as_slice(),
+            params.parties.clone(),
             params.t,
             params.crs_max_bits,
             params.config_hash,
-            &params.verifier_policy,
+            params.verifier_policy.clone(),
         )
             .abi_encode_params(),
     );
     for (message, party) in messages.iter().zip(&params.parties) {
-        let expected = keccak256(
-            (
-                "rayshomar/dkg-message/v1",
-                params.session_id,
-                0u16,
-                message.from,
-                BROADCAST,
-                message.payload.as_slice(),
-                commitment,
-            )
-                .abi_encode_params(),
+        type SignedMessage = (
+            sol_data::String,
+            sol_data::FixedBytes<32>,
+            sol_data::Uint<16>,
+            sol_data::Uint<16>,
+            sol_data::Uint<16>,
+            sol_data::Bytes,
+            sol_data::FixedBytes<32>,
         );
+        let expected = keccak256(SignedMessage::abi_encode_params(&(
+            "rayshomar/dkg-message/v1",
+            params.session_id,
+            0u16,
+            message.from,
+            BROADCAST,
+            &message.payload,
+            commitment,
+        )));
         assert!(verify_party_digest(party, expected, &message.signature));
     }
     let signer = |digest| sign(&keys[0], digest);

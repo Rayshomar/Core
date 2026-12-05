@@ -1215,7 +1215,7 @@ version = "0.0.0"
 dependencies = [
  "alloy-primitives",
  "alloy-sol-types",
- "base64",
+ "base64 0.22.1",
  "dkg",
  "k256",
  "p256",
