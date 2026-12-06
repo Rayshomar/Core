@@ -100,6 +100,8 @@ A job that takes an hour or more (today `fhe-test-long`) starts on its own only 
 
 Jobs without a database run with `SQLX_OFFLINE=true`. Debug builds carry line tables only (`CARGO_PROFILE_DEV_DEBUG=line-tables-only`). Caches: Cargo registry (keyed on `Cargo.lock`), `target/` per job (keyed on `rust-toolchain.toml` only, so each job has one entry that every run overwrites; the job ends with `cargo clean --workspace`, so it keeps dependencies only), `sqlx-cli`, `cargo-deny`. A change to a variable that rebuilds every artifact (a `CARGO_PROFILE_*`, `RUSTFLAGS`) bumps the `-vN` of the `target/` cache keys, so the old artifacts are not carried along. Builds of replaced dependency versions stay in a `target/` entry until the toolchain or the `-vN` changes; bump the `-vN` when the entries have grown large. The runner host deletes cache entries that no job has read for 7 days, and the least recently read ones when its disk passes 80%.
 
+Every job logs `CI resources: cpu_time_seconds=… peak_memory_mib=…` after its script, including on failure. These are cgroup counters for the job container: CPU time summed over its processes and peak memory including page cache. PostgreSQL and other service containers are separate and are not included. If the runner does not expose cgroup counters, the log says `unavailable`. Compare these measurements across several pipelines before changing job concurrency or test coverage.
+
 CI/CD variables the owner may set (Settings → CI/CD → Variables), none is required:
 
 | Variable | Purpose |

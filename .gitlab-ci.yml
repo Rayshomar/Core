@@ -36,7 +36,14 @@ variables:
 # it stale test executables pile up. The target/ key leaves out Cargo.lock: each job has one entry
 # that every run overwrites, and a dependency change rebuilds only the changed crates. Keyed on
 # Cargo.lock, every lock-file version left a full set of entries on the runner's disk.
+.measure-resources:
+  # Capture the build container's counters in the main shell. GitLab runs after_script
+  # in a separate execution context whose cgroup counters start from zero.
+  before_script:
+    - trap 'sh "$CI_PROJECT_DIR/scripts/ci-resource-stats.sh"' EXIT
+
 .rust:
+  extends: .measure-resources
   image: $RUST_IMAGE
   cache:
     - key:
@@ -48,6 +55,7 @@ variables:
         files: [rust-toolchain.toml]
       paths: [target/]
   before_script:
+    - trap 'sh "$CI_PROJECT_DIR/scripts/ci-resource-stats.sh"' EXIT
     - |
       if [ -n "$CARGO_CONFIG_TOML" ]; then
         mkdir -p "$CARGO_HOME"
@@ -188,6 +196,7 @@ wasm32:
 # outside the project dir, so it cannot be cached. A runner that cannot reach that host sets
 # FOUNDRY_IMAGE to an image with solc built in (contracts/ci.Dockerfile).
 foundry:
+  extends: .measure-resources
   image:
     name: $FOUNDRY_IMAGE
     entrypoint: [""]
@@ -268,6 +277,7 @@ tally-platform:
 
 # Python standard library only, nothing to install (ADR-0064 section 1).
 req-ids:
+  extends: .measure-resources
   image: $PYTHON_IMAGE
   script:
     - python3 -m unittest discover scripts/tests
