@@ -37,9 +37,10 @@ variables:
 # that every run overwrites, and a dependency change rebuilds only the changed crates. Keyed on
 # Cargo.lock, every lock-file version left a full set of entries on the runner's disk.
 .measure-resources:
-  # cgroup counters cover the whole job container, including Cargo's child processes.
-  after_script:
-    - sh "$CI_PROJECT_DIR/scripts/ci-resource-stats.sh"
+  # Capture the build container's counters in the main shell. GitLab runs after_script
+  # in a separate execution context whose cgroup counters start from zero.
+  before_script:
+    - trap 'sh "$CI_PROJECT_DIR/scripts/ci-resource-stats.sh"' EXIT
 
 .rust:
   extends: .measure-resources
@@ -54,6 +55,7 @@ variables:
         files: [rust-toolchain.toml]
       paths: [target/]
   before_script:
+    - trap 'sh "$CI_PROJECT_DIR/scripts/ci-resource-stats.sh"' EXIT
     - |
       if [ -n "$CARGO_CONFIG_TOML" ]; then
         mkdir -p "$CARGO_HOME"
@@ -238,7 +240,6 @@ tally-determinism:
   after_script:
     - cd research/tally-determinism && tar czf results.tar.gz results
     - echo "=== BEGIN results.tar.gz base64 ===" && base64 -w 0 results.tar.gz && echo && echo "=== END ==="
-    - sh "$CI_PROJECT_DIR/scripts/ci-resource-stats.sh"
   artifacts:
     when: always
     paths: [research/tally-determinism/results/, research/tally-determinism/results.tar.gz]
