@@ -76,14 +76,16 @@ zeroize = "1.8.2"
 
 [features]
 # The native development key backend also enables q = 1 ([TD-02], BA-06).
-insecure-dev = ["dep:dkg", "dkg/insecure-dev"]
+insecure-dev = ["dkg/insecure-dev"]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-dkg = { path = "wasm/dkg", optional = true }
+dkg = { path = "wasm/dkg" }
+tfhe = { version = "=1.8.1", default-features = false }
 
 [dev-dependencies]
 # The WebAuthn challenges of the registration conformance tests.
 base64 = "0.22.1"
+cid = { version = "0.11.3", default-features = false, features = ["alloc"] }
 http-body-util = "0.1.5"
 # The parties' P-256 signatures in the board conformance tests.
 p256 = { version = "0.13.2", default-features = false, features = ["ecdsa"] }

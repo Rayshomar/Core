@@ -7,6 +7,8 @@ pub mod auth;
 pub mod bulletin;
 pub mod clock;
 pub mod config;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod dkg;
 pub mod elections;
 pub mod error;
 pub mod http;

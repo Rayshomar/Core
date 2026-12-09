@@ -1,0 +1,342 @@
+//! Native opt-in ceremony with the real TFHE backend and two in-process authorities.
+
+use super::*;
+use dkg::insecure_dev::InsecureDev;
+use dkg::{ArtifactFetcher, ArtifactRef, Finalized, PublicOutputs, dkg_round_with_publisher};
+use protocol::sealed_secret::{KdfParams, Kind, SealedSecret};
+
+const PASSPHRASE: &[u8] = b"native conformance authority";
+
+/// #158. [KG-10] [KG-12] [KG-13] [DF-05] [DF-06] [DF-23] [SM-06] Compare the
+/// signed board with independently finalized authority transcripts. Make the share write
+/// fail after the last round, restart, and check ordering and worker cache isolation.
+#[sqlx::test(migrations = "db/migrations")]
+#[ignore = "pending #40"]
+async fn native_ceremony_requires_a_durable_share_and_checked_public_outputs(db: PgPool) {
+    let c = Ceremony::new(&db).await;
+    let backend = InsecureDev;
+    let (_, lifecycle, tick) = c.process(Arc::new(InsecureDev));
+    tick.tick().await.unwrap();
+    let params = c.params().await;
+    let (mut parties, approvals): (Vec<_>, Vec<_>) = [Who::P256, Who::K1]
+        .into_iter()
+        .map(|who| c.approval(&params, &backend, who))
+        .unzip();
+    for (who, message) in [Who::P256, Who::K1].into_iter().zip(&approvals) {
+        c.post(&params, who, message).await;
+    }
+
+    sqlx::query(
+        "ALTER TABLE core_secret.dsk_share ADD CONSTRAINT fixture_no_share CHECK (false) NOT VALID",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    // The test observes the board and database after a recoverable storage failure.
+    let _ = tick.tick().await;
+    let locked_log = c.log().await;
+    assert_eq!(messages(&locked_log, 0).len(), 3);
+    let dealer = messages(&locked_log, 1);
+    assert_eq!(dealer.len(), 4);
+    assert!(dealer.iter().all(|message| message.leaf.is_zero()));
+    assert_eq!(
+        dealer
+            .iter()
+            .map(|message| message.to)
+            .collect::<std::collections::BTreeSet<_>>(),
+        [1, 2, 3, BROADCAST].into_iter().collect()
+    );
+    assert_board_state(
+        &db,
+        c.attempt,
+        &c.board,
+        AttemptState::Starting,
+        Phase::Locked,
+        None,
+    )
+    .await;
+    assert!(transitions(&locked_log).all(|(_, t)| t.action != u8::from(TransitionAction::Unlock)));
+
+    let (evk_uri, evk) = {
+        let stored = c.artifacts.chunks.lock().unwrap();
+        assert_eq!(stored.len(), 1);
+        let (uri, chunks) = stored.iter().next().unwrap();
+        (uri.clone(), Arc::<[u8]>::from(chunks[0].as_ref()))
+    };
+    let fetch = |reference: &ArtifactRef| {
+        assert_eq!(reference.uri, evk_uri);
+        assert!(reference.matches(&evk));
+        Ok(evk.clone())
+    };
+    let mut authorities = Vec::new();
+    for (who, mut authority) in [Who::P256, Who::K1].into_iter().zip(parties.drain(..)) {
+        for round in 0..backend.rounds() {
+            let inbox = c.round(&params, &backend, round, authority.party()).await;
+            let result = dkg_round_with_publisher(
+                &mut authority,
+                &backend,
+                &inbox,
+                &|digest| c.sign(who, digest),
+                &|_| panic!("only the Core dealer uploads the EvK"),
+            )
+            .unwrap();
+            if round == 1 {
+                assert!(matches!(result, Round::Done));
+            }
+        }
+        authorities.push(backend.finalize(authority, PASSPHRASE, &fetch).unwrap());
+    }
+
+    sqlx::query("ALTER TABLE core_secret.dsk_share DROP CONSTRAINT fixture_no_share")
+        .execute(&db)
+        .await
+        .unwrap();
+    drop((lifecycle, tick));
+    let (_, restarted, tick) = c.process(Arc::new(InsecureDev));
+    restarted.reconcile_all().await.unwrap();
+    tick.tick().await.unwrap();
+    assert_board_state(
+        &db,
+        c.attempt,
+        &c.board,
+        AttemptState::InProgress,
+        Phase::Open,
+        None,
+    )
+    .await;
+
+    let log = c.log().await;
+    assert!(
+        locked_log
+            .iter()
+            .zip(&log)
+            .all(|(before, after)| before.entry_hash == after.entry_hash)
+    );
+    assert_eq!(messages(&log, 0).len(), 3);
+    assert_eq!(messages(&log, 1).len(), 4);
+    let published: Vec<_> = transitions(&log)
+        .filter(|(_, t)| t.action == u8::from(TransitionAction::PublishKeys))
+        .collect();
+    assert_eq!(published.len(), 1);
+    let unlocks: Vec<_> = transitions(&log)
+        .filter(|(_, t)| t.action == u8::from(TransitionAction::Unlock))
+        .collect();
+    assert_eq!(unlocks.len(), 1);
+    assert!(published[0].0 < unlocks[0].0);
+    let keys = PublishedKeys::abi_decode(&published[0].1.data).unwrap();
+    assert_eq!(keys.evk.strategy, 3);
+    assert_eq!(keys.evk.uri, evk_uri);
+    for Finalized {
+        public,
+        transcript_hash,
+        ..
+    } in &authorities
+    {
+        assert_eq!(keys.transcriptHash, *transcript_hash);
+        assert!(keys.ek.matches(&public.ek));
+        assert!(keys.evk.matches(&public.evk));
+        assert!(keys.crs.matches(&public.crs));
+        assert_eq!(keys.vks.len(), public.verification_keys.len());
+        for (reference, vk) in keys.vks.iter().zip(&public.verification_keys) {
+            assert!(reference.matches(vk));
+        }
+    }
+    let shares: Vec<i16> = sqlx::query_scalar(
+        "SELECT party_index FROM core_secret.dsk_share
+         WHERE attempt_id = $1 AND data IS NOT NULL AND destroyed_at IS NULL",
+    )
+    .bind(Uuid::from(c.attempt))
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    assert_eq!(shares, [3]);
+    let transcript: Vec<u8> = sqlx::query_scalar(
+        "SELECT transcript_hash FROM dkg_session WHERE attempt_id = $1 AND status = 'completed'",
+    )
+    .bind(Uuid::from(c.attempt))
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(transcript, keys.transcriptHash.as_slice());
+    let unlock_audits: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM state_transition WHERE attempt_id = $1 AND from_state = 'starting'
+           AND to_state = 'in_progress' AND actor = 'core'",
+    )
+    .bind(Uuid::from(c.attempt))
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(unlock_audits, 1);
+
+    // A fresh worker cache loads once even if two callers start together.
+    let (worker, _, _) = c.process(Arc::new(InsecureDev));
+    let before = c.artifacts.fetches.load(Ordering::SeqCst);
+    let (one, two) = tokio::join!(
+        worker.evaluation_key(c.attempt),
+        worker.evaluation_key(c.attempt)
+    );
+    assert!(Arc::ptr_eq(&one.unwrap(), &two.unwrap()));
+    assert_eq!(c.artifacts.fetches.load(Ordering::SeqCst), before + 1);
+    let foreign = Ceremony::new(&db).await;
+    custody::initialize(&foreign).await;
+    let mut foreign_keys = keys.clone();
+    foreign_keys.evk.hash = B256::repeat_byte(0x4e);
+    foreign.board.publish_keys(foreign_keys).await.unwrap();
+    foreign.board.unlock().await.unwrap();
+    assert!(worker.evaluation_key(foreign.attempt).await.is_err());
+    // Reuse the valid TFHE objects to test recovery against the board's published references
+    // without generating another server key for each fault.
+    let reference_bytes = c.artifacts.chunks.lock().unwrap()[&evk_uri][0].clone();
+    check_published_references(&db, &authorities[0], &keys, &reference_bytes).await;
+}
+
+struct ApprovedOutputs {
+    public: Arc<PublicOutputs>,
+    transcript: B256,
+}
+
+impl Backend for ApprovedOutputs {
+    fn backend_id(&self) -> &str {
+        BACKEND
+    }
+
+    fn rounds(&self) -> u16 {
+        1
+    }
+
+    fn finalize(
+        &self,
+        state: State,
+        passphrase: &[u8],
+        _: &ArtifactFetcher<'_>,
+    ) -> Result<Finalized, dkg::Error> {
+        assert!(state.current_round().is_none());
+        let sealed_dsk = SealedSecret::seal(
+            Kind::DecryptionShare,
+            KdfParams::default(),
+            passphrase,
+            b"opaque test share",
+        )
+        .unwrap();
+        Ok(Finalized {
+            public: PublicOutputs {
+                ek: self.public.ek.clone(),
+                evk: self.public.evk.clone(),
+                crs: self.public.crs.clone(),
+                verification_keys: self.public.verification_keys.clone(),
+                backend_data: self.public.backend_data.clone(),
+            },
+            transcript_hash: self.transcript,
+            sealed_dsk,
+        })
+    }
+}
+
+// [KG-13] [DF-05] [DF-06] A matching publication is the control for cases that differ in
+// exactly one board commitment or in whether the URI named by the board can be fetched.
+async fn check_published_references(
+    db: &PgPool,
+    valid: &Finalized,
+    keys: &PublishedKeys,
+    evk: &Bytes,
+) {
+    let local = Arc::new(ApprovedOutputs {
+        public: Arc::new(PublicOutputs {
+            ek: valid.public.ek.clone(),
+            evk: valid.public.evk.clone(),
+            crs: valid.public.crs.clone(),
+            verification_keys: valid.public.verification_keys.clone(),
+            backend_data: valid.public.backend_data.clone(),
+        }),
+        transcript: valid.transcript_hash,
+    });
+    for fault in [
+        "EK",
+        "EvK",
+        "CRS",
+        "unavailable EvK",
+        "wrong CRS capacity",
+        "none",
+    ] {
+        let c = Ceremony::new(db).await;
+        let candidates = if fault == "wrong CRS capacity" { 3 } else { 2 };
+        if candidates != 2 {
+            sqlx::query(
+                "UPDATE election SET ballot_params = jsonb_set(ballot_params, '{candidates}', '3')
+                         WHERE current_attempt_id = $1",
+            )
+            .bind(Uuid::from(c.attempt))
+            .execute(db)
+            .await
+            .unwrap();
+        }
+        let (_, engine, tick) = c.process(local.clone());
+        tick.tick().await.unwrap();
+        let params = c.params_with_candidates(candidates).await;
+        for who in [Who::P256, Who::K1] {
+            let (_, approval) = c.approval(&params, &*local, who);
+            c.post(&params, who, &approval).await;
+        }
+        let mut published = keys.clone();
+        match fault {
+            "EK" => published.ek.hash = B256::repeat_byte(0x71),
+            "EvK" => published.evk.hash = B256::repeat_byte(0x72),
+            "CRS" => published.crs.hash = B256::repeat_byte(0x73),
+            "unavailable EvK" => published.evk.uri = URI.into(),
+            "none" | "wrong CRS capacity" => {}
+            _ => unreachable!(),
+        }
+        c.artifacts.set(&keys.evk.uri, vec![evk.clone()]);
+        // Model a signed publication already present when a process resumes finalization.
+        c.board.publish_keys(published.clone()).await.unwrap();
+        // Inline bytes must still be available after a publication is recovered.
+        for (kind, reference, data) in [
+            ("ek", &published.ek, &valid.public.ek),
+            ("crs", &published.crs, &valid.public.crs),
+        ] {
+            sqlx::query(
+                "INSERT INTO key_material (id, attempt_id, kind, hash, data)
+                         VALUES ($1, $2, $3::key_kind, $4, $5)
+                         ON CONFLICT (attempt_id, kind, party_index)
+                         DO UPDATE SET hash = EXCLUDED.hash, data = EXCLUDED.data",
+            )
+            .bind(Uuid::now_v7())
+            .bind(Uuid::from(c.attempt))
+            .bind(kind)
+            .bind(reference.hash.as_slice())
+            .bind(data.as_ref())
+            .execute(db)
+            .await
+            .unwrap();
+        }
+        for _ in 0..3 {
+            if fault == "none" {
+                tick.tick().await.unwrap();
+            } else {
+                let _ = tick.tick().await;
+            }
+        }
+        if fault == "none" {
+            assert_board_state(
+                db,
+                c.attempt,
+                &c.board,
+                AttemptState::InProgress,
+                Phase::Open,
+                None,
+            )
+            .await;
+        } else {
+            assert_eq!(c.board.phase().await.unwrap(), Phase::Locked, "{fault}");
+            assert!(
+                transitions(&c.log().await)
+                    .all(|(_, t)| t.action != u8::from(TransitionAction::Unlock)),
+                "{fault}"
+            );
+            engine
+                .run(c.attempt, Edge::Cancel, Actor::Core)
+                .await
+                .unwrap();
+        }
+    }
+}
