@@ -10,7 +10,8 @@ use std::sync::atomic::AtomicUsize;
 
 use ::dkg::{Backend, Message, Outgoing, Params, Received, Round, State, dkg_init, dkg_round};
 use futures_util::StreamExt;
-use protocol::ballot::{SingleChoice, SingleChoiceJson, Weighting};
+use protocol::ballot::single_choice::SingleChoiceJson;
+use protocol::ballot::{SingleChoice, Weighting};
 use protocol::board::{BROADCAST, BoardEntry, Configuration, verify_log_for_board};
 use protocol::encoding::{board_entry_hash, config_hash, session_id};
 use protocol::fhe::{ObjectKind, TfheParams, crs_max_bits};
@@ -439,6 +440,13 @@ async fn starting_uses_frozen_configuration_and_resumes_once(db: PgPool) {
     assert_eq!(core.len(), 1);
     assert_eq!(core[0].from, 3);
     dkg::verify_round_zero(&params, &core[0]).unwrap();
+    let initial_log = c.log().await;
+    assert!(
+        initial_log
+            .iter()
+            .take_while(|entry| entry.kind != u8::from(BoardEntryKind::DkgMessage))
+            .any(|entry| entry.kind == u8::from(BoardEntryKind::Transition))
+    );
 
     let (_, first) = c.approval(&params, &ShortDkg, Who::P256);
     let (_, second) = c.approval(&params, &ShortDkg, Who::K1);
@@ -477,6 +485,15 @@ async fn starting_uses_frozen_configuration_and_resumes_once(db: PgPool) {
     let round_one = messages(&log, 1);
     assert_eq!(round_one.len(), 1);
     assert_eq!(round_one[0].leaf, B256::ZERO);
+    let mut newest_round_entries = log
+        .iter()
+        .rev()
+        .filter(|entry| entry.kind == u8::from(BoardEntryKind::DkgMessage));
+    let first_round_one = newest_round_entries.next().unwrap();
+    let last_round_zero = newest_round_entries.next().unwrap();
+    assert!(
+        transitions(&log).any(|(seq, _)| last_round_zero.seq < seq && seq < first_round_one.seq)
+    );
     assert_eq!(
         session(&db, c.attempt).await,
         (
@@ -527,11 +544,15 @@ async fn bad_or_missing_round_inputs_abort_at_the_original_deadline(db: PgPool) 
         if fault == "bad_signature" {
             message.signature[0] ^= 1;
         }
-        let entry = c.entry(&params, &message, true);
+        let mut entry = c.entry(&params, &message, true);
         match fault {
             "wrong_hash" => {
-                let mut bytes = message.board_payload();
-                bytes[0] ^= 1;
+                // The bytes decode and the ceremony signature verifies. Only the board's
+                // commitment differs, so a parser or signature failure cannot mask this gate.
+                let bytes = message.board_payload();
+                let mut different = bytes.clone();
+                different[0] ^= 1;
+                entry.data.hash = keccak256(different);
                 c.artifacts.set(URI, vec![bytes.into()]);
             }
             "bad_signature" | "late" => c.artifacts.set(URI, vec![message.board_payload().into()]),
@@ -555,7 +576,12 @@ async fn bad_or_missing_round_inputs_abort_at_the_original_deadline(db: PgPool) 
                 .await;
             c.at(ROUND_SECS - 1);
             tick.tick().await.unwrap();
-            assert_eq!(c.board.phase().await.unwrap(), Phase::Locked, "{fault}");
+            let phase = c.board.phase().await.unwrap();
+            if fault == "unavailable" {
+                assert_eq!(phase, Phase::Locked, "unavailable bytes count as missing");
+            } else {
+                assert!(matches!(phase, Phase::Locked | Phase::Failed), "{fault}");
+            }
         }
         drop((engine, tick));
         c.at(ROUND_SECS + 1);

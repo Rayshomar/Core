@@ -403,7 +403,8 @@ async fn logical_backup_omits_share_and_restart_secrets(db: PgPool) {
     }
 
     let name = format!("restore_{}", Uuid::now_v7().simple());
-    sqlx::query(&format!("CREATE DATABASE {name}"))
+    // The identifier is a fixed prefix and a UUID's hexadecimal digits.
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
         .execute(&db)
         .await
         .unwrap();
@@ -475,7 +476,7 @@ async fn logical_backup_omits_share_and_restart_secrets(db: PgPool) {
     );
     let copy_log = copy_board.log(0).await;
     copy.close().await;
-    sqlx::query(&format!("DROP DATABASE {name}"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP DATABASE {name}")))
         .execute(&db)
         .await
         .unwrap();
