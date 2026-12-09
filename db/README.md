@@ -77,13 +77,13 @@ psql    -h 127.0.0.1 -p 5432 -U parsa -d crypto_db < crypto_db.sql
 
 ## 5. Backups
 
-Core's DSK share never enters a DB backup ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share), [SM-07](../docs/security-model.md#3-security-properties)). It is the only content of schema `core_secret` ([Design.md §4.10](Design.md#410-key_material-mirror-and-core_secretdsk_share-core-owned)), and no object outside that schema depends on it, so a dump without the schema restores ([ADR-0066](../docs/adr/0066-cryptographic-building-blocks.md) point 4).
+Logical backups exclude schema `core_secret`, which holds Core's DSK share and DKG restart state. No object outside that schema depends on either table, so the dump restores public state. [BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share) · [SM-07](../docs/security-model.md#3-security-properties) · [ADR-0066](../docs/adr/0066-cryptographic-building-blocks.md)
 
 - **Logical backups** exclude the schema: `pg_dump --exclude-schema=core_secret` (any format).
 - `pg_dumpall` cannot exclude a schema: dump the roles with `pg_dumpall --globals-only` and each database with `pg_dump --exclude-schema=core_secret`.
 - Managed services: use their logical export with the same exclusion (or run `pg_dump` against them). Their automated backups and snapshots are physical (below).
-- A restored database has no schema `core_secret`, and the next migration run does not create it, since the restored `_sqlx_migrations` lists its migration as applied. Before Core-API runs a DKG on that database, run the `core_secret` statements of `db/migrations/20261031000006_key_material_core_secret.up.sql`. The shares of running attempts are not in the backup, so a restore loses them.
-- **Physical backups** (`pg_basebackup`, file-system copies), **WAL archives** (point-in-time recovery), **disk or volume snapshots** and **replicas** copy every schema, so they contain the share (envelope-encrypted, [Core-API §8](../src/Design.md#8-keys-and-secrets)).
+- Before starting Core-API on a restored database, recreate the empty `core_secret` schema and its tables. Run the `core_secret` statements of [the share migration](migrations/20261031000006_key_material_core_secret.up.sql). If the restored `_sqlx_migrations` already lists version `20261209000001`, run [the DKG snapshot migration's SQL](migrations/20261209000001_core_dkg_snapshot.up.sql) directly too. Otherwise the normal migration run creates the snapshot table. The backup cannot recover a running attempt's share or restart its DKG from Core's last local snapshot.
+- **Physical backups** (`pg_basebackup`, file-system copies), **WAL archives** (point-in-time recovery), **disk or volume snapshots** and **replicas** copy every schema, including the encrypted share and restart state. [Core-API §8](../src/Design.md#8-keys-and-secrets)
 - ❓ Whether such physical copies may be used for a Core-API that holds live shares (not decided).
 - Retention: every backup is kept for at most *B*, at most 30 days ([ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)).
 

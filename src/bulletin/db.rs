@@ -461,6 +461,25 @@ impl DbBoard {
         self.attempt.into()
     }
 
+    /// Locks out appends until the custody transaction has validated and stored its secret.
+    pub(crate) async fn custody_state(
+        tx: &mut PgConnection,
+        attempt: Uuid,
+    ) -> BoardResult<(Phase, Option<Configuration>)> {
+        Self::lock_appends(tx, attempt).await?;
+        let state = State::read(tx, attempt).await?;
+        Ok((state.phase, state.configuration))
+    }
+
+    async fn lock_appends(tx: &mut PgConnection, attempt: Uuid) -> BoardResult<()> {
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
+            .bind(attempt)
+            .execute(tx)
+            .await
+            .map_err(internal)?;
+        Ok(())
+    }
+
     pub(crate) async fn scheduled_tally_failure(
         pool: &PgPool,
         attempt: Uuid,
@@ -542,11 +561,7 @@ impl DbBoard {
         + Send,
     ) -> BoardResult<Receipt> {
         let mut tx = self.pool.begin().await.map_err(internal)?;
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
-            .bind(self.id())
-            .execute(&mut *tx)
-            .await
-            .map_err(internal)?;
+        Self::lock_appends(&mut tx, self.id()).await?;
         let state = State::read(&mut tx, self.id()).await?;
         let (seq, prev_hash) = state.head.map_or((0, B256::ZERO), |(s, h)| (s + 1, h));
         let timestamp = u64::try_from((self.clock)()).map_err(internal)?;

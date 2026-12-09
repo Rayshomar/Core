@@ -123,6 +123,8 @@ Every transition runs as **one DB transaction**: it validates the guard, changes
 | Finishing | Build the counted-ballot list; sanitize and tally (plus the invalid count when `report_invalid`); publish; wait for *q* verifier attestations ([BA-22](../docs/adr/Base_Architecture.md#ba-22-tally-attestations)); post own partial **first**; verify partials (informational); combine; post the result once *q* result attestations exist ([BA-23](../docs/adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results)); mark `Failed` only under the conditions of [BA-23](../docs/adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results), [BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule) and [ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md) (`attestation_timeout`, fewer than *t* partials, `invalid_partials`) |
 | Finished / Cancelled / Failed | Destroy Core's DSK share; revoke API keys; if a BBSC was deployed, export and pin the attempt archive ([BA-11](../docs/adr/Base_Architecture.md#ba-11-data-storage-and-availability)); erase the identity mapping after the election's retention period ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)); apply retention rules ([db/Design.md](../db/Design.md)) |
 
+🚧 Direct terminal transitions and board-phase reconciliation clear the share's ciphertext and delete DKG restart state in the same DB transaction as the state and audit row. The attempt row lock serializes this work with custody writes. If the board advances before a failed DB commit, reconciliation retries cleanup. This covers reconciliation of a result already on the board. The Finishing worker (#42) uses the same lifecycle path when it observes a posted result. [Lifecycle](elections/transitions.rs)
+
 ## 6. Background workers
 
 | Worker | Job |
@@ -176,11 +178,14 @@ Every transition runs as **one DB transaction**: it validates the guard, changes
 | Secret | Held as | Notes |
 |---|---|---|
 | Operator keys (per chain) | Pluggable secret backend: env/file in development; Vault, cloud KMS or HSM in production ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)) | Used only by the outbox sender |
-| Core's DSK share | Envelope-encrypted in `core_secret.dsk_share`, a separate DB schema that backup jobs exclude ([ADR-0066](../docs/adr/0066-cryptographic-building-blocks.md), [db/Design.md §4.10](../db/Design.md#410-key_material-mirror-and-core_secretdsk_share-core-owned)); KEK in the same pluggable backend | Never included in DB backups; destroyed at the attempt's terminal state ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)) |
+| Core's DSK share | Envelope-encrypted in `core_secret.dsk_share` with a KEK from the pluggable backend | Excluded from logical backups and destroyed at the attempt's terminal state ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)) |
+| Core's DKG restart state | Envelope-encrypted in `core_secret.dkg_snapshot` with the same KEK | Excluded from logical backups and deleted when the share is durably stored or the attempt terminates ([DB Design §4.9](../db/Design.md#49-dkg_session-and-dkg_message-mirror-plus-coordinator-state)) |
 | Main API tokens | Environment or file (`MAIN_API_TOKENS`, `MAIN_API_TOKENS_FILE`); only SHA-256 digests are kept in memory | Several valid at once; rotation below |
 | Voter API keys, registration tokens | Only their hash is stored | Short-lived, scoped; tokens usable once |
 
 Secrets, plaintext keys and external IDs never appear in logs.
+
+**Core DKG custody** 🚧. For no-chain attempts, custody checks the frozen party list and backend against the board, the canonical session ID and the session mirror. Writes require `Starting`, a locked board and an open session. Each KEK envelope binds its purpose, attempt, session, party index, backend and KEK ID, and the ciphertext hash is checked before unwrapping. An identical share write preserves the stored envelope. The coordinator persists the finalized share and any inner unsealing secret together inside that envelope. The coordinator hookup and the tally consumer follow in #157–#158 and #42. [Custody](dkg/custody.rs)
 
 **Secret backend** 🚧 (the interface and the `dev` backend; reference: rustdoc of `secrets`). `SecretBackend` has two calls: `signer(key_ref)` returns an `OperatorSigner` and `kek(key_ref)` returns a `Kek`. `Debug` output and errors of all three never carry secret material.
 - `SECRET_BACKEND` is required and is `dev` until the Vault/KMS adapters (#69). The `dev` backend reads keys from environment variables or files, for development and tests only, and Core logs a warning at start-up.
@@ -206,7 +211,7 @@ Secrets, plaintext keys and external IDs never appear in logs.
 > [!NOTE]
 > **Proposed** (built by #140, not yet confirmed by the owner): the token format, the lifetimes, the endpoints and status codes of §4, and the rules of the configuration guards (the 10-second bound of `none`, *q* distinct non-zero verifiers, the 503 without an operator key).
 
-**Backups.** DB backups never contain Core's DSK share ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)). Backups that contain the identity mapping are kept for at most the backup retention period *B*, so an election's effective mapping retention is `mapping_retention_days` + *B*. Core-API reports it to the Interface ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)). *B* is at most 30 days ([ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)).
+**Backups.** Logical backups exclude Core's share and DKG restart state ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share), [backup and restore instructions](../db/README.md#5-backups)). Backups that contain the identity mapping are kept for at most the backup retention period *B*, so an election's effective mapping retention is `mapping_retention_days` + *B*. Core-API reports it to the Interface ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)). *B* is at most 30 days ([ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)).
 
 ## 9. Compute and performance
 - FHE work is CPU-heavy. It runs on a dedicated blocking thread pool (e.g. `spawn_blocking` / rayon), never on the async executor's threads.

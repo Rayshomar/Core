@@ -105,13 +105,13 @@ sequenceDiagram
 
 ## 6. Storing DSK shares
 
-> **Status:** 🚧 DKG finalization returns a passphrase-sealed share in the [shared envelope](data-formats.md#7-encryption-to-a-party-and-sealed-secrets). Core's KEK store is #40, the CLI keystore is #43 and share backups are #63.
+> **Status:** 🚧 DKG finalization returns a passphrase-sealed share in the [shared envelope](data-formats.md#7-encryption-to-a-party-and-sealed-secrets). [Core's custody boundary](../../src/dkg/custody.rs) stores a finalized local share and restart state for no-chain attempts and the lifecycle shreds them at termination. Coordinator integration, the CLI keystore and authority share backups follow.
 
 - **Authorities:**
   - The agent keeps $\mathrm{DSK}_k$ sealed in its own encrypted keystore ([BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent)). It is unlocked with a passphrase; the operating system's keychain comes later, and a hardware key stays **Proposed** ([ADR-0066](../adr/0066-cryptographic-building-blocks.md)).
   - The module also offers a **passphrase-encrypted backup export**, stored offline by the authority and deleted when the attempt ends ([BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent)).
   - **[KG-20]** A share backup MUST use the sealed-secret envelope ([DF-09] in [data formats §7](data-formats.md#7-encryption-to-a-party-and-sealed-secrets)) with `session_id`, the party index and `backend_id` as associated data ([ADR-0066](../adr/0066-cryptographic-building-blocks.md)).
-- **Core-API:** $\mathrm{DSK}_k$ is envelope-encrypted with a key-encryption key held in a pluggable secret backend outside the DB ([BA-07](../adr/Base_Architecture.md#ba-07-core-api-key-share)). It lives in a separate DB schema that backup jobs exclude, so it is never included in DB backups ([ADR-0066](../adr/0066-cryptographic-building-blocks.md)), and it is destroyed when the attempt reaches `Finished`, `Cancelled` or `Failed` ([BA-07](../adr/Base_Architecture.md#ba-07-core-api-key-share)).
+- **Core-API** envelope-encrypts its local share with a key-encryption key held in a pluggable secret backend outside the DB. The wrap binds the share to the attempt, session, Core's party index and backend. Any local restart state that could recover the share is wrapped in the same backup-excluded schema and deleted when the share is durably stored. When Core records `Finished`, `Cancelled` or `Failed`, it destroys the share and removes any remaining restart state. [BA-07](../adr/Base_Architecture.md#ba-07-core-api-key-share) · [ADR-0066](../adr/0066-cryptographic-building-blocks.md) · [Backup and restore instructions](../../db/README.md#5-backups)
 
 ## 7. Backends
 

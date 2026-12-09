@@ -15,10 +15,10 @@
 //!   commit fails after the board operation, the board is ahead of the DB until the
 //!   reconciliation below.
 //! - **Connections:** a transition holds its transaction's connection while a [`DbBoard`] takes a
-//!   second one from the same pool, so at most [`TRANSITIONS`] transitions (and
-//!   reconciliations) of the process run at once, half the pool: transitions alone never exhaust
-//!   it, and a transition waiting for its turn holds no connection. Other work blocked on a locked
-//!   attempt (a registration racing a start) still holds a connection while it waits.
+//!   second one from the same pool. Transitions, reconciliation and DKG custody share at most
+//!   [`TRANSITIONS`] turns, half the pool. Work waiting for a turn holds no connection.
+//!   Other work blocked on a locked attempt (such as a registration racing a start) still
+//!   holds a connection while it waits.
 //! - **Reconciliation** before every transition and at start-up ([`Lifecycle::reconcile_all`]):
 //!   when the board's phase is past the attempt's state (`Locked` starting, `Open` in_progress,
 //!   `Closed` stopped, `Tallying` finishing, and the terminal phases), the attempt takes the
@@ -61,20 +61,21 @@ use uuid::Uuid;
 
 use crate::bulletin::{BoardResult, BulletinBoard, DbBoard, Phase};
 use crate::clock::{Clock, system_clock};
+use crate::dkg::Custody;
 use crate::elections::configuration;
 use crate::error::ApiError;
 use crate::registry::freeze::freeze;
 use crate::secrets::{BoxFuture, OperatorSigner};
 use crate::storage::MAX_CONNECTIONS;
 
-/// How many transitions and reconciliations of the process run at once (module docs): each
-/// takes up to two pool connections.
+/// How many lifecycle and custody transactions of the process run at once. Each takes up to
+/// two pool connections.
 pub const TRANSITIONS: usize = MAX_CONNECTIONS as usize / 2;
 
 static RUNNING: Semaphore = Semaphore::const_new(TRANSITIONS);
 
-/// A turn to run a transition, taken before its transaction's connection.
-async fn turn() -> Result<SemaphorePermit<'static>, ApiError> {
+/// A turn to lock an attempt, taken before acquiring a pool connection.
+pub(crate) async fn turn() -> Result<SemaphorePermit<'static>, ApiError> {
     RUNNING.acquire().await.map_err(ApiError::internal)
 }
 
@@ -126,11 +127,15 @@ impl AttemptState {
         }
     }
 
-    fn parse(s: &str) -> Result<Self, ApiError> {
+    pub(crate) fn parse(s: &str) -> Result<Self, ApiError> {
         Self::ALL
             .into_iter()
             .find(|state| state.as_str() == s)
             .ok_or_else(|| ApiError::internal(std::io::Error::other("unknown attempt state")))
+    }
+
+    pub(crate) fn is_terminal(self) -> bool {
+        matches!(self, Self::Finished | Self::Cancelled | Self::Failed)
     }
 
     /// The position in the life cycle; the terminal states share the last one.
@@ -146,7 +151,7 @@ impl AttemptState {
     }
 
     /// The state a board phase stands for (`contracts/Design.md` §2.2); none before `initialize`.
-    fn of_phase(phase: Phase) -> Option<Self> {
+    pub(crate) fn of_phase(phase: Phase) -> Option<Self> {
         match phase {
             Phase::Uninitialized => None,
             Phase::Locked => Some(Self::Starting),
@@ -388,6 +393,10 @@ impl Lifecycle {
 
         let (from, to, code) = edge.rule();
         if !from.contains(&state) {
+            // A refused edge still commits terminal reconciliation and its secret cleanup.
+            if state != locked.state && state.is_terminal() {
+                tx.commit().await.map_err(ApiError::internal)?;
+            }
             return Err(ApiError::Refused {
                 code,
                 message: format!("the attempt is in {state}"),
@@ -563,7 +572,7 @@ async fn start_guard(
     Ok(())
 }
 
-/// Writes the new state, its `failure_reason` if any, and its `state_transition` row.
+/// Writes the new state and its audit row, and destroys any terminal attempt's secrets [SM-08].
 async fn record(
     tx: &mut PgConnection,
     attempt: Uuid,
@@ -598,5 +607,8 @@ async fn record(
     .execute(&mut *tx)
     .await
     .map_err(ApiError::internal)?;
+    if to.is_terminal() {
+        Custody::shred(tx, attempt).await?;
+    }
     Ok(())
 }

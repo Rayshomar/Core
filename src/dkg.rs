@@ -1,18 +1,20 @@
-//! Core DKG coordinator and custody interfaces for pending #40 conformance.
+//! Core's DKG coordinator interface and local share custody.
 
 use std::{fmt, sync::Arc};
 
-use alloy_primitives::{B256, Bytes};
+use alloy_primitives::Bytes;
 use futures_util::stream::BoxStream;
 use protocol::encoding::BlobRef;
 use protocol::ids::AttemptId;
 use sqlx::PgPool;
-use zeroize::Zeroizing;
 
 use crate::clock::Clock;
 use crate::elections::transitions::DkgHook;
 use crate::error::ApiError;
-use crate::secrets::{BoxFuture, Kek, OperatorSigner};
+use crate::secrets::{BoxFuture, OperatorSigner};
+
+mod custody;
+pub use custody::{Binding, Custody};
 
 /// Public DKG artifact transport ([DF-05], [DF-06]).
 pub trait Artifacts: Send + Sync + fmt::Debug {
@@ -51,60 +53,6 @@ impl Coordinator {
 
 impl DkgHook for Coordinator {
     fn started(&self, _attempt: AttemptId) -> BoxFuture<'_, ()> {
-        unimplemented!("pending #40")
-    }
-}
-
-/// Frozen context that identifies Core's local state and share ([SM-02], [SM-06]).
-#[derive(Clone)]
-pub struct Binding {
-    /// Attempt that owns the secret.
-    pub attempt: AttemptId,
-    /// Canonical board session ID.
-    pub session: B256,
-    /// Core's one-based party index.
-    pub party: u16,
-    /// Backend recorded by the board.
-    pub backend: String,
-}
-
-/// Backup-excluded, KEK-wrapped custody boundary ([SM-02], [SM-06], [SM-07], [SM-08]).
-#[derive(Clone)]
-pub struct Custody;
-
-impl Custody {
-    /// Uses an external KEK for this database.
-    pub fn new(_db: PgPool, _kek: Arc<dyn Kek>) -> Self {
-        unimplemented!("pending #40")
-    }
-
-    /// Persists an opaque local share in its authenticated context.
-    pub async fn save_share(&self, _binding: &Binding, _share: &[u8]) -> Result<(), ApiError> {
-        unimplemented!("pending #40")
-    }
-
-    /// Reopens the local share in its authenticated context.
-    pub async fn load_share(
-        &self,
-        _binding: &Binding,
-    ) -> Result<Option<Zeroizing<Vec<u8>>>, ApiError> {
-        unimplemented!("pending #40")
-    }
-
-    /// Persists the local DKG restart state.
-    pub async fn save_snapshot(
-        &self,
-        _binding: &Binding,
-        _snapshot: &[u8],
-    ) -> Result<(), ApiError> {
-        unimplemented!("pending #40")
-    }
-
-    /// Reopens the local DKG restart state.
-    pub async fn load_snapshot(
-        &self,
-        _binding: &Binding,
-    ) -> Result<Option<Zeroizing<Vec<u8>>>, ApiError> {
         unimplemented!("pending #40")
     }
 }

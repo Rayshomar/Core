@@ -18,7 +18,7 @@ use sqlx::migrate::Migrator;
 static MIGRATOR: Migrator = sqlx::migrate!("db/migrations");
 
 /// Tables built by the migrations (`db/Design.md` §4).
-const TABLES: [&str; 26] = [
+const TABLES: [&str; 27] = [
     "organization",
     "deployer",
     "election",
@@ -36,6 +36,7 @@ const TABLES: [&str; 26] = [
     "dkg_message",
     "key_material",
     "core_secret.dsk_share",
+    "core_secret.dkg_snapshot",
     "tally",
     "partial_decryption",
     "result",
@@ -102,10 +103,14 @@ const VARIABLE_LENGTH: [(&str, &str); 10] = [
     ("board_entry", "submitter_signature"),
 ];
 
-/// `bytea` columns of schema `core_secret`: `hash` is 32 bytes and `data` is variable. Not in
-/// `FIXED_LENGTH` because the probe leaves `destroyed_at` NULL, which `dsk_share`'s own CHECK
-/// rejects; the length is pinned by the conformance tests of #128.
-const CORE_SECRET_BYTEA: [(&str, &str); 2] = [("dsk_share", "hash"), ("dsk_share", "data")];
+/// `bytea` columns of schema `core_secret`: `hash` is 32 bytes and `data` is variable.
+/// The generic length probe only covers the public schema.
+const CORE_SECRET_BYTEA: [(&str, &str); 4] = [
+    ("dsk_share", "hash"),
+    ("dsk_share", "data"),
+    ("dkg_snapshot", "hash"),
+    ("dkg_snapshot", "data"),
+];
 
 /// db/Design.md §6: schema `core_secret`, and every table and every column of `public` and
 /// `core_secret`, carry a `COMMENT ON`. Tables outside `public` are named with their schema.

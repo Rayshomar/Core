@@ -90,7 +90,6 @@ async fn share_row(
 /// #156. [SM-02] [SM-06] The frozen attempt binds the only durable share to
 /// party n. Wrap identity, retries, wrong contexts and authenticated corruption are observable.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #40"]
 async fn one_core_share_is_authenticated_and_bound_to_the_attempt(db: PgPool) {
     let c = Ceremony::new(&db).await;
     let binding = initialize(&c).await;
@@ -184,7 +183,6 @@ async fn one_core_share_is_authenticated_and_bound_to_the_attempt(db: PgPool) {
 /// #156. [SM-08] Cancel and DKG abort shred at the explicit transition. A failed
 /// lifecycle commit after the board operation recovers through reconciliation on restart.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #40"]
 async fn cancel_and_abort_shred_on_transition_or_reconciliation(db: PgPool) {
     for (edge, phase, state) in [
         (Edge::Cancel, Phase::Cancelled, AttemptState::Cancelled),
@@ -261,7 +259,6 @@ async fn cancel_and_abort_shred_on_transition_or_reconciliation(db: PgPool) {
 
 /// #156. [SM-08] Terminal reconciliation also deletes an unfinished DKG snapshot.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #40"]
 async fn cancellation_removes_restart_material_before_finalization(db: PgPool) {
     let c = Ceremony::new(&db).await;
     let binding = initialize(&c).await;
@@ -282,7 +279,6 @@ async fn cancellation_removes_restart_material_before_finalization(db: PgPool) {
 
 /// #156. [SM-08] A Finished board ahead of Core's attempt state triggers the same shredding.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #40"]
 async fn reconciliation_of_an_existing_result_shreds_the_share(db: PgPool) {
     let c = Ceremony::new(&db).await;
     let election = rules::Election::new(&c.cast, rules::Rules::default());
@@ -380,7 +376,6 @@ async fn reconciliation_of_an_existing_result_shreds_the_share(db: PgPool) {
 /// and a resumable ceremony. Set RAYSHOMAR_TEST_LOGICAL_BACKUP=1 with matching pg_dump and
 /// psql clients on PATH to exercise the subprocesses.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #40"]
 async fn logical_backup_omits_share_and_restart_secrets(db: PgPool) {
     let c = Ceremony::new(&db).await;
     let share = initialize(&c).await;
