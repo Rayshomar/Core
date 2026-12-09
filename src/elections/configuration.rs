@@ -5,10 +5,10 @@
 //! **Proposed** (#37, the owner confirms in the issue MR):
 //! - `ballotParams` is the BlobRef of the parameter bytes ([BT-14]) under the election's storage
 //!   strategy; `revotePolicy` `1` single, `2` last_counts; `zkComputeLoad` `2` (`Verify`, BA-09).
-//! - Fields without a source yet stay empty: `protocolVersion`, `tfheVersion` and `tfheParams`
-//!   until the protocol crate names them (#39), `backendId` (#39, #40), `wasmDigests` (#49), and,
+//! - Fields without a source yet stay empty: `protocolVersion`, `wasmDigests` (#49), and,
 //!   in no-chain mode, `dsc` and `sacs` (zero address, no SAC; #52). `registrationStats` stays
 //!   empty until #59 (D-07).
+//! - With a configured DKG backend, Starting freezes its ID and TFHE pins before initialization.
 //! - The party list: the authorities in `leaf_index` order (their `party_index`), each its leaf,
 //!   kind and credential, then Core-API with leaf zero, kind 2 and its operator address.
 
@@ -18,11 +18,13 @@ use protocol::board::Eligibility;
 use protocol::encoding::{
     BlobRef, CredentialKind, Deadlines, ElectionConfig, Party, VerifierPolicy, election_ref,
 };
+use protocol::fhe::TfheParams;
 use serde_json::Value;
 use sqlx::PgConnection;
 use sqlx::types::Json;
 use uuid::Uuid;
 
+use crate::dkg::TFHE_VERSION;
 use crate::error::ApiError;
 use crate::registry::freeze::{blob, kind_of, strategy_code};
 
@@ -38,6 +40,9 @@ struct Row {
     eligibility_root: Option<Vec<u8>>,
     leaf_list: Option<Vec<u8>>,
     tally_width: Option<i16>,
+    backend_id: Option<String>,
+    tfhe_params: Option<String>,
+    tfhe_version: Option<String>,
     chain_permissioned: bool,
     name: String,
     ballot_type: String,
@@ -67,6 +72,26 @@ fn int<T: TryFrom<i64>>(v: impl Into<i64>) -> Result<T, ApiError> {
     T::try_from(v.into()).map_err(|_| internal("a configuration value out of range"))
 }
 
+/// Freezes the backend and TFHE pins alongside eligibility, before the configuration is signed.
+pub(super) async fn freeze_dkg(
+    tx: &mut PgConnection,
+    attempt: Uuid,
+    backend: &str,
+) -> Result<(), ApiError> {
+    sqlx::query(
+        "UPDATE election_attempt SET backend_id = $2, tfhe_params = $3, tfhe_version = $4
+         WHERE id = $1",
+    )
+    .bind(attempt)
+    .bind(backend)
+    .bind(TfheParams::V1.id())
+    .bind(TFHE_VERSION)
+    .execute(tx)
+    .await
+    .map_err(ApiError::internal)?;
+    Ok(())
+}
+
 /// The configuration of the frozen `attempt` (module docs), signed by `operator`, with the
 /// `electionRef` of `core_instance_id` ([DF-17]); an error if the attempt is not frozen.
 pub async fn read(
@@ -77,7 +102,8 @@ pub async fn read(
 ) -> Result<Initialize, ApiError> {
     let r: Row = sqlx::query_as(
         "SELECT e.id AS election_id, a.attempt_no, a.eligibility_root, a.leaf_list,
-                a.tally_width, a.chain_permissioned, e.name, e.ballot_type, e.ballot_params,
+                a.tally_width, a.backend_id, a.tfhe_params, a.tfhe_version,
+                a.chain_permissioned, e.name, e.ballot_type, e.ballot_params,
                 EXTRACT(EPOCH FROM e.start_at)::bigint AS start_at,
                 EXTRACT(EPOCH FROM e.end_at)::bigint AS end_at,
                 e.threshold, e.revote_policy::text AS revote_policy,
@@ -160,6 +186,9 @@ pub async fn read(
             resultWindowSecs: int(r.result_window_secs)?,
         },
         chainPermissioned: r.chain_permissioned,
+        backendId: r.backend_id.unwrap_or_default(),
+        tfheParams: r.tfhe_params.unwrap_or_default(),
+        tfheVersion: r.tfhe_version.unwrap_or_default(),
         ..Default::default()
     };
 

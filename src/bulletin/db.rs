@@ -49,6 +49,8 @@ use crate::clock::{Clock, system_clock};
 use crate::secrets::{BoxFuture, OperatorSigner};
 
 mod ballots;
+mod dkg;
+pub(crate) use dkg::{RoundState, RoundWindow};
 mod tally;
 #[cfg(test)]
 mod test_support;
@@ -141,6 +143,7 @@ struct PostedTally {
 struct State {
     phase: Phase,
     keys_published: bool,
+    rounds: RoundState,
     configuration: Option<Configuration>,
     /// `seq` and `entry_hash` of the last entry.
     head: Option<(u64, B256)>,
@@ -185,6 +188,21 @@ async fn entries(
     from_seq: u64,
     limit: Option<i64>,
 ) -> BoardResult<Vec<BoardEntry>> {
+    entries_in(
+        &mut *pool.acquire().await.map_err(internal)?,
+        attempt,
+        from_seq,
+        limit,
+    )
+    .await
+}
+
+async fn entries_in(
+    conn: &mut PgConnection,
+    attempt: Uuid,
+    from_seq: u64,
+    limit: Option<i64>,
+) -> BoardResult<Vec<BoardEntry>> {
     type Row = (
         i64,
         Vec<u8>,
@@ -203,7 +221,7 @@ async fn entries(
     .bind(attempt)
     .bind(i64::try_from(from_seq).unwrap_or(i64::MAX))
     .bind(limit)
-    .fetch_all(pool)
+    .fetch_all(conn)
     .await
     .map_err(internal)?;
     rows.into_iter()
@@ -261,6 +279,7 @@ impl State {
         let mut state = Self {
             phase: Phase::Uninitialized,
             keys_published: false,
+            rounds: RoundState::default(),
             configuration: None,
             head: head(conn, attempt).await?,
             dkg_keys: HashSet::new(),
@@ -279,8 +298,8 @@ impl State {
                     state.phase = Phase::Locked;
                 }
                 "transition" => {
-                    let action = Transition::abi_decode(&payload).map_err(internal)?.action;
-                    match TransitionAction::try_from(action).map_err(internal)? {
+                    let transition = Transition::abi_decode(&payload).map_err(internal)?;
+                    match TransitionAction::try_from(transition.action).map_err(internal)? {
                         TransitionAction::PublishKeys => state.keys_published = true,
                         TransitionAction::Unlock => state.phase = Phase::Open,
                         TransitionAction::Stop | TransitionAction::Close => {
@@ -291,6 +310,16 @@ impl State {
                             state.phase = Phase::Failed
                         }
                         TransitionAction::PartialVerification => {}
+                        action @ (TransitionAction::OpenDkgRound
+                        | TransitionAction::CloseDkgRound) => {
+                            let duration = state.configuration()?.config.deadlines.dkgRoundSecs;
+                            state.rounds.apply(
+                                action,
+                                &transition.data,
+                                u64::try_from(timestamp).map_err(internal)?,
+                                duration,
+                            )?;
+                        }
                     }
                 }
                 "dkg_message" => {
@@ -563,7 +592,6 @@ impl DbBoard {
         let mut tx = self.pool.begin().await.map_err(internal)?;
         Self::lock_appends(&mut tx, self.id()).await?;
         let state = State::read(&mut tx, self.id()).await?;
-        let (seq, prev_hash) = state.head.map_or((0, B256::ZERO), |(s, h)| (s + 1, h));
         let timestamp = u64::try_from((self.clock)()).map_err(internal)?;
         let payload: Bytes = match build(&mut tx, &state, timestamp).await {
             Ok(bytes) => bytes.into(),
@@ -577,6 +605,32 @@ impl DbBoard {
             }
             Err(error) => return Err(error),
         };
+        let receipt = self
+            .insert_entry(
+                &mut tx,
+                &state,
+                kind,
+                payload,
+                submitter_signature,
+                timestamp,
+            )
+            .await?;
+        tx.commit().await.map_err(internal)?;
+        self.appended.send_modify(|_| ());
+        Ok(receipt)
+    }
+
+    /// Inserts an admitted entry and its mirrors under the board append lock.
+    async fn insert_entry(
+        &self,
+        tx: &mut PgConnection,
+        state: &State,
+        kind: BoardEntryKind,
+        payload: Bytes,
+        submitter_signature: Option<Bytes>,
+        timestamp: u64,
+    ) -> BoardResult<Receipt> {
+        let (seq, prev_hash) = state.head.map_or((0, B256::ZERO), |(s, h)| (s + 1, h));
         let log_seq = i64::try_from(seq).map_err(internal)?;
         let tally_guard = if kind == BoardEntryKind::CipherTally {
             Some(tally::Guard::validate_payload(&payload)?.encode())
@@ -615,25 +669,28 @@ impl DbBoard {
         };
         match kind {
             BoardEntryKind::Ballot => {
-                ballots::index_ballot(&mut tx, self.id(), &entry.payload).await?;
-                ballots::mirror_ballot(&mut tx, self.id(), &entry).await?;
-                ballots::checkpoint(&mut tx, self.id(), log_seq).await?;
+                ballots::index_ballot(tx, self.id(), &entry.payload).await?;
+                ballots::mirror_ballot(tx, self.id(), &entry).await?;
+                ballots::checkpoint(tx, self.id(), log_seq).await?;
             }
             BoardEntryKind::BallotVerification => {
-                ballots::mirror_verification(&mut tx, self.id(), &entry).await?;
-                ballots::checkpoint(&mut tx, self.id(), log_seq).await?;
+                ballots::mirror_verification(tx, self.id(), &entry).await?;
+                ballots::checkpoint(tx, self.id(), log_seq).await?;
             }
-            BoardEntryKind::CipherTally => tally::mirror_tally(&mut tx, self.id(), &entry).await?,
+            BoardEntryKind::CipherTally => tally::mirror_tally(tx, self.id(), &entry).await?,
             BoardEntryKind::TallyAttestation => {
-                tally::mirror_attestation(&mut tx, self.id(), &entry).await?
+                tally::mirror_attestation(tx, self.id(), &entry).await?
             }
             BoardEntryKind::PartialDecryption => {
-                tally::mirror_partial(&mut tx, self.id(), &entry, &state.configuration()?.parties)
+                tally::mirror_partial(tx, self.id(), &entry, &state.configuration()?.parties)
                     .await?
+            }
+            BoardEntryKind::DkgMessage if state.managed_dkg()? => {
+                dkg::mirror_message(tx, self.id(), state.configuration()?, &entry).await?;
             }
             BoardEntryKind::Transition => {
                 tally::mirror_partial_verification(
-                    &mut tx,
+                    tx,
                     self.id(),
                     &entry,
                     &state.configuration()?.parties,
@@ -642,8 +699,6 @@ impl DbBoard {
             }
             _ => {}
         }
-        tx.commit().await.map_err(internal)?;
-        self.appended.send_modify(|_| ());
 
         Ok(Receipt {
             seq,
@@ -777,32 +832,8 @@ impl BulletinBoard for DbBoard {
             BoardEntryKind::DkgMessage,
             payload,
             submitter_signature,
-            move |s, _| {
-                s.expect(&[Phase::Locked])?;
-                if message.sessionId != own_session {
-                    return Err(BoardError::InvalidPayload("session_id of another board"));
-                }
-                match submitter {
-                    // Core-API's own message: leaf zero, and only through this path ([SM-32]).
-                    Submitter::Operator if message.leaf.is_zero() => {}
-                    Submitter::Operator => return Err(BoardError::NotAParty),
-                    Submitter::Party { signature } => {
-                        let party = s
-                            .configuration()?
-                            .parties
-                            .iter()
-                            .find(|p| !message.leaf.is_zero() && p.leaf == message.leaf)
-                            .ok_or(BoardError::NotAParty)?;
-                        if !verify_submitter(party, &checked, &signature) {
-                            return Err(BoardError::InvalidSignature);
-                        }
-                    }
-                }
-                // Checked after the sender, so only a party learns what the log holds.
-                if s.dkg_keys.contains(&checked[DKG_KEY]) {
-                    return Err(BoardError::Duplicate);
-                }
-                Ok(())
+            move |state, now| {
+                state.check_dkg_message(&message, submitter, &checked, own_session, now)
             },
         ))
     }

@@ -382,7 +382,6 @@ async fn session(db: &PgPool, attempt: AttemptId) -> (Vec<u8>, String, i32, Opti
 /// #157. [KG-10] [KG-12] A concurrent/restarted scheduler preserves the frozen approval,
 /// deadline and signed messages. The next round opens only after all expected approvals.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #40"]
 async fn starting_uses_frozen_configuration_and_resumes_once(db: PgPool) {
     let c = Ceremony::new(&db).await;
     let (_, lifecycle, scheduler) = c.process(Arc::new(ShortDkg));
@@ -510,7 +509,6 @@ async fn starting_uses_frozen_configuration_and_resumes_once(db: PgPool) {
 /// #157. [KG-10] [KG-12] [DF-05] [DF-06] A signed board reference does not make
 /// missing bytes, wrong commitments, or an invalid ceremony signature usable.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #40"]
 async fn bad_or_missing_round_inputs_abort_at_the_original_deadline(db: PgPool) {
     for fault in [
         "missing",
@@ -613,7 +611,6 @@ async fn bad_or_missing_round_inputs_abort_at_the_original_deadline(db: PgPool) 
 /// #157. [KG-12] The coordinator checks every backend slot, including a private message
 /// for an authority that is outside Core's local inbox.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #40"]
 async fn a_private_slot_for_another_party_blocks_round_closure(db: PgPool) {
     let c = Ceremony::new(&db).await;
     let backend = Arc::new(CheckedRounds::default());
@@ -654,7 +651,6 @@ async fn a_private_slot_for_another_party_blocks_round_closure(db: PgPool) {
 /// #157. [KG-10] [KG-12] Two authenticated approvals for one slot are evidence of
 /// equivocation if they appear in the signed history that Core recovers.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #40"]
 async fn equivocation_in_signed_history_records_attributable_blame(db: PgPool) {
     let c = Ceremony::new(&db).await;
     let (_, _, tick) = c.process(Arc::new(ShortDkg));

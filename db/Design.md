@@ -275,10 +275,10 @@ DKG sessions and their transcript ([key generation](../docs/protocols/key-genera
 | `session_id` | bytea(32) | no | On-chain session ID |
 | `backend` | text | no | DKG backend ID |
 | `round` | integer | no | Current round |
-| `round_deadline` | timestamptz | yes | |
+| `round_deadline` | timestamptz | yes | Signed opening time plus the frozen round duration for no-chain attempts. Cleared after the last round closes. |
 | `status` | dkg_status | no | |
 | `transcript_hash` | bytea(32) | yes | Final transcript hash |
-| `blame` | jsonb | yes | Misbehaving parties, if aborted |
+| `blame` | jsonb | yes | Authenticated evidence, if available at abort. No-chain equivocation records the party, leaf and both signed entry hashes. |
 | `created_at`, `updated_at` | timestamptz | no | |
 
 | `dkg_message` column | Type | Null | Meaning |
@@ -294,6 +294,8 @@ DKG sessions and their transcript ([key generation](../docs/protocols/key-genera
 | `created_at` | timestamptz | no | |
 
 Unique: `(session_id, round, from_party, to_party)`. **Life cycle:** Starting only.
+
+For managed no-chain attempts, the signed configuration and round transitions are authoritative. The coordinator projects the session and its current round in the same transaction as the signed opening, and the board mirrors each admitted message with its signed timestamp. An abort records blame and the failed attempt alongside the signed board entry. [Coordinator](../src/dkg/rounds.rs) · [No-chain round records](../docs/protocols/data-formats.md#6-no-chain-board-entries)
 
 **Core's DKG restart state** ✅. [The migration](migrations/20261209000001_core_dkg_snapshot.up.sql) defines one `core_secret.dkg_snapshot` row per attempt, with a KEK-wrapped snapshot, its Keccak-256 hash and the KEK's public ID. Custody updates it during Starting and deletes it in the transaction that first saves the share or records a terminal state. The snapshot can recover the share, so logical backups exclude it. [Custody](../src/dkg/custody.rs)
 

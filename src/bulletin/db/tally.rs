@@ -61,7 +61,7 @@ impl Guard {
 }
 
 /// The party list uses one-based indices, including Core-API at the end.
-fn party_index(parties: &[Party], leaf: B256) -> BoardResult<i16> {
+pub(super) fn party_index(parties: &[Party], leaf: B256) -> BoardResult<i16> {
     let index = if leaf.is_zero() {
         parties
             .last()

@@ -149,7 +149,7 @@ pub fn dkg_init(
     if backend.backend_id() != params.backend_id || rounds == 0 {
         return Err(Error::Backend);
     }
-    routes(params, backend, 0, party)?;
+    round_recipients(params, backend, 0, party)?;
     let (secret, public) = SecretKey::generate()?;
     let message = sign_message(
         params,
@@ -230,7 +230,7 @@ pub fn dkg_round_with_publisher(
     let routes = if done {
         BTreeSet::new()
     } else {
-        routes(&state.params, backend, next, state.party)?
+        round_recipients(&state.params, backend, next, state.party)?
     };
     let destinations: BTreeSet<_> = outgoing.iter().map(Outgoing::recipient).collect();
     if outgoing.len() != routes.len() || destinations != routes {
@@ -269,7 +269,8 @@ pub fn dkg_blame(state: &State) -> &[Blame] {
     &state.blame
 }
 
-fn routes(
+/// Validates a backend's recipient list for one sender and round ([KG-09], [KG-12]).
+pub fn round_recipients(
     params: &Params,
     backend: &dyn Backend,
     round: u16,
@@ -326,7 +327,7 @@ fn authenticate_inbox<'a>(
         if state.params.party(from).is_none() {
             break;
         }
-        for to in routes(&state.params, backend, round, from)? {
+        for to in round_recipients(&state.params, backend, round, from)? {
             if to == BROADCAST || to == state.party {
                 expected.insert((from, to));
             }

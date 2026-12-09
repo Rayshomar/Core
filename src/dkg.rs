@@ -9,12 +9,15 @@ use protocol::ids::AttemptId;
 use sqlx::PgPool;
 
 use crate::clock::Clock;
-use crate::elections::transitions::DkgHook;
 use crate::error::ApiError;
 use crate::secrets::{BoxFuture, OperatorSigner};
 
 mod custody;
+mod rounds;
 pub use custody::{Binding, Custody};
+
+/// TFHE-rs version pinned in Cargo.toml and in new signed DKG configurations.
+pub(crate) const TFHE_VERSION: &str = "1.8.1";
 
 /// Public DKG artifact transport ([DF-05], [DF-06]).
 pub trait Artifacts: Send + Sync + fmt::Debug {
@@ -26,20 +29,41 @@ pub trait Artifacts: Send + Sync + fmt::Debug {
 }
 
 /// Core's Starting hook and worker key accessor ([KG-10], [KG-12], [KG-13], [DF-23]).
-#[derive(Debug)]
-pub struct Coordinator;
+pub struct Coordinator {
+    db: PgPool,
+    signer: Arc<dyn OperatorSigner>,
+    clock: Clock,
+    secrets: Custody,
+    backend: Arc<dyn ::dkg::Backend + Send + Sync>,
+    artifacts: Arc<dyn Artifacts>,
+}
+
+impl fmt::Debug for Coordinator {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Coordinator")
+            .field("backend", &self.backend.backend_id())
+            .finish_non_exhaustive()
+    }
+}
 
 impl Coordinator {
     /// Constructs the coordinator for signed no-chain boards.
     pub fn new(
-        _db: PgPool,
-        _signer: Arc<dyn OperatorSigner>,
-        _clock: Clock,
-        _secrets: Custody,
-        _backend: Arc<dyn ::dkg::Backend + Send + Sync>,
-        _artifacts: Arc<dyn Artifacts>,
+        db: PgPool,
+        signer: Arc<dyn OperatorSigner>,
+        clock: Clock,
+        secrets: Custody,
+        backend: Arc<dyn ::dkg::Backend + Send + Sync>,
+        artifacts: Arc<dyn Artifacts>,
     ) -> Self {
-        unimplemented!("pending #40")
+        Self {
+            db,
+            signer,
+            clock,
+            secrets,
+            backend,
+            artifacts,
+        }
     }
 
     /// Loads the checked public evaluation key for a worker.
@@ -47,12 +71,6 @@ impl Coordinator {
         &self,
         _attempt: AttemptId,
     ) -> Result<Arc<tfhe::ServerKey>, ApiError> {
-        unimplemented!("pending #40")
-    }
-}
-
-impl DkgHook for Coordinator {
-    fn started(&self, _attempt: AttemptId) -> BoxFuture<'_, ()> {
         unimplemented!("pending #40")
     }
 }

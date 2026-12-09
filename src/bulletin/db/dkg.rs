@@ -1,0 +1,274 @@
+//! Signed DKG round records and admission on the no-chain board.
+
+use protocol::board::{BROADCAST, DkgRound};
+
+use super::*;
+
+/// The admission window derived from the signed opening and the frozen duration ([KG-12]).
+#[derive(Clone, Copy)]
+pub(crate) struct RoundWindow {
+    pub(crate) round: u16,
+    pub(crate) opened_at: u64,
+    pub(crate) deadline: u64,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) enum RoundState {
+    #[default]
+    NotStarted,
+    Open(RoundWindow),
+    Closed(u16),
+}
+
+impl RoundState {
+    pub(super) fn apply(
+        &mut self,
+        action: TransitionAction,
+        data: &[u8],
+        timestamp: u64,
+        duration: u32,
+    ) -> BoardResult<()> {
+        let record = DkgRound::abi_decode_validate(data).map_err(internal)?;
+        let round = record.round;
+        *self = match (action, *self) {
+            (TransitionAction::OpenDkgRound, Self::NotStarted) if round == 0 => {
+                Self::open(round, timestamp, duration)?
+            }
+            (TransitionAction::OpenDkgRound, Self::Closed(previous))
+                if previous.checked_add(1) == Some(round) =>
+            {
+                Self::open(round, timestamp, duration)?
+            }
+            (TransitionAction::CloseDkgRound, Self::Open(window))
+                if window.round == round && timestamp >= window.opened_at =>
+            {
+                Self::Closed(round)
+            }
+            _ => return Err(BoardError::InvalidPayload("invalid DKG round transition")),
+        };
+        Ok(())
+    }
+
+    fn open(round: u16, timestamp: u64, duration: u32) -> BoardResult<Self> {
+        let deadline = timestamp
+            .checked_add(u64::from(duration))
+            .ok_or_else(|| internal("DKG deadline overflow"))?;
+        Ok(Self::Open(RoundWindow {
+            round,
+            opened_at: timestamp,
+            deadline,
+        }))
+    }
+}
+
+impl State {
+    pub(super) fn managed_dkg(&self) -> BoardResult<bool> {
+        Ok(!self.configuration()?.config.backendId.is_empty())
+    }
+
+    /// [DF-05] [DF-06] [DF-13] [KG-12]: the signed leaf authenticates the
+    /// board entry separately from the ceremony signature inside the payload.
+    pub(super) fn check_dkg_message(
+        &self,
+        message: &DkgMessage,
+        submitter: Submitter,
+        encoded: &[u8],
+        session: B256,
+        now: u64,
+    ) -> BoardResult<()> {
+        self.expect(&[Phase::Locked])?;
+        if message.sessionId != session {
+            return Err(BoardError::InvalidPayload("session_id of another board"));
+        }
+        let configuration = self.configuration()?;
+        match submitter {
+            Submitter::Operator if message.leaf.is_zero() => {}
+            Submitter::Operator => return Err(BoardError::NotAParty),
+            Submitter::Party { signature } => {
+                let party = configuration
+                    .parties
+                    .iter()
+                    .find(|p| !message.leaf.is_zero() && p.leaf == message.leaf)
+                    .ok_or(BoardError::NotAParty)?;
+                if !verify_submitter(party, encoded, &signature) {
+                    return Err(BoardError::InvalidSignature);
+                }
+            }
+        }
+        if self.managed_dkg()? {
+            let RoundState::Open(window) = self.rounds else {
+                return Err(BoardError::OutsideWindow);
+            };
+            if window.round != message.round || !(window.opened_at..=window.deadline).contains(&now)
+            {
+                return Err(BoardError::OutsideWindow);
+            }
+            let recipient = usize::from(message.to);
+            if message.to != BROADCAST
+                && (message.round == 0 || !(1..=configuration.parties.len()).contains(&recipient))
+            {
+                return Err(BoardError::InvalidPayload("invalid DKG recipient"));
+            }
+            if !message.has_valid_data(configuration.config.storageStrategy) {
+                return Err(BoardError::InvalidPayload("invalid DKG payload reference"));
+            }
+        }
+        // Checked after the sender, so only a party learns what the log holds.
+        if self.dkg_keys.contains(&encoded[DKG_KEY]) {
+            return Err(BoardError::Duplicate);
+        }
+        Ok(())
+    }
+}
+
+impl DbBoard {
+    /// Reads a signed snapshot without blocking submissions while Core fetches or computes.
+    pub(crate) async fn dkg_history(
+        &self,
+        tx: &mut PgConnection,
+    ) -> BoardResult<Option<(RoundState, Vec<BoardEntry>)>> {
+        let state = State::read(tx, self.id()).await?;
+        if state.phase != Phase::Locked || !state.managed_dkg()? {
+            return Ok(None);
+        }
+        let log = entries_in(tx, self.id(), 0, None).await?;
+        if log.last().map(|entry| (entry.seq, entry.entry_hash)) != state.head {
+            return Ok(None);
+        }
+        protocol::board::verify_log_for_board(&log, self.signer.address(), self.address())
+            .map_err(|error| internal(format!("invalid signed DKG history: {error:?}")))?;
+        Ok(Some((state.rounds, log)))
+    }
+
+    /// Acquires the append lock and detects contributions received while a round was checked.
+    pub(crate) async fn lock_dkg_head(
+        &self,
+        tx: &mut PgConnection,
+        checked: B256,
+    ) -> BoardResult<bool> {
+        Self::lock_appends(tx, self.id()).await?;
+        Ok(head(tx, self.id())
+            .await?
+            .is_some_and(|(_, hash)| hash == checked))
+    }
+
+    /// Appends a round transition and returns its signed timestamp ([KG-12]).
+    pub(crate) async fn record_dkg_round(
+        &self,
+        tx: &mut PgConnection,
+        action: TransitionAction,
+        round: u16,
+    ) -> BoardResult<u64> {
+        let state = State::read(tx, self.id()).await?;
+        state.expect(&[Phase::Locked])?;
+        let duration = state.configuration()?.config.deadlines.dkgRoundSecs;
+        let now = u64::try_from((self.clock)()).map_err(internal)?;
+        let data = DkgRound {
+            sessionId: session_id(self.chain_id(), self.address()),
+            round,
+        }
+        .abi_encode();
+        let mut rounds = state.rounds;
+        rounds.apply(action, &data, now, duration)?;
+        let payload = Transition {
+            action: action.into(),
+            reason: String::new(),
+            data: data.into(),
+        };
+        self.insert_entry(
+            tx,
+            &state,
+            BoardEntryKind::Transition,
+            payload.abi_encode().into(),
+            None,
+            now,
+        )
+        .await?;
+        Ok(now)
+    }
+
+    /// Uses the same DKG admission and mirror as authority appends ([DF-05], [KG-12]).
+    pub(crate) async fn post_core_dkg(
+        &self,
+        tx: &mut PgConnection,
+        message: DkgMessage,
+    ) -> BoardResult<()> {
+        let state = State::read(tx, self.id()).await?;
+        let payload = message.abi_encode();
+        let now = u64::try_from((self.clock)()).map_err(internal)?;
+        let session = session_id(self.chain_id(), self.address());
+        state.check_dkg_message(&message, Submitter::Operator, &payload, session, now)?;
+        self.insert_entry(
+            tx,
+            &state,
+            BoardEntryKind::DkgMessage,
+            payload.into(),
+            None,
+            now,
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Records a DKG abort in the same commit as failure and custody cleanup ([KG-12]).
+    pub(crate) async fn abort_dkg(
+        &self,
+        tx: &mut PgConnection,
+        reason: String,
+        blame: BlobRef,
+    ) -> BoardResult<()> {
+        let state = State::read(tx, self.id()).await?;
+        state.expect(&[Phase::Locked])?;
+        let payload = abort_transition(reason, blame).abi_encode().into();
+        let now = u64::try_from((self.clock)()).map_err(internal)?;
+        self.insert_entry(tx, &state, BoardEntryKind::Transition, payload, None, now)
+            .await?;
+        Ok(())
+    }
+}
+
+pub(super) fn abort_transition(reason: String, blame: BlobRef) -> Transition {
+    Transition {
+        action: TransitionAction::Abort.into(),
+        reason,
+        data: blame.abi_encode().into(),
+    }
+}
+
+pub(super) async fn mirror_message(
+    tx: &mut PgConnection,
+    attempt: Uuid,
+    configuration: &Configuration,
+    entry: &BoardEntry,
+) -> BoardResult<()> {
+    let message = DkgMessage::abi_decode(&entry.payload).map_err(internal)?;
+    let from = tally::party_index(&configuration.parties, message.leaf)?;
+    let to = (message.to != BROADCAST)
+        .then(|| i16::try_from(message.to))
+        .transpose()
+        .map_err(internal)?;
+    let reference = serde_json::json!({
+        "strategy": message.data.strategy,
+        "hash": message.data.hash,
+        "size": message.data.size,
+        "uri": message.data.uri,
+    });
+    sqlx::query(
+        "INSERT INTO dkg_message (id, session_id, round, from_party, to_party,
+                                  payload_hash, payload_ref, created_at)
+         VALUES ($1, (SELECT id FROM dkg_session WHERE attempt_id = $2), $3, $4, $5,
+                 $6, $7, to_timestamp($8))",
+    )
+    .bind(mirror_id(entry)?)
+    .bind(attempt)
+    .bind(i32::from(message.round))
+    .bind(from)
+    .bind(to)
+    .bind(message.data.hash.as_slice())
+    .bind(reference)
+    .bind(i64::try_from(entry.timestamp).map_err(internal)?)
+    .execute(tx)
+    .await
+    .map_err(internal)?;
+    Ok(())
+}

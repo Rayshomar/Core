@@ -292,12 +292,22 @@ pub struct Transitioned {
 
 /// What the start calls once the Starting step has initialized the board: the DKG (#40).
 pub trait DkgHook: Send + Sync + fmt::Debug {
+    /// The selected backend ID to freeze before creating the signed configuration.
+    fn backend_id(&self) -> Option<&str> {
+        None
+    }
+
     /// The attempt is in `starting` and its board initialized; called again for an attempt whose
     /// `initialize` was resumed.
     fn started(&self, attempt: AttemptId) -> BoxFuture<'_, ()>;
+
+    /// Resumes an initialized Starting attempt. Returns whether the ceremony changed its phase.
+    fn reconcile_starting(&self, _: AttemptId) -> BoxFuture<'_, Result<bool, ApiError>> {
+        Box::pin(async { Ok(false) })
+    }
 }
 
-/// The [`DkgHook`] until #40: does nothing, so the attempt waits in `starting`.
+/// The hook for a lifecycle without a configured coordinator.
 #[derive(Debug)]
 pub struct NoDkg;
 
@@ -406,6 +416,9 @@ impl Lifecycle {
         if let Edge::Start = edge {
             start_guard(&mut tx, locked.election, locked.threshold).await?;
             freeze(&mut tx, id).await?;
+            if let Some(backend) = self.dkg.backend_id() {
+                configuration::freeze_dkg(&mut tx, id, backend).await?;
+            }
         }
         edge.on_board(&*board, phase).await?;
         let failure = edge.reason().filter(|_| to == AttemptState::Failed);
@@ -442,6 +455,14 @@ impl Lifecycle {
         drop(turn);
         if initialized {
             self.dkg.started(attempt).await;
+        } else if state == AttemptState::Starting && phase == Phase::Locked {
+            return match self.dkg.reconcile_starting(attempt).await {
+                Ok(changed) => Ok(changed || state != locked.state),
+                Err(error) => {
+                    tracing::warn!(%attempt, %error, "could not reconcile the DKG");
+                    Ok(state != locked.state)
+                }
+            };
         }
         Ok(state != locked.state || initialized)
     }
@@ -573,7 +594,7 @@ async fn start_guard(
 }
 
 /// Writes the new state and its audit row, and destroys any terminal attempt's secrets [SM-08].
-async fn record(
+pub(crate) async fn record(
     tx: &mut PgConnection,
     attempt: Uuid,
     from: AttemptState,

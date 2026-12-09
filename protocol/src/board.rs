@@ -119,8 +119,15 @@ mod sol_types {
             /// Reason of an abort, a cancel or a failure; empty otherwise.
             string reason;
             /// Action data: `abi.encode(PublishedKeys)`, `abi.encode(BlobRef blame)`,
-            /// `abi.encode(PartialVerification)` or empty.
+            /// `abi.encode(PartialVerification)`, `abi.encode(DkgRound)` or empty.
             bytes data;
+        }
+
+        /// Identifies a round in a signed open or close record ([KG-12]).
+        #[derive(Debug, PartialEq, Eq)]
+        struct DkgRound {
+            bytes32 sessionId;
+            uint16 round;
         }
 
         /// Payload of a ballot entry (kind 2).
@@ -232,7 +239,7 @@ mod sol_types {
     }
 }
 pub use sol_types::{
-    Attestation, Ballot, BallotVerification, CipherTally, Configuration, DkgMessage,
+    Attestation, Ballot, BallotVerification, CipherTally, Configuration, DkgMessage, DkgRound,
     ElectionResult, Eligibility, PartialDecryption, PartialVerification, PublishedKeys, Transition,
 };
 
@@ -259,6 +266,10 @@ pub enum TransitionAction {
     Fail = 7,
     /// `postPartialVerification`: Core's finding on a partial, informational; the phase stays.
     PartialVerification = 8,
+    /// Opens a DKG round. Its signed timestamp starts the frozen round duration ([KG-12]).
+    OpenDkgRound = 9,
+    /// Closes a DKG round after every expected slot is authenticated ([KG-10], [KG-12]).
+    CloseDkgRound = 10,
 }
 
 impl TryFrom<u8> for TransitionAction {
@@ -274,6 +285,8 @@ impl TryFrom<u8> for TransitionAction {
             6 => Self::Abort,
             7 => Self::Fail,
             8 => Self::PartialVerification,
+            9 => Self::OpenDkgRound,
+            10 => Self::CloseDkgRound,
             _ => return Err(crate::Error::UnknownCode(code)),
         })
     }
@@ -489,6 +502,14 @@ fn has_party_signature(parties: &[Party], leaf: B256, entry: &BoardEntry) -> boo
 /// The configuration's strategy for objects that remain inline on a board (BA-11).
 pub fn inline_strategy(storage_strategy: u8) -> u8 {
     if storage_strategy == 2 { 2 } else { 1 }
+}
+
+impl DkgMessage {
+    /// Checks the board placement and inline commitment ([DF-05], [DF-06]).
+    /// Off-chain bytes also need to be checked after fetching.
+    pub fn has_valid_data(&self, strategy: u8) -> bool {
+        self.data.strategy == strategy && self.data.matches_board_payload(&self.payload)
+    }
 }
 
 impl CipherTally {
@@ -715,6 +736,17 @@ fn verify_log_inner(
                 let t = Transition::abi_decode(&e.payload).map_err(|_| payload)?;
                 if t.action == u8::from(TransitionAction::PartialVerification) {
                     PartialVerification::abi_decode_validate(&t.data).map_err(|_| payload)?;
+                }
+                if matches!(
+                    TransitionAction::try_from(t.action),
+                    Ok(TransitionAction::OpenDkgRound | TransitionAction::CloseDkgRound)
+                ) {
+                    let round = DkgRound::abi_decode_validate(&t.data).map_err(|_| payload)?;
+                    if !t.reason.is_empty()
+                        || round.sessionId != *expected_session.get_or_insert(round.sessionId)
+                    {
+                        return Err(payload);
+                    }
                 }
                 if e.submitter_signature.is_some() {
                     return Err(submitter);

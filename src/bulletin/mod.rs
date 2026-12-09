@@ -34,6 +34,7 @@ use crate::error::ApiError;
 use crate::secrets::BoxFuture;
 
 pub use db::{DbBoard, LogPage};
+pub(crate) use db::{RoundState, RoundWindow};
 
 /// A board's result type.
 pub type BoardResult<T> = Result<T, BoardError>;

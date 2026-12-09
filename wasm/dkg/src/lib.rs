@@ -15,7 +15,8 @@ mod round;
 
 pub use message::Message;
 pub use round::{
-    Blame, State, dkg_blame, dkg_init, dkg_round, dkg_round_with_publisher, verify_round_zero,
+    Blame, State, dkg_blame, dkg_init, dkg_round, dkg_round_with_publisher, round_recipients,
+    verify_round_zero,
 };
 
 /// A round-zero approval contains exactly one X25519 public key ([KG-09]).

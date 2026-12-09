@@ -132,7 +132,18 @@ impl Custody {
     pub async fn save_snapshot(&self, binding: &Binding, snapshot: &[u8]) -> Result<(), ApiError> {
         let _turn = turn().await?;
         let mut tx = self.db.begin().await.map_err(ApiError::internal)?;
-        require_finalizable(&mut tx, binding).await?;
+        self.save_round_snapshot(&mut tx, binding, snapshot).await?;
+        tx.commit().await.map_err(ApiError::internal)
+    }
+
+    /// Writes a snapshot under the coordinator's attempt and board locks.
+    pub(super) async fn save_round_snapshot(
+        &self,
+        tx: &mut PgConnection,
+        binding: &Binding,
+        snapshot: &[u8],
+    ) -> Result<(), ApiError> {
+        require_finalizable(tx, binding).await?;
         let attempt = Uuid::from(binding.attempt);
         let share_exists: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM core_secret.dsk_share WHERE attempt_id = $1)",
@@ -144,7 +155,7 @@ impl Custody {
         if share_exists {
             return Err(ApiError::Conflict("Core's share is already stored".into()));
         }
-        let existing = self.read_snapshot(&mut tx, binding).await?;
+        let existing = self.read_snapshot(tx, binding).await?;
         if !existing.is_some_and(|bytes| bool::from(bytes.as_slice().ct_eq(snapshot))) {
             let (wrapped, hash, kek_id) = self.wrap(SecretKind::Snapshot, binding, snapshot)?;
             sqlx::query(
@@ -161,7 +172,7 @@ impl Custody {
             .await
             .map_err(ApiError::internal)?;
         }
-        tx.commit().await.map_err(ApiError::internal)
+        Ok(())
     }
 
     /// Reopens the authenticated local DKG restart state while the ceremony is open.
@@ -216,7 +227,8 @@ impl Custody {
         .transpose()
     }
 
-    async fn read_snapshot(
+    /// The coordinator calls this after verifying the signed session under the attempt lock.
+    pub(super) async fn read_snapshot(
         &self,
         tx: &mut PgConnection,
         binding: &Binding,

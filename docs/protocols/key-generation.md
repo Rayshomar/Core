@@ -43,7 +43,7 @@ Security requirements on any backend:
 
 ## 3. Module interface
 
-> **Status:** 🚧 [The crate](../../wasm/dkg/src/lib.rs) implements initialization, round advancement, backend-owned restart state, a shared finalization result and blame for conflicting signed messages, with [finalization](../../wasm/dkg/src/insecure_dev.rs) for `insecure-dev/v1`. Core-API coordination is #40 and the key-holder agent is #44.
+> **Status:** 🚧 [The crate](../../wasm/dkg/src/lib.rs) implements initialization, round advancement, backend-owned restart state, a shared finalization result and blame for conflicting signed messages, with [finalization](../../wasm/dkg/src/insecure_dev.rs) for `insecure-dev/v1`. Core-API runs its own party and advances authenticated rounds on the no-chain board. Finalization and publication are #158, and the key-holder agent is #44.
 
 Authorities run the [DKG crate](../../wasm/Design.md) natively in their **key-holder agent** (`rayshomar-cli`), never in a page served by the Interface ([BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent)). The agent and Core-API's key service expose the same round-based interface:
 
@@ -60,7 +60,7 @@ Each backend supplies its round count, destination and size limit for each messa
 
 ## 4. Message transport
 
-> **Status:** 🚧 [KG-08], [KG-09] and [KG-19] have crate coverage for signed approvals, session and route checks, and encrypted dealer shares. Board I/O is #40 and #44. The authority's review of the parameters in [KG-08] is #44.
+> **Status:** 🚧 [KG-08], [KG-09] and [KG-19] have crate coverage for signed approvals, session and route checks, and encrypted dealer shares. Core checks the signed no-chain history, the size and hash of inline or fetched payloads, and ceremony signatures in every expected slot ([KG-10], [DF-05], [DF-06]). The key-holder agent (#44) and EVM transport (#52) are pending, including the authority’s review in [KG-08].
 
 ```mermaid
 sequenceDiagram
@@ -96,7 +96,7 @@ sequenceDiagram
 
 ## 5. Coordination and failure
 
-> **Status:** 🚧 [The DKG crate](../../wasm/dkg/src/lib.rs) checks the published EK, EvK and CRS hashes independently ([KG-13]). Board coordination is #40.
+> **Status:** 🚧 [The DKG crate](../../wasm/dkg/src/lib.rs) checks the published EK, EvK and CRS hashes independently ([KG-13]). Core opens and closes signed no-chain rounds using the board clock and frozen duration, and aborts attempts with incomplete rounds after the deadline ([KG-12]). It records authenticated equivocation when the evidence is available. Board coordination on EVM (#52) and publication of outputs (#158) are pending.
 
 - Core-API opens the session, sets a deadline per round (`dkg_round_secs`, longer than the chain's forced-inclusion delay; [BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust), [BA-16](../adr/Base_Architecture.md#ba-16-deadline-schedule)), and closes a round when every expected message is present or the deadline passes.
 - If a round cannot complete (missing or invalid messages beyond what the backend tolerates, or an authority that does not approve the session parameters), Core-API aborts the session and calls `abort(reason)` on the BBSC. The attempt becomes `Failed` with the blame output recorded, and the election may open a new attempt ([BA-15](../adr/Base_Architecture.md#ba-15-election-attempts-and-transitions), [overview §8.3](../overview.md#83-starting)). Each attempt has exactly one DKG session.
@@ -105,7 +105,7 @@ sequenceDiagram
 
 ## 6. Storing DSK shares
 
-> **Status:** 🚧 DKG finalization returns a passphrase-sealed share in the [shared envelope](data-formats.md#7-encryption-to-a-party-and-sealed-secrets). [Core's custody boundary](../../src/dkg/custody.rs) stores a finalized local share and restart state for no-chain attempts and the lifecycle shreds them at termination. Coordinator integration, the CLI keystore and authority share backups follow.
+> **Status:** 🚧 DKG finalization returns a passphrase-sealed share in the [shared envelope](data-formats.md#7-encryption-to-a-party-and-sealed-secrets). [Core's custody boundary](../../src/dkg/custody.rs) stores a finalized local share and restart state for no-chain attempts and the lifecycle shreds them at termination. The no-chain coordinator commits the restart state before posting Core’s signed messages. Final share persistence by the coordinator, the CLI keystore and authority share backups follow.
 
 - **Authorities:**
   - The agent keeps $\mathrm{DSK}_k$ sealed in its own encrypted keystore ([BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent)). It is unlocked with a passphrase; the operating system's keychain comes later, and a hardware key stays **Proposed** ([ADR-0066](../adr/0066-cryptographic-building-blocks.md)).

@@ -14,6 +14,8 @@
 //!   is written, a warning gives their number (never their external IDs) each time it changes, and
 //!   the election read reports it as `missing_authorities`. Another refusal of the start
 //!   (`threshold_above_parties`, `tally_width_unrepresentable`) is logged the same way.
+//! - **Starting:** reconcile and resume the managed DKG against the signed round deadline
+//!   ([KG-12]).
 //! - **End time:** an attempt in `in_progress` after `end_at` is closed (board `close`).
 //! - **Stopped:** a ballot is pending while its status is `on_chain` (on the board, no final
 //!   status yet, `db/Design.md` §4.8). With none, the attempt moves to `finishing` and the
@@ -147,7 +149,7 @@ impl Scheduler {
                     e.threshold, e.attestations_required, e.min_counted, e.verification_window_secs,
                     e.attestation_window_secs, e.decryption_window_secs, e.result_window_secs
              FROM election e JOIN election_attempt a ON a.id = e.current_attempt_id
-             WHERE a.state IN ('ready', 'in_progress', 'stopped', 'finishing') ORDER BY a.id",
+             WHERE a.state IN ('ready', 'starting', 'in_progress', 'stopped', 'finishing') ORDER BY a.id",
         )
         .fetch_all(&self.db)
         .await
@@ -157,6 +159,11 @@ impl Scheduler {
         for d in due {
             let edge = match d.state.as_str() {
                 "ready" => (now >= d.start_at).then_some(Edge::Start),
+                "starting" => {
+                    let id = AttemptId::try_from(d.id).map_err(ApiError::internal)?;
+                    applied += usize::from(self.lifecycle.reconcile(id).await?);
+                    None
+                }
                 "in_progress" => (now > d.end_at).then_some(Edge::Close),
                 "stopped" => self.stopped(&d, now).await?,
                 "finishing" => self.finishing(&d, now).await?.map(fail),
