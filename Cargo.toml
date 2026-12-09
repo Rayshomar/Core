@@ -76,10 +76,11 @@ zeroize = "1.8.2"
 
 [features]
 # The native development key backend also enables q = 1 ([TD-02], BA-06).
-insecure-dev = ["dkg/insecure-dev"]
+insecure-dev = ["dkg/insecure-dev", "tokio/io-util", "tokio/process"]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 dkg = { path = "wasm/dkg" }
+getrandom = "0.4.1"
 tfhe = { version = "=1.8.1", default-features = false }
 
 [dev-dependencies]

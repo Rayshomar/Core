@@ -7,6 +7,7 @@ use std::fmt;
 use std::net::SocketAddr;
 use std::str::FromStr;
 
+use axum::http::Uri;
 use sqlx::postgres::PgConnectOptions;
 use tracing_subscriber::EnvFilter;
 
@@ -32,6 +33,7 @@ pub enum LogFormat {
 #[derive(Clone)]
 pub struct Config {
     database_url: String,
+    pub(crate) dkg_ipfs_rpc: Option<Uri>,
     /// Whether the embedded migrations run at start-up (`RUN_MIGRATIONS`).
     pub run_migrations: bool,
     /// Listen address (`BIND_ADDR`).
@@ -137,11 +139,48 @@ impl Config {
             }
         };
 
+        let backend = lookup("DKG_BACKEND");
+        let ipfs = lookup("DKG_IPFS_RPC");
+        let dkg_ipfs_rpc = match (backend.as_deref(), ipfs) {
+            (None, None) => None,
+            (Some("insecure-dev/v1"), endpoint) if crate::elections::guards::INSECURE_DEV => {
+                let uri = endpoint
+                    .and_then(|endpoint| endpoint.parse::<Uri>().ok())
+                    .filter(|uri| {
+                        matches!(uri.scheme_str(), Some("http" | "https"))
+                            && uri
+                                .authority()
+                                .is_some_and(|authority| !authority.as_str().contains('@'))
+                            && uri.path() == "/"
+                            && uri.query().is_none()
+                    });
+                if uri.is_none() {
+                    report(
+                        "DKG_IPFS_RPC",
+                        "must be the HTTP(S) origin of a Kubo RPC server",
+                    );
+                }
+                uri
+            }
+            (None, Some(_)) => {
+                report("DKG_BACKEND", "is required with DKG_IPFS_RPC");
+                None
+            }
+            (Some(_), _) => {
+                report(
+                    "DKG_BACKEND",
+                    "requires insecure-dev/v1 and a native insecure-dev build",
+                );
+                None
+            }
+        };
+
         if !problems.is_empty() {
             return Err(ConfigError { problems });
         }
         Ok(Self {
             database_url,
+            dkg_ipfs_rpc,
             run_migrations,
             bind_addr,
             core_instance_id,
@@ -261,6 +300,26 @@ mod tests {
         assert_eq!(c.scheduler_tick_secs, 5);
         assert_eq!(c.core_instance_id, ID);
         assert_eq!(c.database_url(), URL);
+    }
+
+    #[test]
+    fn dkg_requires_native_feature_and_explicit_configuration() {
+        let endpoint = "http://127.0.0.1:5001";
+        assert!(load(&[]).unwrap().dkg_ipfs_rpc.is_none());
+        assert!(load(&[("DKG_IPFS_RPC", endpoint)]).is_err());
+        assert!(load(&[("DKG_BACKEND", "insecure-dev/v1")]).is_err());
+        let configured = load(&[
+            ("DKG_BACKEND", "insecure-dev/v1"),
+            ("DKG_IPFS_RPC", endpoint),
+        ]);
+        assert_eq!(configured.is_ok(), crate::elections::guards::INSECURE_DEV);
+        assert!(
+            load(&[
+                ("DKG_BACKEND", "insecure-dev/v1"),
+                ("DKG_IPFS_RPC", "http://host/not-an-origin")
+            ])
+            .is_err()
+        );
     }
 
     #[test]

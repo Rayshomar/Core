@@ -11,7 +11,6 @@ const PASSPHRASE: &[u8] = b"native conformance authority";
 /// signed board with independently finalized authority transcripts. Make the share write
 /// fail after the last round, restart, and check ordering and worker cache isolation.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #40"]
 async fn native_ceremony_requires_a_durable_share_and_checked_public_outputs(db: PgPool) {
     let c = Ceremony::new(&db).await;
     let backend = InsecureDev;

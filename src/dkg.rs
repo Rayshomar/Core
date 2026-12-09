@@ -1,19 +1,24 @@
 //! Core's DKG coordinator interface and local share custody.
 
-use std::{fmt, sync::Arc};
+use std::{collections::HashMap, fmt, sync::Arc};
 
 use alloy_primitives::Bytes;
 use futures_util::stream::BoxStream;
 use protocol::encoding::BlobRef;
 use protocol::ids::AttemptId;
 use sqlx::PgPool;
+use tokio::sync::{Mutex, OnceCell};
 
 use crate::clock::Clock;
 use crate::error::ApiError;
 use crate::secrets::{BoxFuture, OperatorSigner};
 
+mod artifacts;
 mod custody;
+mod outputs;
 mod rounds;
+#[cfg(feature = "insecure-dev")]
+pub(crate) use artifacts::Ipfs;
 pub use custody::{Binding, Custody};
 
 /// TFHE-rs version pinned in Cargo.toml and in new signed DKG configurations.
@@ -28,6 +33,8 @@ pub trait Artifacts: Send + Sync + fmt::Debug {
     fn upload(&self, bytes: Arc<[u8]>) -> BoxFuture<'_, Result<String, ApiError>>;
 }
 
+type EvaluationKeySlot = Arc<OnceCell<Arc<tfhe::ServerKey>>>;
+
 /// Core's Starting hook and worker key accessor ([KG-10], [KG-12], [KG-13], [DF-23]).
 pub struct Coordinator {
     db: PgPool,
@@ -36,6 +43,7 @@ pub struct Coordinator {
     secrets: Custody,
     backend: Arc<dyn ::dkg::Backend + Send + Sync>,
     artifacts: Arc<dyn Artifacts>,
+    evaluation_keys: Mutex<HashMap<AttemptId, EvaluationKeySlot>>,
 }
 
 impl fmt::Debug for Coordinator {
@@ -63,14 +71,25 @@ impl Coordinator {
             secrets,
             backend,
             artifacts,
+            evaluation_keys: Mutex::default(),
         }
     }
 
-    /// Loads the checked public evaluation key for a worker.
+    /// Loads the checked public evaluation key from the signed board ([DF-05], [DF-06],
+    /// [DF-23]). Concurrent workers share one successful load per attempt. Errors can be retried.
     pub async fn evaluation_key(
         &self,
-        _attempt: AttemptId,
+        attempt: AttemptId,
     ) -> Result<Arc<tfhe::ServerKey>, ApiError> {
-        unimplemented!("pending #40")
+        let slot = self
+            .evaluation_keys
+            .lock()
+            .await
+            .entry(attempt)
+            .or_default()
+            .clone();
+        slot.get_or_try_init(|| self.read_evaluation_key(attempt))
+            .await
+            .cloned()
     }
 }

@@ -89,14 +89,15 @@ const FIXED_LENGTH: [(&str, &str, usize); 36] = [
 ];
 
 /// `bytea` columns of variable length (credentials and signatures, ballot and call data, cached
-/// public keys, the leaf list).
-const VARIABLE_LENGTH: [(&str, &str); 10] = [
+/// public keys, backend DKG data, the leaf list).
+const VARIABLE_LENGTH: [(&str, &str); 11] = [
     ("election_attempt", "leaf_list"),
     ("participant", "credential"),
     ("participant", "pop"),
     ("participant", "replacement_auth"),
     ("ballot", "payload"),
     ("chain_tx", "calldata"),
+    ("dkg_session", "backend_data"),
     ("key_material", "data"),
     ("board_entry", "payload"),
     ("board_entry", "signature"),

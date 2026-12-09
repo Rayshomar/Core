@@ -3093,6 +3093,7 @@ dependencies = [
  "dkg",
  "dotenvy",
  "futures-util",
+ "getrandom 0.4.1",
  "http-body-util",
  "k256",
  "p256",

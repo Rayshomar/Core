@@ -125,7 +125,7 @@ Every transition runs as **one DB transaction**: it validates the guard, changes
 
 🚧 Direct terminal transitions and board-phase reconciliation clear the share's ciphertext and delete DKG restart state in the same DB transaction as the state and audit row. The attempt row lock serializes this work with custody writes. If the board advances before a failed DB commit, reconciliation retries cleanup. This covers reconciliation of a result already on the board. The Finishing worker (#42) uses the same lifecycle path when it observes a posted result. [Lifecycle](elections/transitions.rs)
 
-**No-chain DKG** 🚧. When a coordinator is installed, Starting freezes the selected backend and pinned TFHE parameters before recording the signed configuration. Core derives the session parameters and round windows from signed history, persists its encrypted local state before posting as party *n*, and verifies every expected slot before advancing. An expired incomplete round or authenticated conflict records an abort, failure and available blame in one transaction. Finalization, configured artifact transport and unlock are #158. [Coordinator](dkg/rounds.rs) · [Key generation §§3–5](../docs/protocols/key-generation.md#3-module-interface)
+**No-chain DKG** 🚧. When a coordinator is installed, Starting freezes the selected backend and pinned TFHE parameters before recording the signed configuration. Core derives the session parameters and round windows from signed history, persists its encrypted local state before posting as party *n*, and verifies every expected slot before advancing. An expired incomplete round or authenticated conflict records an abort, failure and available blame in one transaction. After the last signed round closes, Core publishes the key references, checks the bytes against the signed publication and its independently finalized outputs, and saves its share before unlocking. A restarted coordinator resumes from the closed round or the authenticated durable share. The unlock entry, completed session and lifecycle audit commit together. [Coordinator](dkg/rounds.rs) · [Key generation §§3–5](../docs/protocols/key-generation.md#3-module-interface)
 
 ## 6. Background workers
 
@@ -176,6 +176,8 @@ Every transition runs as **one DB transaction**: it validates the guard, changes
 > - **Times:** the voting window ends at `endTime`. An action at the end of a verification, attestation, decryption or result window is in time, and `fail` is allowed only after that deadline (`now > deadline`). The scheduler and board count the *q*-th accepted tally attestation in log order to set the decryption deadline. The result deadline counts from the decryption deadline. `Lifecycle::no_chain_with_clock` injects the scheduler's `clock::Clock` into its boards via `DbBoard::with_clock`. *q* tally attestations below `min_counted` keep the window closed, and `attestation_timeout` also covers them, as such an attempt would otherwise hang (S12).
 > - **Refusals:** one typed `BoardError` per rule, mapped into `ApiError`: 403 for who is calling (not eligible, a party leaf, not a verifier), 400 for an unknown index or a malformed payload, 409 for what the log or the time refuses. Checks run in a fixed order where two could apply: the phase first, then the payload's board, the sender and its signature, then the rule.
 
+The managed no-chain coordinator records public key references in a signed `PublishKeys` transition. It reads the exact references on recovery and keeps the signed messages for transcript replay. [Data formats §6](../docs/protocols/data-formats.md#6-no-chain-board-entries)
+
 ## 8. Keys and secrets
 
 | Secret | Held as | Notes |
@@ -188,7 +190,7 @@ Every transition runs as **one DB transaction**: it validates the guard, changes
 
 Secrets, plaintext keys and external IDs never appear in logs.
 
-**Core DKG custody** 🚧. For no-chain attempts, custody checks the frozen party list and backend against the board, the canonical session ID and the session mirror. Writes require `Starting`, a locked board and an open session. Each KEK envelope binds its purpose, attempt, session, party index, backend and KEK ID, and the ciphertext hash is checked before unwrapping. An identical share write preserves the stored envelope. The coordinator persists the finalized share and any inner unsealing secret together inside that envelope. The no-chain coordinator uses this boundary for restart state. Final share integration and the tally consumer follow in #158 and #42. [Custody](dkg/custody.rs)
+**Core DKG custody** 🚧. For no-chain attempts, custody checks the frozen party list and backend against the board, the canonical session ID and the session mirror. Writes require `Starting`, a locked board and an open session. Each KEK envelope binds its purpose, attempt, session, party index, backend and KEK ID, and the ciphertext hash is checked before unwrapping. An identical share write preserves the stored envelope. The coordinator persists the finalized share and any inner unsealing secret together inside that envelope. The no-chain coordinator uses this boundary for restart state and the final share. The KEK-wrapped finalized payload contains the Keccak-256 hash of the ABI-encoded publication, a 32-byte random inner passphrase and the sealed share, in that order. The tally consumer follows in #42. [Custody](dkg/custody.rs)
 
 **Secret backend** 🚧 (the interface and the `dev` backend; reference: rustdoc of `secrets`). `SecretBackend` has two calls: `signer(key_ref)` returns an `OperatorSigner` and `kek(key_ref)` returns a `Kek`. `Debug` output and errors of all three never carry secret material.
 - `SECRET_BACKEND` is required and is `dev` until the Vault/KMS adapters (#69). The `dev` backend reads keys from environment variables or files, for development and tests only, and Core logs a warning at start-up.
@@ -219,7 +221,7 @@ Secrets, plaintext keys and external IDs never appear in logs.
 ## 9. Compute and performance
 - FHE work is CPU-heavy. It runs on a dedicated blocking thread pool (e.g. `spawn_blocking` / rayon), never on the async executor's threads.
 - TFHE-rs's `set_server_key` is **thread-local**: each compute thread must set the EvK it needs. (The removed legacy handlers set it inside async handlers, which is fragile.)
-- The EvK is large: load it once per attempt and share it across workers.
+- The EvK is large. The no-chain coordinator loads it from the signed board reference after unlock. It streams against the signed size and kind limit, checks the hash and parses on a blocking thread. Concurrent workers share one successful load per attempt, and failed loads can be retried. After restart the cache is rebuilt on demand. [Coordinator](dkg/outputs.rs)
 - Verification and tally are parallel by ballot, so Core can scale out to more workers.
 - The tally's bytes must not depend on the machine ([ADR-0071](../docs/adr/0071-canonical-tally-computation.md)). TFHE-rs picks its carry-propagation algorithm from `rayon::current_num_threads()`, so every tally operation runs in a one-thread rayon pool, with one such pool per core; no rayon reduction runs over ciphertexts. Builds that compute the tally pin the FFT plan and use scalar kernels, about 3–5× slower than AVX2 ([tally-determinism report §8](../docs/reviews/2026-10-20-tally-determinism.md#8-timings-feas-04)).
 - Core-API is shipped on the **x86-64-v2-AES** CPU model, the only platform on which the tally is expected to match today ([ballot types §1.6](../docs/protocols/ballot-types.md#16-tally-platforms), [BT-17]). Hosting it elsewhere, for example with the host's CPU passed through, makes the self-test fail and blocks `postTally`.
@@ -240,7 +242,8 @@ Variables marked ✅ are built ([README](README.md#configuration)); the rest is 
 | `CHAINS` (#53) | Per chain: RPC/NaaS URLs, bundler URLs, EntryPoint, confirmations, operator key reference; public or permissioned; forced-inclusion delay ([BA-10](../docs/adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)) |
 | `BACKUP_RETENTION_DAYS` ✅ | *B*: how long DB backups are kept, at most 30 ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle), [ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)) |
 | `KEK_REF` ✅ | Where the key-encryption key for Core's share lives (`env:` / `file:`, §8) |
-| `DA_ENDPOINTS` | Off-chain storage endpoints |
+| `DKG_BACKEND`, `DKG_IPFS_RPC` ✅ | Opt in to native development DKG and configure its Kubo HTTP(S) RPC origin |
+| `DA_ENDPOINTS` | General off-chain storage endpoints |
 | `WASM_DIST_DIR` | Directory of built module artifacts |
 | `RUST_LOG` ✅ | `tracing` filter; default `info` |
 | `LOG_FORMAT` ✅ | `json` (default) or `pretty` |

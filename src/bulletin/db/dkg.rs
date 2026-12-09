@@ -225,6 +225,58 @@ impl DbBoard {
             .await?;
         Ok(())
     }
+
+    /// Publishes one set of finalized keys while holding the signed DKG head lock ([KG-13]).
+    pub(crate) async fn publish_dkg_keys(
+        &self,
+        tx: &mut PgConnection,
+        keys: &PublishedKeys,
+    ) -> BoardResult<()> {
+        let state = State::read(tx, self.id()).await?;
+        state.expect(&[Phase::Locked])?;
+        if state.keys_published {
+            return Err(BoardError::Duplicate);
+        }
+        self.record_dkg_output(tx, &state, TransitionAction::PublishKeys, keys.abi_encode())
+            .await
+    }
+
+    /// Opens a managed board in the same commit as the audited lifecycle transition.
+    /// The coordinator holds the append lock and has checked the durable share and public keys.
+    pub(crate) async fn unlock_dkg(&self, tx: &mut PgConnection) -> BoardResult<()> {
+        let state = State::read(tx, self.id()).await?;
+        state.expect(&[Phase::Locked])?;
+        if !state.keys_published {
+            return Err(BoardError::WrongPhase(state.phase));
+        }
+        self.record_dkg_output(tx, &state, TransitionAction::Unlock, Vec::new())
+            .await
+    }
+
+    async fn record_dkg_output(
+        &self,
+        tx: &mut PgConnection,
+        state: &State,
+        action: TransitionAction,
+        data: Vec<u8>,
+    ) -> BoardResult<()> {
+        let payload = Transition {
+            action: action.into(),
+            reason: String::new(),
+            data: data.into(),
+        };
+        let now = u64::try_from((self.clock)()).map_err(internal)?;
+        self.insert_entry(
+            tx,
+            state,
+            BoardEntryKind::Transition,
+            payload.abi_encode().into(),
+            None,
+            now,
+        )
+        .await?;
+        Ok(())
+    }
 }
 
 pub(super) fn abort_transition(reason: String, blame: BlobRef) -> Transition {

@@ -65,7 +65,10 @@ async fn request(
         .ok_or_else(|| ApiError::ServiceUnavailable("no operator key is configured".into()))?;
     let attempt = transitions::current_attempt(&state.db, election.into()).await?;
     record_attempt_id(attempt);
-    let lifecycle = Lifecycle::no_chain(state.db.clone(), signer, core_instance_id(state)?);
+    let lifecycle = match &state.lifecycle {
+        Some(lifecycle) => lifecycle.clone(),
+        None => Lifecycle::no_chain(state.db.clone(), signer, core_instance_id(state)?),
+    };
     let actor = Actor::Interface { request_id };
     Ok(Json(lifecycle.run(attempt, edge, actor).await?))
 }

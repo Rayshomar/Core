@@ -735,7 +735,6 @@ fn attributes_blame(evidence: &Value, party: u16, leaf: &str) -> bool {
 /// read immediately. Short and equal-length corrupt streams, and matching malformed bytes,
 /// never enter the worker cache.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #40"]
 async fn evk_load_enforces_size_hash_and_safe_decoding(db: PgPool) {
     for (size, chunks, polls) in [
         (

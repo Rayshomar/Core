@@ -3,19 +3,17 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::time::Duration;
 
 use alloy_primitives::{B256, Bytes};
 use alloy_sol_types::SolValue;
 use dkg::{Backend, Message, Params, State};
-use futures_util::StreamExt;
 use protocol::ballot::{Params as BallotParams, SingleChoice};
 use protocol::board::{
     BROADCAST, BoardEntry, Configuration, DkgMessage, Transition, TransitionAction,
     inline_strategy, verify_party_digest,
 };
-use protocol::encoding::{BlobRef, BoardEntryKind, session_id, valid_ipfs_authority};
-use protocol::fhe::{TfheParams, crs_max_bits};
+use protocol::encoding::{BlobRef, BoardEntryKind, session_id};
+use protocol::fhe::{BallotShape, TfheParams, crs_max_bits};
 use protocol::ids::AttemptId;
 use serde::Serialize;
 use serde_json::Value;
@@ -23,25 +21,24 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use super::{Binding, Coordinator, TFHE_VERSION};
+use super::{Binding, Coordinator, TFHE_VERSION, artifacts};
 use crate::bulletin::{BoardError, BulletinBoard, DbBoard, RoundState, RoundWindow};
 use crate::elections::transitions::{self, Actor, AttemptState, DKG_ABORTED, DkgHook};
 use crate::error::ApiError;
 use crate::registry::freeze::blob;
 use crate::secrets::BoxFuture;
 
-const ARTIFACT_TIMEOUT: Duration = Duration::from_secs(10);
-
-enum Step {
+pub(super) enum Step {
     Continue,
     Wait,
-    Aborted,
+    Changed,
 }
 
-struct Session {
-    binding: Binding,
-    params: Params,
-    storage_strategy: u8,
+pub(super) struct Session {
+    pub(super) binding: Binding,
+    pub(super) params: Params,
+    pub(super) shape: BallotShape,
+    pub(super) storage_strategy: u8,
     duration: u32,
 }
 
@@ -88,7 +85,7 @@ impl DkgHook for Coordinator {
                 match step {
                     Step::Continue => {}
                     Step::Wait => return Ok(false),
-                    Step::Aborted => return Ok(true),
+                    Step::Changed => return Ok(true),
                 }
             }
         })
@@ -124,7 +121,7 @@ impl Coordinator {
             .entry_hash;
         let config =
             Configuration::abi_decode_validate(&log[0].payload).map_err(ApiError::internal)?;
-        let session = Session::from_board(board, attempt, config, ballot)?;
+        let session = Session::from_board(board, attempt, &config, ballot)?;
         // A deployment may temporarily lack the frozen backend. Never substitute a backend.
         if self.backend.backend_id() != session.binding.backend {
             return Err(internal("the attempt's frozen DKG backend is unavailable"));
@@ -137,7 +134,12 @@ impl Coordinator {
                 return Ok(Step::Continue);
             }
             RoundState::Open(window) => window,
-            RoundState::Closed(_) => return Ok(Step::Wait),
+            RoundState::Closed(round) if round.checked_add(1) == Some(self.backend.rounds()) => {
+                return self
+                    .finish(tx, board, &session, &config.config, &log, head)
+                    .await;
+            }
+            RoundState::Closed(_) => return Err(internal("the signed DKG rounds are incomplete")),
         };
         let round_entries = round_entries(&log, window)?;
         let has_core_entry = round_entries
@@ -285,8 +287,7 @@ impl Coordinator {
                 .execute(tx)
                 .await
                 .map_err(ApiError::internal)?;
-            // #158 saves the share, publishes keys and marks the session completed.
-            Ok(Step::Wait)
+            Ok(Step::Continue)
         }
     }
 
@@ -343,12 +344,9 @@ impl Coordinator {
             };
             let publish = |bytes: &[u8]| {
                 handle.block_on(async {
-                    tokio::time::timeout(ARTIFACT_TIMEOUT, artifacts.upload(Arc::from(bytes)))
+                    artifacts::upload(&*artifacts, Arc::from(bytes))
                         .await
-                        .ok()
-                        .and_then(Result::ok)
-                        .filter(|uri| valid_uri(uri))
-                        .ok_or_else(|| {
+                        .map_err(|_| {
                             dependency_error.set(true);
                             dkg::Error::Artifact
                         })
@@ -370,12 +368,7 @@ impl Coordinator {
         let bytes = message.board_payload();
         let mut data = blob(session.storage_strategy, &bytes);
         let payload = if data.strategy == 3 {
-            data.uri = tokio::time::timeout(ARTIFACT_TIMEOUT, self.artifacts.upload(bytes.into()))
-                .await
-                .map_err(ApiError::internal)??;
-            if !valid_uri(&data.uri) {
-                return Err(internal("invalid DKG artifact URI"));
-            }
+            data.uri = artifacts::upload(&*self.artifacts, bytes.into()).await?;
             Bytes::new()
         } else {
             bytes.into()
@@ -404,20 +397,9 @@ impl Coordinator {
             return None;
         }
         let bytes = if entry.data.strategy == 3 {
-            tokio::time::timeout(ARTIFACT_TIMEOUT, async {
-                let mut bytes = Vec::new();
-                let mut stream = self.artifacts.fetch(&entry.data);
-                while let Some(chunk) = stream.next().await {
-                    let chunk = chunk.ok()?;
-                    if chunk.len() as u64 > entry.data.size - bytes.len() as u64 {
-                        return None;
-                    }
-                    bytes.extend_from_slice(&chunk);
-                }
-                Some(Bytes::from(bytes))
-            })
-            .await
-            .ok()??
+            artifacts::fetch(&*self.artifacts, &entry.data, limit as u64)
+                .await
+                .ok()?
         } else {
             entry.payload.clone()
         };
@@ -439,11 +421,6 @@ impl Coordinator {
         }
         Some(message)
     }
-}
-
-fn valid_uri(uri: &str) -> bool {
-    uri.strip_prefix("ipfs://")
-        .is_some_and(valid_ipfs_authority)
 }
 
 fn round_entries(
@@ -477,7 +454,7 @@ impl Session {
     fn from_board(
         board: &DbBoard,
         attempt: AttemptId,
-        config: Configuration,
+        config: &Configuration,
         ballot: Value,
     ) -> Result<Self, ApiError> {
         let ballot: SingleChoice = serde_json::from_value(ballot).map_err(ApiError::internal)?;
@@ -485,7 +462,8 @@ impl Session {
         if config.config.tfheVersion != TFHE_VERSION {
             return Err(internal("the attempt's frozen TFHE version is unavailable"));
         }
-        let capacity = crs_max_bits(tfhe, &ballot.shape()).map_err(ApiError::internal)?;
+        let shape = ballot.shape();
+        let capacity = crs_max_bits(tfhe, &shape).map_err(ApiError::internal)?;
         let ballot = BallotParams::SingleChoice(ballot);
         if config.config.ballotTypeId != ballot.id()
             || !config.config.ballotParams.matches(&ballot.param_bytes())
@@ -499,7 +477,7 @@ impl Session {
         let params = Params::from_config(
             session,
             &config.config,
-            config.parties,
+            config.parties.clone(),
             config.t,
             u32::try_from(capacity).map_err(ApiError::internal)?,
         );
@@ -511,6 +489,7 @@ impl Session {
                 backend: params.backend_id.clone(),
             },
             params,
+            shape,
             storage_strategy: config.config.storageStrategy,
             duration: config.config.deadlines.dkgRoundSecs,
         })
@@ -613,6 +592,6 @@ impl Session {
             Some(DKG_ABORTED),
         )
         .await?;
-        Ok(Step::Aborted)
+        Ok(Step::Changed)
     }
 }

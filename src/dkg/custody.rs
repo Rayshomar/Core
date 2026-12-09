@@ -80,10 +80,20 @@ impl Custody {
     pub async fn save_share(&self, binding: &Binding, share: &[u8]) -> Result<(), ApiError> {
         let _turn = turn().await?;
         let mut tx = self.db.begin().await.map_err(ApiError::internal)?;
-        require_finalizable(&mut tx, binding).await?;
+        self.save_final_share(&mut tx, binding, share).await?;
+        tx.commit().await.map_err(ApiError::internal)
+    }
+
+    pub(super) async fn save_final_share(
+        &self,
+        tx: &mut PgConnection,
+        binding: &Binding,
+        share: &[u8],
+    ) -> Result<(), ApiError> {
+        require_finalizable(tx, binding).await?;
         let attempt = Uuid::from(binding.attempt);
 
-        if let Some(existing) = self.read_share(&mut tx, binding).await? {
+        if let Some(existing) = self.read_share(tx, binding).await? {
             if !bool::from(existing.as_slice().ct_eq(share)) {
                 return Err(ApiError::Conflict(
                     "a different Core share is already stored".into(),
@@ -91,7 +101,7 @@ impl Custody {
             }
         } else {
             // Authenticate any restart state before replacing it with a final share.
-            self.read_snapshot(&mut tx, binding).await?;
+            self.read_snapshot(tx, binding).await?;
             let party = i16::try_from(binding.party).map_err(ApiError::internal)?;
             let (wrapped, hash, kek_id) = self.wrap(SecretKind::Share, binding, share)?;
             sqlx::query(
@@ -108,8 +118,7 @@ impl Custody {
             .map_err(ApiError::internal)?;
         }
 
-        delete_snapshot(&mut tx, attempt).await?;
-        tx.commit().await.map_err(ApiError::internal)
+        delete_snapshot(tx, attempt).await
     }
 
     /// Reopens the authenticated share for a live attempt. The caller enforces the tally gate.
@@ -203,7 +212,7 @@ impl Custody {
         delete_snapshot(tx, attempt).await
     }
 
-    async fn read_share(
+    pub(super) async fn read_share(
         &self,
         tx: &mut PgConnection,
         binding: &Binding,

@@ -278,6 +278,7 @@ DKG sessions and their transcript ([key generation](../docs/protocols/key-genera
 | `round_deadline` | timestamptz | yes | Signed opening time plus the frozen round duration for no-chain attempts. Cleared after the last round closes. |
 | `status` | dkg_status | no | |
 | `transcript_hash` | bytea(32) | yes | Final transcript hash |
+| `backend_data` | bytea | yes | Public backend data for partial verification and combination, mirrored from the signed DKG transcript |
 | `blame` | jsonb | yes | Authenticated evidence, if available at abort. No-chain equivocation records the party, leaf and both signed entry hashes. |
 | `created_at`, `updated_at` | timestamptz | no | |
 
@@ -330,10 +331,10 @@ Unique: `(attempt_id, kind, party_index)`, a NULL `party_index` counting as one 
 | `created_at` | timestamptz | no | |
 
 **Life cycle:**
-- Both are written at the end of the DKG (Starting). Custody checks the frozen session and Core's party index before wrapping its share. An identical retry preserves the row.
+- In Starting, Core records the signed key references, mirrors inline key bytes and writes the authenticated share. The share commit also mirrors the transcript hash and public backend data. The next step checks availability and opens the board, completing the session in the same commit as the lifecycle audit.
 - Schema `core_secret` holds the share and DKG restart state. No object outside the schema depends on them, so logical backups can exclude the schema ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share), [SM-07](../docs/security-model.md#3-security-properties)). [DB backup and restore instructions](README.md#5-backups)
 - In the transaction that records Finished, Cancelled or Failed, the share's `data` is set to NULL, `destroyed_at` is set and any remaining snapshot is deleted. A retry preserves the original tombstone.
-- Cached public objects (`data` for EK/EvK/CRS) may be purged at any time and re-fetched by `ref`.
+- Inline keys have checked bytes in `data`. Off-chain keys can be fetched by the signed reference, including the EvK under every strategy. The signed round log remains available to replay the public transcript.
 
 ### 4.11 `tally`, `partial_decryption`, `result` (mirror)
 

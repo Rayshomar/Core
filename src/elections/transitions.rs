@@ -38,9 +38,8 @@
 //!   list and *W*), so a refused freeze writes nothing. The board's `initialize` comes after the
 //!   commit, under the attempt's lock again, with the configuration read back from the frozen
 //!   attempt ([`crate::elections::configuration`], [DF-15]); then the start calls the
-//!   [`DkgHook`], which does nothing until #40, so the attempt waits in `starting`. Not inside the
-//!   start's transaction: a board initialized for a commit that then failed would hold a tree the
-//!   DB never froze.
+//!   configured [`DkgHook`] to open the ceremony. The start commits the freeze first so a board
+//!   only records a durable tree. With no coordinator the attempt waits in `starting`.
 //! - **Resumed `initialize`:** an attempt in `starting` whose board is still uninitialized (the
 //!   start's `initialize` failed, or Core-API stopped in between) is initialized from the DB at
 //!   start-up ([`Lifecycle::reconcile_all`], which then calls the [`DkgHook`]) and by the next
@@ -181,7 +180,8 @@ pub enum Edge {
     /// `ready`, `starting` or `in_progress → cancelled` (BA-15 point 4); board `cancel` once the
     /// board is initialized.
     Cancel,
-    /// `starting → in_progress` once the keys are published (board `unlock`).
+    /// `starting → in_progress` for boards without a managed DKG. Managed attempts use their
+    /// coordinator to check public outputs and custody before committing unlock.
     Unlock,
     /// `starting → failed` when the DKG cannot complete: board `abort` with reason `dkg_aborted`
     /// and the blame output.
@@ -290,7 +290,7 @@ pub struct Transitioned {
     pub state: AttemptState,
 }
 
-/// What the start calls once the Starting step has initialized the board: the DKG (#40).
+/// Starts and resumes a ceremony on the initialized board.
 pub trait DkgHook: Send + Sync + fmt::Debug {
     /// The selected backend ID to freeze before creating the signed configuration.
     fn backend_id(&self) -> Option<&str> {
@@ -338,6 +338,7 @@ struct Locked {
     attempt_no: i32,
     election: Uuid,
     threshold: i16,
+    managed_dkg: bool,
 }
 
 impl Lifecycle {
@@ -372,6 +373,17 @@ impl Lifecycle {
         core_instance_id: B256,
         clock: Clock,
     ) -> Self {
+        Self::no_chain_with_dkg(db, signer, core_instance_id, clock, Arc::new(NoDkg))
+    }
+
+    /// The no-chain engine with a shared coordinator for the HTTP and scheduler entry points.
+    pub fn no_chain_with_dkg(
+        db: PgPool,
+        signer: Arc<dyn OperatorSigner>,
+        core_instance_id: B256,
+        clock: Clock,
+        dkg: Arc<dyn DkgHook>,
+    ) -> Self {
         let pool = db.clone();
         let operator = signer.address();
         let boards: Boards = Arc::new(move |attempt| {
@@ -382,7 +394,7 @@ impl Lifecycle {
                 clock.clone(),
             ))
         });
-        Self::new(db, boards, Arc::new(NoDkg), operator, core_instance_id)
+        Self::new(db, boards, dkg, operator, core_instance_id)
     }
 
     /// Runs `edge` on `attempt` for `actor` (module docs): 404 for no such attempt, a 409 with
@@ -411,6 +423,11 @@ impl Lifecycle {
                 code,
                 message: format!("the attempt is in {state}"),
             });
+        }
+        if matches!(edge, Edge::Unlock) && locked.managed_dkg {
+            return Err(ApiError::Conflict(
+                "the managed DKG coordinator unlocks this attempt".into(),
+            ));
         }
         let phase = self.resume(&mut tx, id, state, phase, &*board).await?;
         if let Edge::Start = edge {
@@ -521,8 +538,8 @@ pub async fn current_attempt(db: &PgPool, election: Uuid) -> Result<AttemptId, A
 
 /// Locks the attempt row until the commit (module docs); 404 for no such attempt.
 async fn lock(tx: &mut PgConnection, attempt: Uuid) -> Result<Locked, ApiError> {
-    let row: Option<(String, i32, Uuid, i16)> = sqlx::query_as(
-        "SELECT a.state::text, a.attempt_no, e.id, e.threshold
+    let row: Option<(String, i32, Uuid, i16, bool)> = sqlx::query_as(
+        "SELECT a.state::text, a.attempt_no, e.id, e.threshold, a.backend_id IS NOT NULL
          FROM election_attempt a JOIN election e ON e.id = a.election_id
          WHERE a.id = $1 FOR NO KEY UPDATE OF a",
     )
@@ -530,13 +547,14 @@ async fn lock(tx: &mut PgConnection, attempt: Uuid) -> Result<Locked, ApiError> 
     .fetch_optional(tx)
     .await
     .map_err(ApiError::internal)?;
-    let (state, attempt_no, election, threshold) =
+    let (state, attempt_no, election, threshold, managed_dkg) =
         row.ok_or_else(|| ApiError::NotFound("no such attempt".into()))?;
     Ok(Locked {
         state: AttemptState::parse(&state)?,
         attempt_no,
         election,
         threshold,
+        managed_dkg,
     })
 }
 

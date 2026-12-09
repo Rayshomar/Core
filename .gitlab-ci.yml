@@ -95,14 +95,16 @@ test:
     - cargo clean --workspace
 
 # Optimised FHE tests outside the test job: protocol tests except ballot_tally (fhe-test-long),
-# protocol unit and doc tests, and the opted-in threshold-key ceremony.
+# protocol unit and doc tests, and the opted-in threshold-key and Core DKG ceremonies.
 fhe-test:
-  extends: .rust
+  extends: [.rust, .postgres]
   script:
     - targets=$(for f in protocol/tests/*.rs; do t=$(basename "$f" .rs); [ "$t" = ballot_tally ] || printf -- '--test %s ' "$t"; done)
     - cargo test -p protocol --release --features server,test-keys --lib $targets
     - cargo test -p protocol --release --features server,test-keys --doc
     - cargo test -p decryption --release --features insecure-dev --test threshold_conformance
+    - cargo test -p rayshomar-core --release --features insecure-dev --lib dkg
+    - cargo test -p rayshomar-core --release --features insecure-dev --test scheduler native_ceremony_requires_a_durable_share_and_checked_public_outputs
     - cargo clean --workspace --release
 
 # ballot_tally, the homomorphic side of single_choice/v1 and the canonical tally tally/v1: about an

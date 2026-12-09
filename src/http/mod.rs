@@ -38,6 +38,7 @@ pub struct AppState {
     pub main_api: MainApiAuth,
     /// The configured secrets, once loaded ([`AppState::with_secrets`]); `/v1/ready` checks each.
     pub secrets: Option<Secrets>,
+    pub(crate) lifecycle: Option<crate::elections::transitions::Lifecycle>,
 }
 
 impl AppState {
@@ -48,6 +49,7 @@ impl AppState {
             config,
             main_api,
             secrets: None,
+            lifecycle: None,
         }
     }
 
