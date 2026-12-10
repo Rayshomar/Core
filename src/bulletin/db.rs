@@ -193,6 +193,24 @@ async fn entries(
         attempt,
         from_seq,
         limit,
+        None,
+    )
+    .await
+}
+
+async fn entries_through(
+    pool: &PgPool,
+    attempt: Uuid,
+    from_seq: u64,
+    through: u64,
+    limit: i64,
+) -> BoardResult<Vec<BoardEntry>> {
+    entries_in(
+        &mut *pool.acquire().await.map_err(internal)?,
+        attempt,
+        from_seq,
+        Some(limit),
+        Some(i64::try_from(through).map_err(internal)?),
     )
     .await
 }
@@ -202,6 +220,7 @@ async fn entries_in(
     attempt: Uuid,
     from_seq: u64,
     limit: Option<i64>,
+    through: Option<i64>,
 ) -> BoardResult<Vec<BoardEntry>> {
     type Row = (
         i64,
@@ -216,11 +235,13 @@ async fn entries_in(
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT seq, prev_hash, kind, payload, extract(epoch FROM created_at)::bigint,
                 entry_hash, signature, submitter_signature
-         FROM board_entry WHERE attempt_id = $1 AND seq >= $2 ORDER BY seq LIMIT $3",
+         FROM board_entry WHERE attempt_id = $1 AND seq BETWEEN $2 AND $4
+         ORDER BY seq LIMIT $3",
     )
     .bind(attempt)
     .bind(i64::try_from(from_seq).unwrap_or(i64::MAX))
     .bind(limit)
+    .bind(through.unwrap_or(i64::MAX))
     .fetch_all(conn)
     .await
     .map_err(internal)?;
@@ -821,19 +842,18 @@ impl BulletinBoard for DbBoard {
         message: DkgMessage,
         submitter: Submitter,
     ) -> BoxFuture<'_, BoardResult<Receipt>> {
-        let payload = message.abi_encode();
         let own_session = session_id(self.chain_id(), self.address());
         let submitter_signature = match &submitter {
             Submitter::Operator => None,
             Submitter::Party { signature } => Some(signature.clone()),
         };
-        let checked = payload.clone();
-        Box::pin(self.append(
+        Box::pin(self.append_with(
             BoardEntryKind::DkgMessage,
-            payload,
             submitter_signature,
-            move |state, now| {
-                state.check_dkg_message(&message, submitter, &checked, own_session, now)
+            move |_, state, now| {
+                Box::pin(
+                    async move { state.check_dkg_message(&message, submitter, own_session, now) },
+                )
             },
         ))
     }

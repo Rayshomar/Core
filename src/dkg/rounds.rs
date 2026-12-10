@@ -3,14 +3,14 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use alloy_primitives::{B256, Bytes};
 use alloy_sol_types::SolValue;
-use dkg::{Backend, Message, Params, State};
+use dkg::{Backend, BoardMessages, Message, Params, State};
 use protocol::ballot::{Params as BallotParams, SingleChoice};
 use protocol::board::{
-    BROADCAST, BoardEntry, Configuration, DkgMessage, Transition, TransitionAction,
-    inline_strategy, verify_party_digest,
+    BROADCAST, BoardEntry, Configuration, DkgMessage, Transition, TransitionAction, inline_strategy,
 };
 use protocol::encoding::{BlobRef, BoardEntryKind, session_id};
 use protocol::fhe::{BallotShape, TfheParams, crs_max_bits};
@@ -18,15 +18,21 @@ use protocol::ids::AttemptId;
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::PgConnection;
+use tokio::time::{Instant, timeout_at};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use super::outputs::FinishError;
 use super::{Binding, Coordinator, TFHE_VERSION, artifacts};
 use crate::bulletin::{BoardError, BulletinBoard, DbBoard, RoundState, RoundWindow};
 use crate::elections::transitions::{self, Actor, AttemptState, DKG_ABORTED, DkgHook};
 use crate::error::ApiError;
 use crate::registry::freeze::blob;
 use crate::secrets::BoxFuture;
+
+// Gives the signed round deadline priority over a slow artifact store, even with many
+// references in the round. A later reconciliation can retry within the signed window.
+const ROUND_IO_BUDGET: Duration = Duration::from_secs(10);
 
 pub(super) enum Step {
     Continue,
@@ -75,12 +81,13 @@ impl DkgHook for Coordinator {
                 attempt,
                 self.clock.clone(),
             );
+            let io_deadline = Instant::now() + ROUND_IO_BUDGET;
             loop {
                 // Lifecycle and custody take the attempt lock before the board append lock.
                 // Commit each step so the next round's signed messages are durable before posting.
                 let _turn = transitions::turn().await?;
                 let mut tx = self.db.begin().await.map_err(ApiError::internal)?;
-                let step = self.step(&mut tx, &board, attempt).await?;
+                let step = self.step(&mut tx, &board, attempt, io_deadline).await?;
                 tx.commit().await.map_err(ApiError::internal)?;
                 match step {
                     Step::Continue => {}
@@ -99,6 +106,7 @@ impl Coordinator {
         tx: &mut PgConnection,
         board: &DbBoard,
         attempt: AttemptId,
+        io_deadline: Instant,
     ) -> Result<Step, ApiError> {
         let ballot: Option<Value> = sqlx::query_scalar(
             "SELECT e.ballot_params FROM election_attempt a JOIN election e ON a.election_id = e.id
@@ -135,20 +143,33 @@ impl Coordinator {
             }
             RoundState::Open(window) => window,
             RoundState::Closed(round) if round.checked_add(1) == Some(self.backend.rounds()) => {
-                return self
+                return match self
                     .finish(tx, board, &session, &config.config, &log, head)
-                    .await;
+                    .await
+                {
+                    Ok(step) => Ok(step),
+                    Err(FinishError::Retry(error)) => Err(error),
+                    Err(FinishError::Permanent(reason)) => {
+                        tracing::warn!(%attempt, reason, "DKG finalization cannot complete");
+                        session.abort(tx, board, head, None).await
+                    }
+                };
             }
             RoundState::Closed(_) => return Err(internal("the signed DKG rounds are incomplete")),
         };
         let round_entries = round_entries(&log, window)?;
-        let has_core_entry = round_entries
+        let posted_core_slots: BTreeSet<_> = round_entries
             .iter()
-            .any(|(_, message)| message.leaf.is_zero());
+            .filter(|(_, message)| message.leaf.is_zero())
+            .map(|(_, message)| message.to)
+            .collect();
         let snapshot = self.secrets.read_snapshot(tx, &session.binding).await?;
         let state = match snapshot {
             Some(snapshot) => serde_json::from_slice::<State>(&snapshot).ok(),
-            None if window.round == 0 && !has_core_entry && !self.expired(window)? => {
+            None if window.round == 0
+                && posted_core_slots.is_empty()
+                && !self.expired(window)? =>
+            {
                 let result = dkg::dkg_init(
                     &session.params,
                     &*self.backend,
@@ -192,13 +213,12 @@ impl Coordinator {
                 outgoing.clear();
                 break;
             }
-            if round_entries
-                .iter()
-                .any(|(_, entry)| entry.leaf.is_zero() && entry.to == message.to)
-            {
+            if posted_core_slots.contains(&message.to) {
                 continue;
             }
-            let Ok(entry) = self.board_message(&session, message).await else {
+            let Ok(Ok(entry)) =
+                timeout_at(io_deadline, self.board_message(&session, message)).await
+            else {
                 return self.wait_or_abort(tx, board, &session, window, head).await;
             };
             outgoing.push(entry);
@@ -224,14 +244,15 @@ impl Coordinator {
                 return session.abort(tx, board, head, None).await;
             }
         };
+        let slots = round_entries
+            .into_iter()
+            .filter(|(_, message)| expected.contains(&(message.leaf, message.to)))
+            .map(|(entry, message)| (entry.entry_hash, message));
         let mut authenticated: BTreeMap<_, (B256, Message)> = BTreeMap::new();
-        for (entry, message) in round_entries {
-            if !expected.contains(&(message.leaf, message.to)) {
-                continue;
-            }
-            let Some(message) = self.authenticate(&session, &message).await else {
-                continue;
-            };
+        for (entry_hash, message) in self
+            .authenticate(&session, window.round, slots, io_deadline)
+            .await?
+        {
             let slot = (message.from, message.to);
             if let Some((first_hash, first)) = authenticated.get(&slot) {
                 if first.payload != message.payload {
@@ -239,12 +260,12 @@ impl Coordinator {
                         party: message.from,
                         leaf: session.params.parties[usize::from(message.from - 1)].leaf,
                         first_entry: *first_hash,
-                        conflicting_entry: entry.entry_hash,
+                        conflicting_entry: entry_hash,
                     };
                     return session.abort(tx, board, head, Some(evidence)).await;
                 }
             } else {
-                authenticated.insert(slot, (entry.entry_hash, message));
+                authenticated.insert(slot, (entry_hash, message));
             }
         }
         if authenticated.len() != expected.len() {
@@ -383,43 +404,63 @@ impl Coordinator {
         })
     }
 
-    /// Checks the board's signed commitment before decoding the ceremony payload. All slots
-    /// undergo signature verification, even when Core is not the HPKE recipient ([DF-05], [DF-06], [KG-10]).
-    async fn authenticate(&self, session: &Session, entry: &DkgMessage) -> Option<Message> {
-        let limit = self
-            .backend
-            .payload_limit(entry.round, entry.to, &session.params)
-            .saturating_add(dkg::MAX_DKG_SIGNATURE_BYTES + 192);
-        if entry.data.size > limit as u64
-            || entry.payload.len() > limit
-            || !entry.has_valid_data(session.storage_strategy)
-        {
-            return None;
-        }
-        let bytes = if entry.data.strategy == 3 {
-            artifacts::fetch(&*self.artifacts, &entry.data, limit as u64)
-                .await
-                .ok()?
-        } else {
-            entry.payload.clone()
-        };
-        let message = Message::from_board(&session.params, &*self.backend, entry, &bytes).ok()?;
-        if message.session_id != session.binding.session {
-            return None;
-        }
-        if message.round == 0 {
-            dkg::verify_round_zero(&session.params, &message).ok()?;
-        } else {
-            let party = &session.params.parties[usize::from(message.from - 1)];
-            if !verify_party_digest(
-                party,
-                message.signing_hash(&session.params),
-                &message.signature,
-            ) {
-                return None;
+    /// Fetches within one round I/O budget and authenticates all slots off the executor,
+    /// including slots for other recipients ([DF-05], [DF-06], [KG-10], [KG-12]).
+    async fn authenticate(
+        &self,
+        session: &Session,
+        round: u16,
+        entries: impl Iterator<Item = (B256, DkgMessage)>,
+        io_deadline: Instant,
+    ) -> Result<Vec<(B256, Message)>, ApiError> {
+        let mut available = Vec::new();
+        for (hash, entry) in entries {
+            let limit = dkg::board_payload_limit(self.backend.payload_limit(
+                round,
+                entry.to,
+                &session.params,
+            ));
+            if entry.data.strategy != session.storage_strategy
+                || entry.data.size > limit as u64
+                || entry.payload.len() > limit
+            {
+                continue;
             }
+            let bytes = if entry.data.strategy == 3 {
+                if !entry.payload.is_empty() {
+                    continue;
+                }
+                let fetch = artifacts::fetch(&*self.artifacts, &entry.data, limit as u64);
+                let bytes = match timeout_at(io_deadline, fetch).await {
+                    Ok(Ok(bytes)) => bytes,
+                    Ok(Err(_)) => continue,
+                    Err(_) => break,
+                };
+                bytes
+            } else {
+                if !entry.data.uri.is_empty() {
+                    continue;
+                }
+                entry.payload.clone()
+            };
+            available.push((hash, entry, bytes));
         }
-        Some(message)
+        let params = session.params.clone();
+        let backend = self.backend.clone();
+        tokio::task::spawn_blocking(move || {
+            let verifier = BoardMessages::new(&params, round).map_err(ApiError::internal)?;
+            Ok(available
+                .into_iter()
+                .filter_map(|(hash, entry, bytes)| {
+                    verifier
+                        .verify(&*backend, &entry, &bytes)
+                        .ok()
+                        .map(|message| (hash, message))
+                })
+                .collect())
+        })
+        .await
+        .map_err(ApiError::internal)?
     }
 }
 

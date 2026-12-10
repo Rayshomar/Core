@@ -43,6 +43,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use futures_util::{StreamExt, stream};
 use protocol::ids::AttemptId;
 use sqlx::PgPool;
 use tokio::sync::watch;
@@ -100,6 +101,9 @@ struct Due {
     result_window_secs: i32,
 }
 
+// Leave capacity for normal lifecycle work and board admissions while ceremonies wait for I/O.
+const STARTING_CONCURRENCY: usize = 2;
+
 impl Scheduler {
     /// The scheduler over `db`, running transitions on `lifecycle`, with time from `clock` and
     /// `tally` called on entering `finishing`.
@@ -115,7 +119,15 @@ impl Scheduler {
 
     /// Ticks every `every` until `shutdown` turns true or its sender is dropped; a tick in
     /// progress finishes first.
-    pub async fn run(self, every: Duration, mut shutdown: watch::Receiver<bool>) {
+    pub async fn run(self, every: Duration, shutdown: watch::Receiver<bool>) {
+        tokio::join!(
+            self.run_pass(every, shutdown.clone(), false),
+            self.run_pass(every, shutdown, true),
+        );
+        tracing::info!("scheduler stopped");
+    }
+
+    async fn run_pass(&self, every: Duration, mut shutdown: watch::Receiver<bool>, starting: bool) {
         let mut interval = tokio::time::interval(every);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
@@ -128,16 +140,20 @@ impl Scheduler {
                     continue;
                 }
             }
-            if let Err(e) = self.tick().await {
+            if let Err(e) = self.tick_pass(starting).await {
                 tracing::warn!(error = %e, "scheduler tick failed");
             }
         }
-        tracing::info!("scheduler stopped");
     }
 
     /// One pass over every current attempt that is not in a terminal state (module docs); returns
     /// how many transitions it applied.
     pub async fn tick(&self) -> Result<usize, ApiError> {
+        let (deadlines, starting) = tokio::join!(self.tick_pass(false), self.tick_pass(true));
+        Ok(deadlines? + starting?)
+    }
+
+    async fn tick_pass(&self, starting: bool) -> Result<usize, ApiError> {
         let now = (self.clock)();
         let due: Vec<Due> = sqlx::query_as(
             "SELECT a.id, a.state::text AS state,
@@ -149,21 +165,35 @@ impl Scheduler {
                     e.threshold, e.attestations_required, e.min_counted, e.verification_window_secs,
                     e.attestation_window_secs, e.decryption_window_secs, e.result_window_secs
              FROM election e JOIN election_attempt a ON a.id = e.current_attempt_id
-             WHERE a.state IN ('ready', 'starting', 'in_progress', 'stopped', 'finishing') ORDER BY a.id",
+             WHERE a.state IN ('ready', 'starting', 'in_progress', 'stopped', 'finishing')
+               AND (a.state = 'starting') = $1 ORDER BY a.id",
         )
+        .bind(starting)
         .fetch_all(&self.db)
         .await
         .map_err(ApiError::internal)?;
+
+        if starting {
+            let mut applied = 0;
+            let mut reconciled = stream::iter(due)
+                .map(|d| async move {
+                    let id = AttemptId::try_from(d.id).map_err(ApiError::internal)?;
+                    self.lifecycle.reconcile(id).await
+                })
+                .buffer_unordered(STARTING_CONCURRENCY);
+            while let Some(result) = reconciled.next().await {
+                match result {
+                    Ok(changed) => applied += usize::from(changed),
+                    Err(error) => tracing::warn!(%error, "could not reconcile a starting attempt"),
+                }
+            }
+            return Ok(applied);
+        }
 
         let mut applied = 0;
         for d in due {
             let edge = match d.state.as_str() {
                 "ready" => (now >= d.start_at).then_some(Edge::Start),
-                "starting" => {
-                    let id = AttemptId::try_from(d.id).map_err(ApiError::internal)?;
-                    applied += usize::from(self.lifecycle.reconcile(id).await?);
-                    None
-                }
                 "in_progress" => (now > d.end_at).then_some(Edge::Close),
                 "stopped" => self.stopped(&d, now).await?,
                 "finishing" => self.finishing(&d, now).await?.map(fail),

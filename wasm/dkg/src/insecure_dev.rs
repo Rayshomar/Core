@@ -10,8 +10,8 @@ use alloy_primitives::keccak256;
 use alloy_sol_types::{SolType, SolValue, sol_data};
 use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{Key, KeyInit, XChaCha20Poly1305, XNonce};
-use protocol::board::BROADCAST;
-use protocol::encoding::{B256, BlobRef, valid_ipfs_authority};
+use protocol::board::{BROADCAST, DkgMessage};
+use protocol::encoding::{B256, BlobRef, Party, valid_ipfs_authority};
 use protocol::fhe::{MAX_BALLOT_BLOCKS, ObjectKind, TfheParams, safe_serialize};
 use protocol::sealed_secret::{KdfParams, Kind, SealedSecret};
 use tfhe::zk::CompactPkeCrs;
@@ -41,6 +41,56 @@ type VerificationKey = (
 /// Development-only dealer backend.
 pub struct InsecureDev;
 
+impl InsecureDev {
+    /// Identifier in a frozen board configuration.
+    pub const ID: &str = ID;
+
+    /// Limit used by the board before it encodes an admitted message ([KG-10], [DF-05]).
+    pub fn message_limit(round: u16, recipient: u16, parties: usize) -> usize {
+        match (round, recipient) {
+            (0, BROADCAST) => crate::MAX_ROUND_ZERO_PAYLOAD_BYTES,
+            (DEALER_ROUND, BROADCAST) => {
+                (ObjectKind::Ek.size_limit()
+                    + ObjectKind::Crs.size_limit()
+                    + ObjectKind::ClientKey.size_limit()) as usize
+                    + 2_048
+                    + NONCE_LEN
+                    + TAG_LEN
+                    + 4 * 4
+                    + parties * 32
+            }
+            (DEALER_ROUND, _) => 32 + SHARE_LEN + TAG_LEN,
+            _ => 0,
+        }
+    }
+
+    /// Whether this message is the development dealer's public round output.
+    pub fn is_public_broadcast(entry: &DkgMessage) -> bool {
+        entry.round == DEALER_ROUND && entry.to == BROADCAST && entry.leaf.is_zero()
+    }
+
+    /// Reconstructs EK, CRS and ordered VKs from the verified signed inline dealer entry
+    /// ([KG-13], [DF-05]). The caller authenticates the log and checks the published references.
+    pub fn replay_inline_keys(
+        entry: &DkgMessage,
+        parties: &[Party],
+        storage_strategy: u8,
+    ) -> Result<Vec<Vec<u8>>, Error> {
+        if !matches!(storage_strategy, 1 | 2)
+            || !Self::is_public_broadcast(entry)
+            || !entry.has_valid_data(storage_strategy)
+        {
+            return Err(Error::InvalidPayload);
+        }
+        let limit = Self::message_limit(entry.round, entry.to, parties.len());
+        let (payload, _) = crate::message::decode_board_payload(&entry.payload, limit)?;
+        let output = DealerPayload::parse(&payload, parties.len())?;
+        let mut keys = vec![output.ek.to_vec(), output.crs.to_vec()];
+        keys.extend(output.verification_keys(entry.sessionId, parties));
+        Ok(keys)
+    }
+}
+
 impl Backend for InsecureDev {
     fn backend_id(&self) -> &str {
         ID
@@ -51,21 +101,7 @@ impl Backend for InsecureDev {
     }
 
     fn payload_limit(&self, round: u16, recipient: u16, params: &Params) -> usize {
-        match (round, recipient) {
-            (0, BROADCAST) => 32,
-            (DEALER_ROUND, BROADCAST) => {
-                (ObjectKind::Ek.size_limit()
-                    + ObjectKind::Crs.size_limit()
-                    + ObjectKind::ClientKey.size_limit()) as usize
-                    + 2_048
-                    + NONCE_LEN
-                    + TAG_LEN
-                    + 4 * 4
-                    + params.parties.len() * 32
-            }
-            (DEALER_ROUND, _) => 32 + SHARE_LEN + TAG_LEN,
-            _ => 0,
-        }
+        Self::message_limit(round, recipient, params.parties.len())
     }
 
     fn recipients(&self, round: u16, party: u16, params: &Params) -> Vec<u16> {
@@ -199,22 +235,7 @@ pub fn dkg_finalize(
         .map(|message| message.signing_hash_with_commitment(approval_commitment))
         .collect();
     let transcript_hash = transcript_hash(params.session_id, approvals, public);
-    let (commitments, _) = output.commitments.as_chunks::<32>();
-    let verification_keys = params
-        .parties
-        .iter()
-        .enumerate()
-        .zip(commitments)
-        .map(|((index, party), commitment)| {
-            VerificationKey::abi_encode_params(&(
-                params.session_id,
-                (index + 1) as u16,
-                party.kind,
-                &party.credential,
-                B256::from_slice(commitment),
-            ))
-        })
-        .collect();
+    let verification_keys = output.verification_keys(params.session_id, &params.parties);
     Ok(Finalized {
         sealed_dsk,
         transcript_hash,
@@ -434,6 +455,24 @@ impl<'a> DealerPayload<'a> {
             return Err(Error::InvalidPayload);
         }
         Ok(())
+    }
+
+    fn verification_keys(&self, session: B256, parties: &[Party]) -> Vec<Vec<u8>> {
+        let (commitments, _) = self.commitments.as_chunks::<32>();
+        parties
+            .iter()
+            .enumerate()
+            .zip(commitments)
+            .map(|((index, party), commitment)| {
+                VerificationKey::abi_encode_params(&(
+                    session,
+                    (index + 1) as u16,
+                    party.kind,
+                    &party.credential,
+                    B256::from_slice(commitment),
+                ))
+            })
+            .collect()
     }
 }
 

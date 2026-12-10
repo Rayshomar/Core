@@ -317,6 +317,7 @@ For managed no-chain attempts, the signed configuration and round transitions ar
 | `created_at` | timestamptz | no | |
 
 Unique: `(attempt_id, kind, party_index)`, a NULL `party_index` counting as one value: one EK, EvK and CRS per attempt, one VK per party.
+For inline development ceremonies, Core can rebuild the EK, CRS and VK rows from the signed dealer broadcast after checking them against the signed publication ([KG-13], [DF-05]).
 
 `core_secret.dsk_share`:
 

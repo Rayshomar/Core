@@ -66,36 +66,21 @@ impl State {
         Ok(!self.configuration()?.config.backendId.is_empty())
     }
 
-    /// [DF-05] [DF-06] [DF-13] [KG-12]: the signed leaf authenticates the
+    /// [KG-10] [DF-05] [DF-06] [DF-13] [KG-12]: the signed leaf authenticates the
     /// board entry separately from the ceremony signature inside the payload.
     pub(super) fn check_dkg_message(
         &self,
         message: &DkgMessage,
         submitter: Submitter,
-        encoded: &[u8],
         session: B256,
         now: u64,
-    ) -> BoardResult<()> {
+    ) -> BoardResult<Vec<u8>> {
         self.expect(&[Phase::Locked])?;
         if message.sessionId != session {
             return Err(BoardError::InvalidPayload("session_id of another board"));
         }
         let configuration = self.configuration()?;
-        match submitter {
-            Submitter::Operator if message.leaf.is_zero() => {}
-            Submitter::Operator => return Err(BoardError::NotAParty),
-            Submitter::Party { signature } => {
-                let party = configuration
-                    .parties
-                    .iter()
-                    .find(|p| !message.leaf.is_zero() && p.leaf == message.leaf)
-                    .ok_or(BoardError::NotAParty)?;
-                if !verify_submitter(party, encoded, &signature) {
-                    return Err(BoardError::InvalidSignature);
-                }
-            }
-        }
-        if self.managed_dkg()? {
+        if !configuration.config.backendId.is_empty() {
             let RoundState::Open(window) = self.rounds else {
                 return Err(BoardError::OutsideWindow);
             };
@@ -109,19 +94,97 @@ impl State {
             {
                 return Err(BoardError::InvalidPayload("invalid DKG recipient"));
             }
+            let limit = managed_message_limit(configuration, message);
+            let encoded_limit = ::dkg::board_payload_limit(limit);
+            if limit == 0
+                || message.data.size == 0
+                || message.data.size > encoded_limit as u64
+                || message.payload.len() > encoded_limit
+            {
+                return Err(BoardError::InvalidPayload(
+                    "DKG message exceeds its round limit",
+                ));
+            }
+            if let Submitter::Party { signature } = &submitter
+                && signature.len() > ::dkg::MAX_DKG_SIGNATURE_BYTES
+            {
+                return Err(BoardError::InvalidSignature);
+            }
             if !message.has_valid_data(configuration.config.storageStrategy) {
                 return Err(BoardError::InvalidPayload("invalid DKG payload reference"));
+            }
+            if message.data.strategy != 3 {
+                ::dkg::check_board_payload(&message.payload, limit)
+                    .map_err(|_| BoardError::InvalidPayload("invalid inline DKG payload"))?;
+            }
+        }
+        let encoded = message.abi_encode();
+        match submitter {
+            Submitter::Operator if message.leaf.is_zero() => {}
+            Submitter::Operator => return Err(BoardError::NotAParty),
+            Submitter::Party { signature } => {
+                let party = configuration
+                    .parties
+                    .iter()
+                    .find(|p| !message.leaf.is_zero() && p.leaf == message.leaf)
+                    .ok_or(BoardError::NotAParty)?;
+                if !verify_submitter(party, &encoded, &signature) {
+                    return Err(BoardError::InvalidSignature);
+                }
             }
         }
         // Checked after the sender, so only a party learns what the log holds.
         if self.dkg_keys.contains(&encoded[DKG_KEY]) {
             return Err(BoardError::Duplicate);
         }
-        Ok(())
+        Ok(encoded)
+    }
+}
+
+fn managed_message_limit(configuration: &Configuration, message: &DkgMessage) -> usize {
+    #[cfg(feature = "insecure-dev")]
+    use ::dkg::insecure_dev::InsecureDev;
+
+    match (configuration.config.backendId.as_str(), message.round) {
+        #[cfg(feature = "insecure-dev")]
+        (InsecureDev::ID, round) => {
+            InsecureDev::message_limit(round, message.to, configuration.parties.len())
+        }
+        (_, 0) => ::dkg::MAX_ROUND_ZERO_PAYLOAD_BYTES,
+        _ => ::dkg::MAX_BACKEND_PAYLOAD_BYTES,
     }
 }
 
 impl DbBoard {
+    /// Locates a candidate Unlock using only transition headers. Callers verify the
+    /// complete chain through this entry before trusting it ([DF-14], [DF-23]).
+    pub(crate) async fn first_unlock_seq(&self) -> BoardResult<Option<u64>> {
+        let mut action = [0; 32];
+        action[31] = TransitionAction::Unlock.into();
+        let seq: Option<i64> = sqlx::query_scalar(
+            "SELECT seq FROM board_entry WHERE attempt_id = $1 AND kind = 'transition'
+             AND substring(payload FROM 33 FOR 32) = $2 ORDER BY seq LIMIT 1",
+        )
+        .bind(self.id())
+        .bind(action.as_slice())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(internal)?;
+        seq.map(|seq| u64::try_from(seq).map_err(internal))
+            .transpose()
+    }
+
+    /// Reads a bounded page that never selects a payload after the candidate Unlock.
+    pub(crate) async fn dkg_key_history_page(
+        &self,
+        from: u64,
+        unlock: u64,
+    ) -> BoardResult<Vec<BoardEntry>> {
+        let limit = unlock.saturating_sub(from).saturating_add(1).min(16) as i64;
+        // A missing sequence cannot make the page select a later payload.
+        entries_through(&self.pool, self.id(), from, unlock, limit).await
+    }
+
     /// Reads a signed snapshot without blocking submissions while Core fetches or computes.
     pub(crate) async fn dkg_history(
         &self,
@@ -131,12 +194,19 @@ impl DbBoard {
         if state.phase != Phase::Locked || !state.managed_dkg()? {
             return Ok(None);
         }
-        let log = entries_in(tx, self.id(), 0, None).await?;
+        let log = entries_in(tx, self.id(), 0, None, None).await?;
         if log.last().map(|entry| (entry.seq, entry.entry_hash)) != state.head {
             return Ok(None);
         }
-        protocol::board::verify_log_for_board(&log, self.signer.address(), self.address())
-            .map_err(|error| internal(format!("invalid signed DKG history: {error:?}")))?;
+        let signer = self.signer.address();
+        let address = self.address();
+        let log = tokio::task::spawn_blocking(move || {
+            protocol::board::verify_log_for_board(&log, signer, address)
+                .map_err(|error| internal(format!("invalid signed DKG history: {error:?}")))?;
+            Ok::<_, BoardError>(log)
+        })
+        .await
+        .map_err(internal)??;
         Ok(Some((state.rounds, log)))
     }
 
@@ -194,10 +264,9 @@ impl DbBoard {
         message: DkgMessage,
     ) -> BoardResult<()> {
         let state = State::read(tx, self.id()).await?;
-        let payload = message.abi_encode();
         let now = u64::try_from((self.clock)()).map_err(internal)?;
         let session = session_id(self.chain_id(), self.address());
-        state.check_dkg_message(&message, Submitter::Operator, &payload, session, now)?;
+        let payload = state.check_dkg_message(&message, Submitter::Operator, session, now)?;
         self.insert_entry(
             tx,
             &state,

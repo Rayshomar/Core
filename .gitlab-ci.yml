@@ -104,7 +104,7 @@ fhe-test:
     - cargo test -p protocol --release --features server,test-keys --doc
     - cargo test -p decryption --release --features insecure-dev --test threshold_conformance
     - cargo test -p rayshomar-core --release --features insecure-dev --lib dkg
-    - cargo test -p rayshomar-core --release --features insecure-dev --test scheduler native_ceremony_requires_a_durable_share_and_checked_public_outputs
+    - cargo test -p rayshomar-core --release --features insecure-dev --test scheduler dkg_suite -- --test-threads=1
     - cargo clean --workspace --release
 
 # ballot_tally, the homomorphic side of single_choice/v1 and the canonical tally tally/v1: about an
