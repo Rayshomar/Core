@@ -477,11 +477,11 @@ fn output_bytes(finalized: &Finalized) -> impl Iterator<Item = &[u8]> {
         .chain(output.verification_keys.iter().map(Vec::as_slice))
 }
 
-fn key_entries<'a>(
-    keys: &'a PublishedKeys,
+fn key_entries(
+    keys: &PublishedKeys,
     storage_strategy: u8,
     parties: usize,
-) -> Result<Vec<PublicKey<'a>>, ApiError> {
+) -> Result<Vec<PublicKey<'_>>, ApiError> {
     if keys.vks.len() != parties {
         return Err(invalid("the board must publish one VK per party in order"));
     }
