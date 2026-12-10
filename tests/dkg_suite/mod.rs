@@ -4,6 +4,7 @@
 mod custody;
 #[cfg(feature = "insecure-dev")]
 mod native;
+mod review;
 
 use std::collections::HashMap;
 use std::sync::atomic::AtomicUsize;
