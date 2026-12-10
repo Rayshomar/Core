@@ -1,14 +1,15 @@
 use super::super::*;
-use super::finalization::append_publication_fixture;
 
 /// [KG-13] [DF-06] [SM-06] Generic unlock cannot bypass the managed board's share gate.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #40"]
 async fn managed_publication_without_share_refuses_generic_unlock(db: PgPool) {
     let c = Ceremony::new(&db).await;
     custody::initialize(&c).await;
     let log = c.log().await;
-    append_publication_fixture(&c, &fixtures::keys(), log.last().unwrap()).await;
+    let keys = fixtures::keys();
+    assert!(c.board.publish_keys(keys.clone()).await.is_err());
+    assert_eq!(c.log().await, log);
+    append_publication_fixture(&c, &keys, log.last().unwrap()).await;
     assert_eq!(c.board.phase().await.unwrap(), Phase::Locked);
     let published = c.log().await;
     let share_exists: bool = sqlx::query_scalar(
@@ -37,5 +38,7 @@ async fn managed_publication_without_share_refuses_generic_unlock(db: PgPool) {
         None,
     )
     .await;
-    assert_eq!(c.log().await, published);
+    let reconciled = c.log().await;
+    assert_eq!(reconciled, published);
+    assert!(transitions(&reconciled).all(|(_, t)| t.action != u8::from(TransitionAction::Unlock)));
 }

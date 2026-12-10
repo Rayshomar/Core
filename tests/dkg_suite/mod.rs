@@ -194,6 +194,20 @@ impl Ceremony {
         Custody::new(self.db.clone(), self.kek.clone())
     }
 
+    async fn initialize_unmanaged(&self) {
+        let election = rules::Election::new(&self.cast, rules::Rules::default());
+        let config = ElectionConfig {
+            startTime: self.start as u64,
+            endTime: (self.start + ROUND_SECS) as u64,
+            tfheParams: TfheParams::V1.id().into(),
+            ..election.config
+        };
+        self.board
+            .initialize(config, election.parties, election.t, election.eligibility)
+            .await
+            .unwrap();
+    }
+
     fn process(
         &self,
         backend: Arc<dyn Backend + Send + Sync>,
@@ -366,6 +380,55 @@ fn transitions(log: &[BoardEntry]) -> impl Iterator<Item = (u64, Transition)> {
     log.iter()
         .filter(|entry| entry.kind == u8::from(BoardEntryKind::Transition))
         .map(|entry| (entry.seq, Transition::abi_decode(&entry.payload).unwrap()))
+}
+
+async fn append_publication_fixture(c: &Ceremony, keys: &PublishedKeys, prev: &BoardEntry) {
+    append_transition_fixture(
+        c,
+        TransitionAction::PublishKeys,
+        keys.abi_encode().into(),
+        prev,
+    )
+    .await;
+}
+
+// Seed signed history independently of the live coordinator or the generic board operations.
+async fn append_transition_fixture(
+    c: &Ceremony,
+    action: TransitionAction,
+    data: Bytes,
+    prev: &BoardEntry,
+) {
+    let payload = Transition {
+        action: action.into(),
+        reason: String::new(),
+        data,
+    }
+    .abi_encode();
+    let seq = prev.seq + 1;
+    let now = c.now.load(Ordering::SeqCst);
+    let hash = board_entry_hash(
+        seq,
+        prev.entry_hash,
+        BoardEntryKind::Transition.into(),
+        &payload,
+        now as u64,
+    );
+    let signature = c.cast.f.operator.sign_eip191(hash).unwrap();
+    sqlx::query(
+        "INSERT INTO board_entry (attempt_id, seq, prev_hash, kind, payload, created_at, entry_hash, signature)
+         VALUES ($1, $2, $3, 'transition', $4, to_timestamp($5), $6, $7)",
+    )
+    .bind(Uuid::from(c.attempt))
+    .bind(seq as i64)
+    .bind(prev.entry_hash.as_slice())
+    .bind(payload)
+    .bind(now)
+    .bind(hash.as_slice())
+    .bind(signature.as_slice())
+    .execute(&c.db)
+    .await
+    .unwrap();
 }
 
 async fn session(db: &PgPool, attempt: AttemptId) -> (Vec<u8>, String, i32, Option<i64>, String) {
@@ -753,7 +816,7 @@ async fn evk_load_enforces_size_hash_and_safe_decoding(db: PgPool) {
         (ObjectKind::Evk.size_limit() + 1, vec![b"g".as_slice()], 0),
     ] {
         let c = Ceremony::new(&db).await;
-        custody::initialize(&c).await;
+        c.initialize_unmanaged().await;
         let mut keys = fixtures::keys();
         keys.evk = BlobRef {
             size,

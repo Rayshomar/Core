@@ -295,8 +295,16 @@ async fn reconciliation_of_an_existing_result_shreds_the_share(db: PgPool) {
     let cast = &c.cast;
     let attempt = c.attempt;
     let board = &c.board;
-    board.publish_keys(fixtures::keys()).await.unwrap();
-    board.unlock().await.unwrap();
+    let log = c.log().await;
+    append_publication_fixture(&c, &fixtures::keys(), log.last().unwrap()).await;
+    let published = c.log().await;
+    append_transition_fixture(
+        &c,
+        TransitionAction::Unlock,
+        Bytes::new(),
+        published.last().unwrap(),
+    )
+    .await;
     lifecycle.reconcile(attempt).await.unwrap();
     let voter = rules::Actor::Voter(0);
     let leaf = cast.leaf(voter);

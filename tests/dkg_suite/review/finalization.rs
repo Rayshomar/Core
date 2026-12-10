@@ -91,39 +91,3 @@ async fn mismatched_final_transcript_aborts_and_removes_secrets(db: PgPool) {
     .unwrap();
     assert!(!secrets_remain);
 }
-
-pub(super) async fn append_publication_fixture(
-    c: &Ceremony,
-    keys: &PublishedKeys,
-    prev: &BoardEntry,
-) {
-    let payload = Transition {
-        action: TransitionAction::PublishKeys.into(),
-        reason: String::new(),
-        data: keys.abi_encode().into(),
-    }
-    .abi_encode();
-    let seq = prev.seq + 1;
-    let hash = board_entry_hash(
-        seq,
-        prev.entry_hash,
-        BoardEntryKind::Transition.into(),
-        &payload,
-        c.start as u64,
-    );
-    let signature = c.cast.f.operator.sign_eip191(hash).unwrap();
-    sqlx::query(
-        "INSERT INTO board_entry (attempt_id, seq, prev_hash, kind, payload, created_at, entry_hash, signature)
-         VALUES ($1, $2, $3, 'transition', $4, to_timestamp($5), $6, $7)",
-    )
-    .bind(Uuid::from(c.attempt))
-    .bind(seq as i64)
-    .bind(prev.entry_hash.as_slice())
-    .bind(payload)
-    .bind(c.start)
-    .bind(hash.as_slice())
-    .bind(signature.as_slice())
-    .execute(&c.db)
-    .await
-    .unwrap();
-}

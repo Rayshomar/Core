@@ -1,5 +1,4 @@
 use super::super::*;
-use super::finalization::append_publication_fixture;
 
 /// [DF-05] [DF-06] [KG-13], P2. A restart can rebuild inline artifacts from the signed
 /// transcript with a durable share. A conflicting publication prevents unlock.
