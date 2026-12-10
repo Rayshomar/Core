@@ -166,7 +166,7 @@ impl Scheduler {
                     e.attestation_window_secs, e.decryption_window_secs, e.result_window_secs
              FROM election e JOIN election_attempt a ON a.id = e.current_attempt_id
              WHERE a.state IN ('ready', 'starting', 'in_progress', 'stopped', 'finishing')
-               AND (a.state = 'starting') = $1 ORDER BY a.id",
+               AND (a.state IN ('ready', 'starting')) = $1 ORDER BY a.id",
         )
         .bind(starting)
         .fetch_all(&self.db)
@@ -177,6 +177,15 @@ impl Scheduler {
             let mut applied = 0;
             let mut reconciled = stream::iter(due)
                 .map(|d| async move {
+                    if d.state == "ready" {
+                        // Starting initializes the board and can immediately enter DKG.
+                        // Run it on this pass so a first-round wait cannot hold up voting deadlines.
+                        return if now >= d.start_at {
+                            self.apply(d.id, Edge::Start).await
+                        } else {
+                            Ok(false)
+                        };
+                    }
                     let id = AttemptId::try_from(d.id).map_err(ApiError::internal)?;
                     self.lifecycle.reconcile(id).await
                 })
@@ -193,7 +202,6 @@ impl Scheduler {
         let mut applied = 0;
         for d in due {
             let edge = match d.state.as_str() {
-                "ready" => (now >= d.start_at).then_some(Edge::Start),
                 "in_progress" => (now > d.end_at).then_some(Edge::Close),
                 "stopped" => self.stopped(&d, now).await?,
                 "finishing" => self.finishing(&d, now).await?.map(fail),
