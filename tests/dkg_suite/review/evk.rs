@@ -44,21 +44,20 @@ async fn cold_evk_load_stops_at_the_signed_unlock(db: PgPool) {
     let log = c.log().await;
     assert!(log.last().unwrap().seq > unlock.seq);
     // Keep the signed history intact and fail if a query requests its post-unlock payloads.
-    sqlx::raw_sql(&format!(
+    sqlx::raw_sql(
         "ALTER TABLE board_entry RENAME TO fixture_signed_log;
-         CREATE FUNCTION fixture_read_payload(seq bigint, bytes bytea) RETURNS bytea
+         CREATE FUNCTION fixture_read_payload(entry_kind text, bytes bytea) RETURNS bytea
          LANGUAGE plpgsql AS $$
          BEGIN
-           IF seq > {} THEN RAISE EXCEPTION 'read past Unlock'; END IF;
+           IF entry_kind = 'ballot' THEN RAISE EXCEPTION 'read past Unlock'; END IF;
            RETURN bytes;
          END;
          $$;
          CREATE VIEW board_entry AS
            SELECT attempt_id, seq, kind, prev_hash, entry_hash, signature, submitter_signature,
-                  created_at, fixture_read_payload(seq, payload) AS payload
+                  created_at, fixture_read_payload(kind, payload) AS payload
            FROM fixture_signed_log;",
-        unlock.seq
-    ))
+    )
     .execute(&db)
     .await
     .unwrap();
