@@ -7,3 +7,4 @@ mod evk;
 mod finalization;
 #[cfg(feature = "insecure-dev")]
 mod replay;
+mod unlock;
