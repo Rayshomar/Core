@@ -5,7 +5,7 @@ use protocol::board::{BROADCAST, DkgRound};
 use super::*;
 
 /// The admission window derived from the signed opening and the frozen duration ([KG-12]).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RoundWindow {
     pub(crate) round: u16,
     pub(crate) opened_at: u64,
@@ -95,6 +95,17 @@ impl State {
             if window.round != message.round || !(window.opened_at..=window.deadline).contains(&now)
             {
                 return Err(BoardError::OutsideWindow);
+            }
+            // After round-zero approvals, every development dealer route belongs to Core.
+            if configuration.config.backendId == ::dkg::INSECURE_DEV_BACKEND_ID
+                && message.round != 0
+                && !(message.round == ::dkg::INSECURE_DEV_DEALER_ROUND
+                    && message.leaf.is_zero()
+                    && matches!(submitter, Submitter::Operator))
+            {
+                return Err(BoardError::InvalidPayload(
+                    "invalid development DKG sender route",
+                ));
             }
             let recipient = usize::from(message.to);
             if message.to != BROADCAST

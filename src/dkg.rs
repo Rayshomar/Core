@@ -43,6 +43,7 @@ pub struct Coordinator {
     secrets: Custody,
     backend: Arc<dyn ::dkg::Backend + Send + Sync>,
     artifacts: Arc<dyn Artifacts>,
+    round_fetches: Mutex<HashMap<AttemptId, rounds::RoundFetches>>,
     evaluation_keys: Mutex<HashMap<AttemptId, EvaluationKeySlot>>,
 }
 
@@ -71,6 +72,7 @@ impl Coordinator {
             secrets,
             backend,
             artifacts,
+            round_fetches: Mutex::default(),
             evaluation_keys: Mutex::default(),
         }
     }

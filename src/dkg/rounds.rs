@@ -8,6 +8,7 @@ use std::time::Duration;
 use alloy_primitives::{B256, Bytes};
 use alloy_sol_types::SolValue;
 use dkg::{Backend, BoardMessages, Message, Params, State};
+use futures_util::{StreamExt, stream};
 use protocol::ballot::{Params as BallotParams, SingleChoice};
 use protocol::board::{
     BROADCAST, BoardEntry, Configuration, DkgMessage, Transition, TransitionAction, inline_strategy,
@@ -33,6 +34,17 @@ use crate::secrets::BoxFuture;
 // Gives the signed round deadline priority over a slow artifact store, even with many
 // references in the round. A later reconciliation can retry within the signed window.
 const ROUND_IO_BUDGET: Duration = Duration::from_secs(10);
+const ROUND_IO_CONCURRENCY: usize = 8;
+
+pub(super) struct RoundFetches {
+    window: RoundWindow,
+    entries: BTreeMap<B256, FetchedSlot>,
+}
+
+struct FetchedSlot {
+    tried_at: Instant,
+    verified: Option<Arc<Message>>,
+}
 
 pub(super) enum Step {
     Continue,
@@ -92,7 +104,10 @@ impl DkgHook for Coordinator {
                 match step {
                     Step::Continue => {}
                     Step::Wait => return Ok(false),
-                    Step::Changed => return Ok(true),
+                    Step::Changed => {
+                        self.round_fetches.lock().await.remove(&attempt);
+                        return Ok(true);
+                    }
                 }
             }
         })
@@ -207,35 +222,35 @@ impl Coordinator {
         }) else {
             return session.abort(tx, board, head, None).await;
         };
-        let mut outgoing = Vec::new();
-        for message in state.outgoing() {
-            if self.expired(window)? {
-                outgoing.clear();
-                break;
-            }
-            if posted_core_slots.contains(&message.to) {
-                continue;
-            }
-            let Ok(Ok(entry)) =
-                timeout_at(io_deadline, self.board_message(&session, message)).await
-            else {
-                return self.wait_or_abort(tx, board, &session, window, head).await;
-            };
-            outgoing.push(entry);
-        }
-        if !outgoing.is_empty() {
-            if !board.lock_dkg_head(tx, head).await? {
+        if !self.expired(window)? {
+            let uploads: Vec<_> = state
+                .outgoing()
+                .iter()
+                .filter(|message| !posted_core_slots.contains(&message.to))
+                .map(|message| self.prepare_outgoing(&session, message, io_deadline))
+                .collect();
+            let mut outgoing = stream::iter(uploads)
+                .buffer_unordered(ROUND_IO_CONCURRENCY)
+                .collect::<Vec<_>>()
+                .await
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>();
+            outgoing.sort_unstable_by_key(|entry| entry.to);
+            if !outgoing.is_empty() {
+                if !board.lock_dkg_head(tx, head).await? {
+                    return Ok(Step::Continue);
+                }
+                for entry in outgoing {
+                    match board.post_core_dkg(tx, entry).await {
+                        Ok(()) => {}
+                        // Re-read admissions before deciding which slots missed the deadline.
+                        Err(BoardError::OutsideWindow) if self.expired(window)? => break,
+                        Err(error) => return Err(error.into()),
+                    }
+                }
                 return Ok(Step::Continue);
             }
-            for entry in outgoing {
-                match board.post_core_dkg(tx, entry).await {
-                    Ok(()) => {}
-                    // Re-read admissions before deciding which slots missed the deadline.
-                    Err(BoardError::OutsideWindow) if self.expired(window)? => break,
-                    Err(error) => return Err(error.into()),
-                }
-            }
-            return Ok(Step::Continue);
         }
         let expected = match session.slots(&*self.backend, window.round) {
             Ok(slots) => slots,
@@ -244,13 +259,14 @@ impl Coordinator {
                 return session.abort(tx, board, head, None).await;
             }
         };
-        let slots = round_entries
+        let slots: Vec<_> = round_entries
             .into_iter()
             .filter(|(_, message)| expected.contains(&(message.leaf, message.to)))
-            .map(|(entry, message)| (entry.entry_hash, message));
-        let mut authenticated: BTreeMap<_, (B256, Message)> = BTreeMap::new();
+            .map(|(entry, message)| (entry.entry_hash, message))
+            .collect();
+        let mut authenticated: BTreeMap<_, (B256, Arc<Message>)> = BTreeMap::new();
         for (entry_hash, message) in self
-            .authenticate(&session, window.round, slots, io_deadline)
+            .authenticate(&session, window, slots, io_deadline)
             .await?
         {
             let slot = (message.from, message.to);
@@ -274,7 +290,7 @@ impl Coordinator {
         if state.outgoing().iter().any(|message| {
             authenticated
                 .get(&(message.from, message.to))
-                .is_none_or(|(_, logged)| logged != message)
+                .is_none_or(|(_, logged)| logged.as_ref() != message)
         }) {
             return session.abort(tx, board, head, None).await;
         }
@@ -282,6 +298,7 @@ impl Coordinator {
             .into_values()
             .map(|(_, message)| message)
             .filter(|message| message.to == BROADCAST || message.to == session.binding.party)
+            .map(Arc::unwrap_or_clone)
             .collect();
         let (state, advanced, dependency_error) = self.advance(state, inbox).await?;
         if let Err(error) = advanced {
@@ -296,6 +313,7 @@ impl Coordinator {
             return Ok(Step::Continue);
         }
         self.save(tx, &session.binding, &state).await?;
+        self.round_fetches.lock().await.remove(&attempt);
         board
             .record_dkg_round(tx, TransitionAction::CloseDkgRound, window.round)
             .await?;
@@ -381,6 +399,21 @@ impl Coordinator {
         .map_err(ApiError::internal)
     }
 
+    async fn prepare_outgoing(
+        &self,
+        session: &Session,
+        message: &Message,
+        deadline: Instant,
+    ) -> Option<DkgMessage> {
+        if session.storage_strategy == 3 && Instant::now() >= deadline {
+            return None;
+        }
+        timeout_at(deadline, self.board_message(session, message))
+            .await
+            .ok()?
+            .ok()
+    }
+
     async fn board_message(
         &self,
         session: &Session,
@@ -404,62 +437,101 @@ impl Coordinator {
         })
     }
 
-    /// Fetches within one round I/O budget and authenticates all slots off the executor,
-    /// including slots for other recipients ([DF-05], [DF-06], [KG-10], [KG-12]).
+    /// Fetches within one round I/O budget and authenticates off the executor, including slots
+    /// for other recipients. Later ticks reuse authenticated slots from the same signed window
+    /// and give untried slots priority ([DF-05], [DF-06], [KG-10], [KG-12]).
     async fn authenticate(
         &self,
         session: &Session,
-        round: u16,
-        entries: impl Iterator<Item = (B256, DkgMessage)>,
+        window: RoundWindow,
+        entries: Vec<(B256, DkgMessage)>,
         io_deadline: Instant,
-    ) -> Result<Vec<(B256, Message)>, ApiError> {
-        let mut available = Vec::new();
-        for (hash, entry) in entries {
-            let limit = dkg::board_payload_limit(self.backend.payload_limit(
-                round,
-                entry.to,
-                &session.params,
-            ));
-            if entry.data.strategy != session.storage_strategy
-                || entry.data.size > limit as u64
-                || entry.payload.len() > limit
-            {
-                continue;
-            }
-            let bytes = if entry.data.strategy == 3 {
-                if !entry.payload.is_empty() {
-                    continue;
+    ) -> Result<Vec<(B256, Arc<Message>)>, ApiError> {
+        let attempt = session.binding.attempt;
+        let mut fetched = {
+            let mut active = self.round_fetches.lock().await;
+            let previous = active.remove(&attempt);
+            let now = u64::try_from((self.clock)()).map_err(ApiError::internal)?;
+            active.retain(|_, round| round.window.deadline >= now);
+            previous
+                .filter(|progress| progress.window == window)
+                .map_or_else(BTreeMap::new, |progress| progress.entries)
+        };
+        let order: Vec<_> = entries.iter().map(|(hash, _)| *hash).collect();
+        let mut pending = entries
+            .into_iter()
+            .filter(|(hash, _)| fetched.get(hash).is_none_or(|slot| slot.verified.is_none()))
+            .collect::<Vec<_>>();
+        pending.sort_by_key(|(hash, _)| fetched.get(hash).map(|slot| slot.tried_at));
+        let batch = stream::iter(pending)
+            .map(|(hash, entry)| async move {
+                let tried_at = Instant::now();
+                if entry.data.strategy == 3 && tried_at >= io_deadline {
+                    return None;
                 }
-                let fetch = artifacts::fetch(&*self.artifacts, &entry.data, limit as u64);
-                match timeout_at(io_deadline, fetch).await {
-                    Ok(Ok(bytes)) => bytes,
-                    Ok(Err(_)) => continue,
-                    Err(_) => break,
-                }
-            } else {
-                if !entry.data.uri.is_empty() {
-                    continue;
-                }
-                entry.payload.clone()
-            };
-            available.push((hash, entry, bytes));
-        }
+                let bytes = self.round_message_bytes(session, &entry, io_deadline).await;
+                Some((hash, entry, tried_at, bytes))
+            })
+            .buffer_unordered(ROUND_IO_CONCURRENCY)
+            .filter_map(std::future::ready)
+            .collect::<Vec<_>>()
+            .await;
         let params = session.params.clone();
         let backend = self.backend.clone();
-        tokio::task::spawn_blocking(move || {
-            let verifier = BoardMessages::new(&params, round).map_err(ApiError::internal)?;
-            Ok(available
-                .into_iter()
-                .filter_map(|(hash, entry, bytes)| {
-                    verifier
-                        .verify(&*backend, &entry, &bytes)
-                        .ok()
-                        .map(|message| (hash, message))
-                })
-                .collect())
+        let fetched = tokio::task::spawn_blocking(move || {
+            let verifier = BoardMessages::new(&params, window.round).map_err(ApiError::internal)?;
+            for (hash, entry, tried_at, bytes) in batch {
+                let verified = bytes
+                    .and_then(|bytes| verifier.verify(&*backend, &entry, &bytes).ok())
+                    .map(Arc::new);
+                fetched.insert(hash, FetchedSlot { tried_at, verified });
+            }
+            Ok::<_, ApiError>(fetched)
         })
         .await
-        .map_err(ApiError::internal)?
+        .map_err(ApiError::internal)??;
+        // Use signed entry order for equivocation evidence, independent of fetch completion order.
+        let verified = order
+            .into_iter()
+            .filter_map(|hash| Some((hash, fetched.get(&hash)?.verified.clone()?)))
+            .collect();
+        if session.storage_strategy == 3 && !self.expired(window)? {
+            self.round_fetches.lock().await.insert(
+                attempt,
+                RoundFetches {
+                    window,
+                    entries: fetched,
+                },
+            );
+        }
+        Ok(verified)
+    }
+
+    async fn round_message_bytes(
+        &self,
+        session: &Session,
+        entry: &DkgMessage,
+        io_deadline: Instant,
+    ) -> Option<Bytes> {
+        let limit = dkg::board_payload_limit(self.backend.payload_limit(
+            entry.round,
+            entry.to,
+            &session.params,
+        ));
+        if entry.data.strategy != session.storage_strategy
+            || entry.data.size > limit as u64
+            || entry.payload.len() > limit
+        {
+            return None;
+        }
+        if entry.data.strategy == 3 && entry.payload.is_empty() {
+            let fetch = artifacts::fetch(&*self.artifacts, &entry.data, limit as u64);
+            timeout_at(io_deadline, fetch).await.ok()?.ok()
+        } else if entry.data.strategy != 3 && entry.data.uri.is_empty() {
+            Some(entry.payload.clone())
+        } else {
+            None
+        }
     }
 }
 
@@ -613,15 +685,16 @@ impl Session {
             None => BlobRef::default(),
         };
         board.abort_dkg(tx, DKG_ABORTED.into(), reference).await?;
-        sqlx::query(
-            "UPDATE dkg_session SET status = 'aborted', blame = $2, updated_at = now()
-             WHERE attempt_id = $1",
-        )
-        .bind(id)
-        .bind(evidence)
-        .execute(&mut *tx)
-        .await
-        .map_err(ApiError::internal)?;
+        if let Some(evidence) = evidence {
+            sqlx::query(
+                "UPDATE dkg_session SET blame = $2 WHERE attempt_id = $1 AND status = 'open'",
+            )
+            .bind(id)
+            .bind(evidence)
+            .execute(&mut *tx)
+            .await
+            .map_err(ApiError::internal)?;
+        }
         transitions::record(
             tx,
             id,

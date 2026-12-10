@@ -60,6 +60,14 @@ impl AppState {
             ..self
         }
     }
+
+    /// Shares the scheduler's lifecycle and selected DKG backend with HTTP handlers.
+    pub fn with_lifecycle(self, lifecycle: crate::elections::transitions::Lifecycle) -> Self {
+        Self {
+            lifecycle: Some(lifecycle),
+            ..self
+        }
+    }
 }
 
 /// Declares the `bearer` security scheme that Main API endpoints name in `security(...)`.

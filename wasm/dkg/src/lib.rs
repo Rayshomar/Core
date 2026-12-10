@@ -19,6 +19,11 @@ pub use round::{
     verify_round_zero,
 };
 
+/// Backend ID recorded on development dealer boards.
+pub const INSECURE_DEV_BACKEND_ID: &str = "insecure-dev/v1";
+/// The round in which Core sends the development dealer's only post-approval messages.
+pub const INSECURE_DEV_DEALER_ROUND: u16 = 1;
+
 /// A round-zero approval contains exactly one X25519 public key ([KG-09]).
 pub const MAX_ROUND_ZERO_PAYLOAD_BYTES: usize = 32;
 /// Maximum canonical ABI size of the round-zero approval fields ([KG-08], [SM-20], [SM-27]).

@@ -24,8 +24,8 @@ pub type Output = Finalized;
 
 pub mod decryption;
 
-const ID: &str = "insecure-dev/v1";
-const DEALER_ROUND: u16 = 1;
+const ID: &str = crate::INSECURE_DEV_BACKEND_ID;
+const DEALER_ROUND: u16 = crate::INSECURE_DEV_DEALER_ROUND;
 const SHARE_LEN: usize = 32;
 const NONCE_LEN: usize = 24;
 const TAG_LEN: usize = 16;

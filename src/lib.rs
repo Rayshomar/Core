@@ -95,7 +95,7 @@ pub async fn run(
             dkg,
         );
         http_lifecycle = Some(lifecycle.clone());
-        let reconciled = lifecycle.reconcile_all().await?;
+        let reconciled = lifecycle.reconcile_at_startup().await?;
         tracing::info!(reconciled, "attempts reconciled with their boards");
         let worker = Scheduler::new(db.clone(), lifecycle, clock, Arc::new(NoTally));
         let every = Duration::from_secs(config.scheduler_tick_secs);
@@ -108,7 +108,9 @@ pub async fn run(
     let listener = TcpListener::bind(config.bind_addr).await?;
     tracing::info!(addr = %listener.local_addr()?, "listening");
     let mut state = AppState::new(db.clone(), Arc::new(config), main_api).with_secrets(secrets);
-    state.lifecycle = http_lifecycle;
+    if let Some(lifecycle) = http_lifecycle {
+        state = state.with_lifecycle(lifecycle);
+    }
     let app = http::router(state);
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())

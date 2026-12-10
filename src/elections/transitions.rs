@@ -19,7 +19,7 @@
 //!   [`TRANSITIONS`] turns, half the pool. Work waiting for a turn holds no connection.
 //!   Other work blocked on a locked attempt (such as a registration racing a start) still
 //!   holds a connection while it waits.
-//! - **Reconciliation** before every transition and at start-up ([`Lifecycle::reconcile_all`]):
+//! - **Reconciliation** before every transition and at start-up ([`Lifecycle::reconcile_at_startup`]):
 //!   when the board's phase is past the attempt's state (`Locked` starting, `Open` in_progress,
 //!   `Closed` stopped, `Tallying` finishing, and the terminal phases), the attempt takes the
 //!   phase's state, with a `state_transition` row by actor `core` and reason `reconciled`. A board
@@ -42,8 +42,8 @@
 //!   only records a durable tree. With no coordinator the attempt waits in `starting`.
 //! - **Resumed `initialize`:** an attempt in `starting` whose board is still uninitialized (the
 //!   start's `initialize` failed, or Core-API stopped in between) is initialized from the DB at
-//!   start-up ([`Lifecycle::reconcile_all`], which then calls the [`DkgHook`]) and by the next
-//!   transition that leaves `starting`, before its own board operation. The start answers its new
+//!   start-up and by the next transition that leaves `starting`, before its own board operation.
+//!   The scheduler resumes DKG independently after start-up ([KG-12]). The start answers its new
 //!   state even when its `initialize` failed; the failure is logged.
 
 use std::fmt;
@@ -62,6 +62,7 @@ use crate::bulletin::{BoardResult, BulletinBoard, DbBoard, Phase};
 use crate::clock::{Clock, system_clock};
 use crate::dkg::Custody;
 use crate::elections::configuration;
+use crate::elections::guards::INSECURE_DEV;
 use crate::error::ApiError;
 use crate::registry::freeze::freeze;
 use crate::secrets::{BoxFuture, OperatorSigner};
@@ -338,6 +339,7 @@ struct Locked {
     attempt_no: i32,
     election: Uuid,
     threshold: i16,
+    attestations_required: i16,
     managed_dkg: bool,
 }
 
@@ -397,6 +399,11 @@ impl Lifecycle {
         Self::new(db, boards, dkg, operator, core_instance_id)
     }
 
+    /// The one-verifier exception requires the selected development backend ([TD-02], [SM-19]).
+    pub fn allows_single_attestation(&self) -> bool {
+        INSECURE_DEV && self.dkg.backend_id() == Some(dkg::INSECURE_DEV_BACKEND_ID)
+    }
+
     /// Runs `edge` on `attempt` for `actor` (module docs): 404 for no such attempt, a 409 with
     /// the edge's code from any other state, the board's refusal as it maps to an [`ApiError`].
     pub async fn run(
@@ -431,6 +438,13 @@ impl Lifecycle {
         }
         let phase = self.resume(&mut tx, id, state, phase, &*board).await?;
         if let Edge::Start = edge {
+            if locked.attestations_required == 1 && !self.allows_single_attestation() {
+                return Err(ApiError::Refused {
+                    code: "dkg_backend_required",
+                    message: "one required attestation requires the insecure-dev DKG backend"
+                        .into(),
+                });
+            }
             start_guard(&mut tx, locked.election, locked.threshold).await?;
             freeze(&mut tx, id).await?;
             if let Some(backend) = self.dkg.backend_id() {
@@ -460,6 +474,14 @@ impl Lifecycle {
     /// in `starting` that is still uninitialized, then calls the [`DkgHook`] (module docs);
     /// returns whether it changed the attempt or its board.
     pub async fn reconcile(&self, attempt: AttemptId) -> Result<bool, ApiError> {
+        self.reconcile_attempt(attempt, true).await
+    }
+
+    async fn reconcile_attempt(
+        &self,
+        attempt: AttemptId,
+        resume_dkg: bool,
+    ) -> Result<bool, ApiError> {
         let id = Uuid::from(attempt);
         let turn = turn().await?;
         let mut tx = self.db.begin().await.map_err(ApiError::internal)?;
@@ -470,6 +492,9 @@ impl Lifecycle {
         let initialized = self.resume(&mut tx, id, state, phase, &*board).await? != phase;
         tx.commit().await.map_err(ApiError::internal)?;
         drop(turn);
+        if !resume_dkg {
+            return Ok(state != locked.state || initialized);
+        }
         if initialized {
             self.dkg.started(attempt).await;
         } else if state == AttemptState::Starting && phase == Phase::Locked {
@@ -503,9 +528,18 @@ impl Lifecycle {
         Ok(Phase::Locked)
     }
 
-    /// [`Lifecycle::reconcile`] for every attempt that is not in a terminal state, at start-up;
-    /// returns how many changed.
+    /// [`Lifecycle::reconcile`] for every attempt that is not in a terminal state.
     pub async fn reconcile_all(&self) -> Result<usize, ApiError> {
+        self.reconcile_attempts(true).await
+    }
+
+    /// Reconciles board phases and initializes missing boards at startup; the scheduler
+    /// resumes the ceremonies independently of voting deadlines ([KG-12], [DF-06], BA-16).
+    pub async fn reconcile_at_startup(&self) -> Result<usize, ApiError> {
+        self.reconcile_attempts(false).await
+    }
+
+    async fn reconcile_attempts(&self, resume_dkg: bool) -> Result<usize, ApiError> {
         let ids: Vec<Uuid> = sqlx::query_scalar(
             "SELECT id FROM election_attempt
              WHERE state NOT IN ('finished', 'cancelled', 'failed') ORDER BY id",
@@ -516,7 +550,7 @@ impl Lifecycle {
         let mut changed = 0;
         for id in ids {
             let attempt = AttemptId::try_from(id).map_err(ApiError::internal)?;
-            changed += usize::from(self.reconcile(attempt).await?);
+            changed += usize::from(self.reconcile_attempt(attempt, resume_dkg).await?);
         }
         Ok(changed)
     }
@@ -538,8 +572,9 @@ pub async fn current_attempt(db: &PgPool, election: Uuid) -> Result<AttemptId, A
 
 /// Locks the attempt row until the commit (module docs); 404 for no such attempt.
 async fn lock(tx: &mut PgConnection, attempt: Uuid) -> Result<Locked, ApiError> {
-    let row: Option<(String, i32, Uuid, i16, bool)> = sqlx::query_as(
-        "SELECT a.state::text, a.attempt_no, e.id, e.threshold, a.backend_id IS NOT NULL
+    let row: Option<(String, i32, Uuid, i16, i16, bool)> = sqlx::query_as(
+        "SELECT a.state::text, a.attempt_no, e.id, e.threshold, e.attestations_required,
+                a.backend_id IS NOT NULL
          FROM election_attempt a JOIN election e ON e.id = a.election_id
          WHERE a.id = $1 FOR NO KEY UPDATE OF a",
     )
@@ -547,13 +582,14 @@ async fn lock(tx: &mut PgConnection, attempt: Uuid) -> Result<Locked, ApiError> 
     .fetch_optional(tx)
     .await
     .map_err(ApiError::internal)?;
-    let (state, attempt_no, election, threshold, managed_dkg) =
+    let (state, attempt_no, election, threshold, attestations_required, managed_dkg) =
         row.ok_or_else(|| ApiError::NotFound("no such attempt".into()))?;
     Ok(Locked {
         state: AttemptState::parse(&state)?,
         attempt_no,
         election,
         threshold,
+        attestations_required,
         managed_dkg,
     })
 }
@@ -611,7 +647,8 @@ async fn start_guard(
     Ok(())
 }
 
-/// Writes the new state and its audit row, and destroys any terminal attempt's secrets [SM-08].
+/// Writes the state and audit row. At termination, aborts any open DKG session and destroys
+/// the attempt's secrets in the same commit ([KG-12], [SM-08], BA-15).
 pub(crate) async fn record(
     tx: &mut PgConnection,
     attempt: Uuid,
@@ -647,6 +684,14 @@ pub(crate) async fn record(
     .await
     .map_err(ApiError::internal)?;
     if to.is_terminal() {
+        sqlx::query(
+            "UPDATE dkg_session SET status = 'aborted', round_deadline = NULL, updated_at = now()
+             WHERE attempt_id = $1 AND status = 'open'",
+        )
+        .bind(attempt)
+        .execute(&mut *tx)
+        .await
+        .map_err(ApiError::internal)?;
         Custody::shred(tx, attempt).await?;
     }
     Ok(())
