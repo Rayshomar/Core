@@ -87,9 +87,12 @@ pub trait BulletinBoard: Send + Sync + fmt::Debug {
     ) -> BoxFuture<'_, BoardResult<Receipt>>;
 
     /// Records the key references and the transcript hash (`publishKeys`).
+    /// Managed no-chain boards require coordinator finalization ([KG-13]).
     fn publish_keys(&self, keys: PublishedKeys) -> BoxFuture<'_, BoardResult<Receipt>>;
 
     /// `Locked → Open`, once the keys are published.
+    /// Managed no-chain boards require the coordinator's durable share and key checks
+    /// ([KG-13], [DF-06], [SM-06]).
     fn unlock(&self) -> BoxFuture<'_, BoardResult<Receipt>>;
 
     /// `Open → Closed` on the operator's request.
@@ -253,6 +256,9 @@ pub enum BoardError {
     /// The board's phase does not allow the call.
     #[error("not allowed in phase {0:?}")]
     WrongPhase(Phase),
+    /// A managed no-chain board requires the DKG coordinator to publish keys and unlock.
+    #[error("the DKG coordinator must publish keys and unlock this board")]
+    ManagedDkg,
     /// The leaf is not an authority of the party list, or Core's own leaf is used from outside, or
     /// the operator names another leaf ([SM-32]).
     #[error("not a party of this board")]
@@ -322,6 +328,7 @@ impl From<BoardError> for ApiError {
     fn from(e: BoardError) -> Self {
         match e {
             BoardError::WrongPhase(_)
+            | BoardError::ManagedDkg
             | BoardError::Duplicate
             | BoardError::OutsideWindow
             | BoardError::CapReached

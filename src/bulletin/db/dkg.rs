@@ -66,6 +66,14 @@ impl State {
         Ok(!self.configuration()?.config.backendId.is_empty())
     }
 
+    pub(super) fn expect_unmanaged_dkg(&self) -> BoardResult<()> {
+        self.expect(&[Phase::Locked])?;
+        if self.managed_dkg()? {
+            return Err(BoardError::ManagedDkg);
+        }
+        Ok(())
+    }
+
     /// [KG-10] [DF-05] [DF-06] [DF-13] [KG-12]: the signed leaf authenticates the
     /// board entry separately from the ceremony signature inside the payload.
     pub(super) fn check_dkg_message(
@@ -311,7 +319,8 @@ impl DbBoard {
     }
 
     /// Opens a managed board in the same commit as the audited lifecycle transition.
-    /// The coordinator holds the append lock and has checked the durable share and public keys.
+    /// The coordinator holds the append lock and has checked the durable share and public keys
+    /// ([KG-13], [DF-06], [SM-06]).
     pub(crate) async fn unlock_dkg(&self, tx: &mut PgConnection) -> BoardResult<()> {
         let state = State::read(tx, self.id()).await?;
         state.expect(&[Phase::Locked])?;

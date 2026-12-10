@@ -863,7 +863,7 @@ impl BulletinBoard for DbBoard {
             TransitionAction::PublishKeys,
             String::new(),
             keys.abi_encode(),
-            |s, _| s.expect(&[Phase::Locked]),
+            |s, _| s.expect_unmanaged_dkg(),
         )
     }
 
@@ -873,7 +873,7 @@ impl BulletinBoard for DbBoard {
             String::new(),
             Vec::new(),
             |s, _| {
-                s.expect(&[Phase::Locked])?;
+                s.expect_unmanaged_dkg()?;
                 if s.keys_published {
                     Ok(())
                 } else {
