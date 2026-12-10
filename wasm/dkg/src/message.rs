@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use alloy_sol_types::{SolType, sol_data};
 use protocol::board::{BROADCAST, DkgMessage, verify_party_digest};
 use protocol::encoding::{B256, DkgApproval, dkg_message_hash};
@@ -251,4 +253,3 @@ mod tests {
         ));
     }
 }
-use std::collections::BTreeMap;
