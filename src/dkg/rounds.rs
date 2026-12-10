@@ -431,12 +431,11 @@ impl Coordinator {
                     continue;
                 }
                 let fetch = artifacts::fetch(&*self.artifacts, &entry.data, limit as u64);
-                let bytes = match timeout_at(io_deadline, fetch).await {
+                match timeout_at(io_deadline, fetch).await {
                     Ok(Ok(bytes)) => bytes,
                     Ok(Err(_)) => continue,
                     Err(_) => break,
-                };
-                bytes
+                }
             } else {
                 if !entry.data.uri.is_empty() {
                     continue;
