@@ -5,3 +5,5 @@ mod deadline;
 #[cfg(feature = "insecure-dev")]
 mod evk;
 mod finalization;
+#[cfg(feature = "insecure-dev")]
+mod replay;
