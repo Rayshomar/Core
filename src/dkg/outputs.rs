@@ -54,6 +54,15 @@ impl From<BoardError> for FinishError {
     }
 }
 
+impl From<FinishError> for ApiError {
+    fn from(error: FinishError) -> Self {
+        match error {
+            FinishError::Permanent(reason) => invalid(reason),
+            FinishError::Retry(error) => error,
+        }
+    }
+}
+
 impl Coordinator {
     /// Each successful step commits before the next one starts. Publication leaves the snapshot
     /// available for retry. The durable share binds the publication and replaces the snapshot
@@ -71,7 +80,9 @@ impl Coordinator {
         let attempt = Uuid::from(binding.attempt);
         let mut publication = Publication::default();
         for entry in log {
-            publication.observe(entry)?;
+            publication
+                .observe(entry)
+                .map_err(|_| FinishError::Permanent("invalid signed DKG publication history"))?;
         }
         let published = publication.keys.as_ref();
         if let Some(share) = self.secrets.read_share(tx, binding).await? {
@@ -92,8 +103,8 @@ impl Coordinator {
                     "the durable envelope is not a DKG share",
                 ));
             }
-            let entries =
-                key_entries(keys, session.storage_strategy, session.params.parties.len())?;
+            let entries = key_entries(keys, session.storage_strategy, session.params.parties.len())
+                .map_err(FinishError::Permanent)?;
             #[cfg(feature = "insecure-dev")]
             let restored = publication.restore_inline(tx, attempt, &entries).await?;
             #[cfg(not(feature = "insecure-dev"))]
@@ -165,7 +176,8 @@ impl Coordinator {
                 &keys,
                 session.storage_strategy,
                 session.params.parties.len(),
-            )?
+            )
+            .map_err(FinishError::Permanent)?
             .iter()
             .zip(output_bytes(&finalized))
             {
@@ -188,30 +200,61 @@ impl Coordinator {
                 "the published transcript does not match Core's finalized outputs",
             ));
         }
-        let bytes = self
-            .checked_publication(keys, session, &finalized, fetched)
-            .await?;
+        let entries = key_entries(keys, session.storage_strategy, session.params.parties.len())
+            .map_err(FinishError::Permanent)?;
         let context = context(board, config, keys)?;
         let shape = session.shape.clone();
-        let hashes = [keys.ek.hash, keys.evk.hash, keys.crs.hash];
+        let sizes = [keys.ek.size, keys.evk.size, keys.crs.size];
+        let vks = keys.vks.clone();
+        // Check the independently finalized bytes first. A conflicting signed commitment
+        // cannot be fixed by retrying the store, even if its URI is currently unavailable.
         let finalized = tokio::task::spawn_blocking(move || {
-            dkg::check_public_outputs(&finalized.public, hashes).map_err(ApiError::internal)?;
-            fhe::read_ek(&context, &bytes[0]).map_err(ApiError::internal)?;
-            fhe::read_evk(&context, &bytes[1]).map_err(ApiError::internal)?;
-            fhe::read_crs(&context, &shape, &bytes[2]).map_err(ApiError::internal)?;
-            Ok::<_, ApiError>(finalized)
+            let public = &finalized.public;
+            if sizes != [&public.ek, &public.evk, &public.crs].map(|bytes| bytes.len() as u64) {
+                return Err(FinishError::Permanent(
+                    "the published DKG key sizes do not match Core's outputs",
+                ));
+            }
+            fhe::read_ek(&context, &public.ek).map_err(|_| {
+                FinishError::Permanent(
+                    "the finalized EK does not match the publication or parameters",
+                )
+            })?;
+            fhe::read_evk(&context, &public.evk).map_err(|_| {
+                FinishError::Permanent(
+                    "the finalized EvK does not match the publication or parameters",
+                )
+            })?;
+            fhe::read_crs(&context, &shape, &public.crs).map_err(|_| {
+                FinishError::Permanent(
+                    "the finalized CRS does not match the publication or ballot shape",
+                )
+            })?;
+            if vks
+                .iter()
+                .zip(&public.verification_keys)
+                .any(|(reference, bytes)| !reference.matches(bytes))
+            {
+                return Err(FinishError::Permanent(
+                    "the published VKs do not match Core's outputs",
+                ));
+            }
+            Ok(finalized)
         })
         .await
         .map_err(ApiError::internal)??;
 
+        for key in &entries {
+            // A successful dealer fetch already checked this exact EvK reference.
+            let fetched_evk = key.kind == "evk" && fetched.as_ref() == Some(key.reference);
+            if key.reference.strategy == 3 && !fetched_evk {
+                artifacts::fetch(&*self.artifacts, key.reference, key.limit).await?;
+            }
+        }
         if !board.lock_dkg_head(tx, head).await? {
             return Ok(Step::Continue);
         }
-        for (key, bytes) in
-            key_entries(keys, session.storage_strategy, session.params.parties.len())?
-                .iter()
-                .zip(output_bytes(&finalized))
-        {
+        for (key, bytes) in entries.iter().zip(output_bytes(&finalized)) {
             mirror(
                 tx,
                 attempt,
@@ -243,7 +286,7 @@ impl Coordinator {
     async fn finalize(
         &self,
         state: State,
-    ) -> Result<(Finalized, Zeroizing<[u8; 32]>, Option<BlobRef>), ApiError> {
+    ) -> Result<(Finalized, Zeroizing<[u8; 32]>, Option<BlobRef>), FinishError> {
         let backend = self.backend.clone();
         let store = self.artifacts.clone();
         let handle = tokio::runtime::Handle::current();
@@ -269,7 +312,16 @@ impl Coordinator {
                     fetched.replace(Some(reference));
                     Ok(Arc::from(bytes.as_ref()))
                 })
-                .map_err(ApiError::internal)?;
+                .map_err(|error| match error {
+                    dkg::Error::Artifact
+                    | dkg::Error::Randomness
+                    | dkg::Error::Seal(protocol::sealed_secret::Error::Randomness) => {
+                        FinishError::Retry(ApiError::internal(error))
+                    }
+                    _ => {
+                        FinishError::Permanent("the DKG backend rejected the finalized transcript")
+                    }
+                })?;
             Ok((result, passphrase, fetched.into_inner()))
         })
         .await
@@ -281,8 +333,10 @@ impl Coordinator {
         session: &Session,
         finalized: &Finalized,
         evk: Option<BlobRef>,
-    ) -> Result<PublishedKeys, ApiError> {
-        let evk = evk.ok_or_else(|| invalid("finalization did not provide an EvK reference"))?;
+    ) -> Result<PublishedKeys, FinishError> {
+        let evk = evk.ok_or(FinishError::Permanent(
+            "finalization did not provide an EvK reference",
+        ))?;
         let strategy = session.storage_strategy;
         let ek = self.place(strategy, finalized.public.ek.clone()).await?;
         let crs = self.place(strategy, finalized.public.crs.clone()).await?;
@@ -297,11 +351,6 @@ impl Coordinator {
             vks,
             transcriptHash: finalized.transcript_hash,
         };
-        key_entries(
-            &keys,
-            session.storage_strategy,
-            session.params.parties.len(),
-        )?;
         Ok(keys)
     }
 
@@ -316,43 +365,6 @@ impl Coordinator {
             reference.uri = artifacts::upload(&*self.artifacts, bytes).await?;
         }
         Ok(reference)
-    }
-
-    async fn checked_publication(
-        &self,
-        keys: &PublishedKeys,
-        session: &Session,
-        finalized: &Finalized,
-        fetched: Option<BlobRef>,
-    ) -> Result<Vec<Bytes>, ApiError> {
-        let mut bytes = Vec::new();
-        for (key, local) in
-            key_entries(keys, session.storage_strategy, session.params.parties.len())?
-                .iter()
-                .zip(output_bytes(finalized))
-        {
-            // The finalized dealer fetch can serve the identical signed board reference.
-            let available = if key.kind == "evk" && fetched.as_ref() == Some(key.reference) {
-                axum::body::Bytes::from_owner(finalized.public.evk.clone()).into()
-            } else if key.reference.strategy != 3 {
-                // The finalized snapshot contains the authenticated dealer transcript.
-                if !key.reference.matches(local) {
-                    return Err(invalid(
-                        "the published inline key does not match Core's finalized output",
-                    ));
-                }
-                Bytes::copy_from_slice(local)
-            } else {
-                artifacts::fetch(&*self.artifacts, key.reference, key.limit).await?
-            };
-            if available.len() != local.len() || (key.kind == "vk" && available.as_ref() != local) {
-                return Err(invalid(
-                    "published key bytes do not match Core's finalized output",
-                ));
-            }
-            bytes.push(available);
-        }
-        Ok(bytes)
     }
 
     async fn published_bytes(
@@ -442,7 +454,8 @@ impl Coordinator {
                 keys,
                 configuration.config.storageStrategy,
                 configuration.parties.len(),
-            )?;
+            )
+            .map_err(invalid)?;
             let mut tx = self.db.begin().await.map_err(ApiError::internal)?;
             publication
                 .restore_inline(&mut tx, Uuid::from(attempt), &entries)
@@ -481,9 +494,9 @@ fn key_entries(
     keys: &PublishedKeys,
     storage_strategy: u8,
     parties: usize,
-) -> Result<Vec<PublicKey<'_>>, ApiError> {
+) -> Result<Vec<PublicKey<'_>>, &'static str> {
     if keys.vks.len() != parties {
-        return Err(invalid("the board must publish one VK per party in order"));
+        return Err("the board must publish one VK per party in order");
     }
     let mut entries = vec![
         PublicKey {
@@ -506,7 +519,7 @@ fn key_entries(
         },
     ];
     for (index, reference) in keys.vks.iter().enumerate() {
-        let party = i16::try_from(index + 1).map_err(ApiError::internal)?;
+        let party = i16::try_from(index + 1).map_err(|_| "published VK index is out of range")?;
         entries.push(PublicKey {
             kind: "vk",
             party: Some(party),
@@ -527,7 +540,7 @@ fn key_entries(
             || (strategy == 3 && artifacts::cid(&reference.uri).is_none())
             || (strategy != 3 && !reference.uri.is_empty())
         {
-            return Err(invalid("invalid published DKG key reference"));
+            return Err("invalid published DKG key reference");
         }
     }
     Ok(entries)
@@ -596,28 +609,30 @@ impl Publication {
         tx: &mut PgConnection,
         attempt: Uuid,
         entries: &[PublicKey<'_>],
-    ) -> Result<bool, ApiError> {
+    ) -> Result<bool, FinishError> {
         if !self.has_inline_dealer() {
             return Ok(false);
         }
         let c = self.config.as_ref().expect("checked inline configuration");
-        let dealer = self
-            .dealer
-            .as_ref()
-            .ok_or_else(|| invalid("missing signed DKG dealer broadcast"))?;
+        let dealer = self.dealer.as_ref().ok_or(FinishError::Permanent(
+            "missing signed DKG dealer broadcast",
+        ))?;
         let bytes = InsecureDev::replay_inline_keys(dealer, &c.parties, c.config.storageStrategy)
-            .map_err(ApiError::internal)?;
-        for (key, bytes) in entries
+            .map_err(|_| FinishError::Permanent("invalid signed DKG dealer broadcast"))?;
+        let inline = entries
             .iter()
             .filter(|key| key.reference.strategy != 3)
-            .zip(bytes)
+            .zip(&bytes);
+        if inline
+            .clone()
+            .any(|(key, bytes)| !key.reference.matches(bytes))
         {
-            if !key.reference.matches(&bytes) {
-                return Err(invalid(
-                    "the signed DKG dealer bytes do not match the publication",
-                ));
-            }
-            mirror(tx, attempt, key, Some(&bytes)).await?;
+            return Err(FinishError::Permanent(
+                "the signed DKG dealer bytes do not match the publication",
+            ));
+        }
+        for (key, bytes) in inline {
+            mirror(tx, attempt, key, Some(bytes)).await?;
         }
         Ok(true)
     }
