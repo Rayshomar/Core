@@ -1,6 +1,8 @@
 //! Conformance cases specified in the review of !44.
 
 mod admission;
+#[cfg(feature = "insecure-dev")]
+mod attestations;
 mod deadline;
 #[cfg(feature = "insecure-dev")]
 mod evk;

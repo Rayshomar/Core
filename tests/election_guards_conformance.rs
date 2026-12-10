@@ -359,7 +359,42 @@ async fn one_attestation_is_refused_in_the_default_build(pool: PgPool) {
 #[cfg(feature = "insecure-dev")]
 #[sqlx::test(migrations = "db/migrations")]
 async fn one_attestation_is_accepted_with_insecure_dev(pool: PgPool) {
-    let app = app_with_operator(pool).await;
+    use std::sync::Arc;
+
+    use protocol::ids::AttemptId;
+    use rayshomar_core::elections::transitions::{DkgHook, Lifecycle};
+    use rayshomar_core::http::router;
+    use rayshomar_core::secrets::BoxFuture;
+    use rayshomar_core::workers::scheduler::system_clock;
+
+    #[derive(Debug)]
+    struct SelectedDevelopmentBackend;
+
+    impl DkgHook for SelectedDevelopmentBackend {
+        fn backend_id(&self) -> Option<&str> {
+            Some(dkg::INSECURE_DEV_BACKEND_ID)
+        }
+
+        fn started(&self, _: AttemptId) -> BoxFuture<'_, ()> {
+            Box::pin(async {})
+        }
+    }
+
+    let state = common::state_with_operator(pool.clone()).await;
+    let signer = state
+        .secrets
+        .as_ref()
+        .unwrap()
+        .operator_signer
+        .clone()
+        .unwrap();
+    let app = router(state.with_lifecycle(Lifecycle::no_chain_with_dkg(
+        pool,
+        signer,
+        common::CORE_INSTANCE_ID.into(),
+        system_clock(),
+        Arc::new(SelectedDevelopmentBackend),
+    )));
     let org = organization(&app).await;
     let mut body = valid(&org, "e");
     body["attestations_required"] = json!(1);

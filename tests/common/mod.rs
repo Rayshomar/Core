@@ -178,6 +178,11 @@ pub const CORE_INSTANCE_ID: [u8; 32] = [1; 32];
 
 /// [`app`] with the dev backend's secrets, [`OPERATOR_KEY`] as `OPERATOR_KEY_REF`.
 pub async fn app_with_operator(db: PgPool) -> Router {
+    router(state_with_operator(db).await)
+}
+
+/// The application state used by [`app_with_operator`].
+pub async fn state_with_operator(db: PgPool) -> AppState {
     use rayshomar_core::secrets::{BackendKind, DevBackend, SecretConfig, Secrets};
     let backend = Arc::new(DevBackend::from_lookup(|name| {
         (name == "OPERATOR_KEY").then(|| OPERATOR_KEY.to_owned())
@@ -191,7 +196,7 @@ pub async fn app_with_operator(db: PgPool) -> Router {
     let signer = secrets.operator_signer.as_ref().unwrap();
     assert_eq!(format!("{:#x}", signer.address()), OPERATOR);
     assert_eq!(signer.address().to_checksum(None), OPERATOR_EIP55);
-    router(state(db).with_secrets(secrets))
+    state(db).with_secrets(secrets)
 }
 
 fn state(db: PgPool) -> AppState {
