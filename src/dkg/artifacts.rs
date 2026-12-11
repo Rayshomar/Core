@@ -284,4 +284,64 @@ mod tests {
         .await
         .expect("an oversized response must be rejected before EOF");
     }
+
+    /// [DF-05] [DF-06] Kubo must receive the exact signed CID when its base64 form has `+`.
+    #[tokio::test]
+    async fn kubo_cat_escapes_base64_cid_query_argument() {
+        const CID: &str = "mAVUSIAG+zysHZL2I1A2ousvtqz7vvtQpcq9Wdvf9I2HzTBtF";
+        assert!(valid_ipfs_authority(CID));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let store = Ipfs::new(
+            format!("http://{}", listener.local_addr().unwrap())
+                .parse()
+                .unwrap(),
+        );
+        let reference = BlobRef {
+            strategy: 3,
+            uri: format!("ipfs://{CID}"),
+            size: 4,
+            hash: keccak256(b"good"),
+        };
+        let server = async {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = BufReader::new(socket);
+            let mut line = String::new();
+            socket.read_line(&mut line).await.unwrap();
+            let arg = line
+                .split("arg=")
+                .nth(1)
+                .unwrap()
+                .split('&')
+                .next()
+                .unwrap();
+            // A form-style query parser converts bare plus signs to spaces.
+            let decoded = arg
+                .replace('+', " ")
+                .replace("%2B", "+")
+                .replace("%2b", "+");
+            assert_eq!(decoded, CID);
+            loop {
+                line.clear();
+                assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ngood")
+                .await
+                .unwrap();
+        };
+        let client = async {
+            assert_eq!(
+                fetch(&store, &reference, 10).await.unwrap().as_ref(),
+                b"good"
+            );
+        };
+        tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(server, client)
+        })
+        .await
+        .unwrap();
+    }
 }

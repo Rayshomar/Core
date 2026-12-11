@@ -9,6 +9,7 @@ mod evk;
 mod finalization;
 #[cfg(feature = "insecure-dev")]
 mod replay;
+mod round_cancel;
 mod terminal;
 mod transfer;
 mod unlock;

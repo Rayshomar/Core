@@ -169,14 +169,31 @@ async fn native_ceremony_requires_a_durable_share_and_checked_public_outputs(db:
     assert_eq!(unlock_audits, 1);
 
     // A fresh worker cache loads once even if two callers start together.
-    let (worker, _, _) = c.process(Arc::new(InsecureDev));
+    let (worker, worker_lifecycle, _) = c.process(Arc::new(InsecureDev));
     let before = c.artifacts.fetches.load(Ordering::SeqCst);
     let (one, two) = tokio::join!(
         worker.evaluation_key(c.attempt),
         worker.evaluation_key(c.attempt)
     );
-    assert!(Arc::ptr_eq(&one.unwrap(), &two.unwrap()));
+    let one = one.unwrap();
+    let two = two.unwrap();
+    assert!(Arc::ptr_eq(&one, &two));
     assert_eq!(c.artifacts.fetches.load(Ordering::SeqCst), before + 1);
+    // [DF-23], T4: a terminal attempt retires its strong worker reference, including a
+    // concurrent load that started while the attempt was live.
+    let weak = Arc::downgrade(&one);
+    drop((one, two));
+    let (racing_load, cancelled) = tokio::join!(
+        worker.evaluation_key(c.attempt),
+        worker_lifecycle.run(c.attempt, Edge::Cancel, Actor::Core)
+    );
+    drop(racing_load);
+    cancelled.unwrap();
+    assert!(
+        weak.upgrade().is_none(),
+        "the worker retained a terminal EvK"
+    );
+    assert!(worker.evaluation_key(c.attempt).await.is_err());
     let foreign = Ceremony::new(&db).await;
     foreign.initialize_unmanaged().await;
     let mut foreign_keys = keys.clone();
@@ -187,7 +204,166 @@ async fn native_ceremony_requires_a_durable_share_and_checked_public_outputs(db:
     // Reuse the valid TFHE objects to test recovery against the board's published references
     // without generating another server key for each fault.
     let reference_bytes = c.artifacts.chunks.lock().unwrap()[&evk_uri][0].clone();
+    check_cancellation_during_published_fetch(&db, &authorities[0], &keys, &reference_bytes).await;
+    check_overlapping_finalizers(&db, &authorities[0], &keys, &reference_bytes).await;
     check_published_references(&db, &authorities[0], &keys, &reference_bytes).await;
+}
+
+/// #155. [KG-13] [SM-06]. Concurrent ticks spanning final-share storage must converge on
+/// one durable share and one Unlock, without appending an Abort for a transient custody gap.
+async fn check_overlapping_finalizers(
+    db: &PgPool,
+    valid: &Finalized,
+    keys: &PublishedKeys,
+    evk: &Bytes,
+) {
+    let c = Ceremony::new(db).await;
+    let local = Arc::new(ApprovedOutputs {
+        public: Arc::new(PublicOutputs {
+            ek: valid.public.ek.clone(),
+            evk: valid.public.evk.clone(),
+            crs: valid.public.crs.clone(),
+            verification_keys: valid.public.verification_keys.clone(),
+            backend_data: valid.public.backend_data.clone(),
+        }),
+        transcript: valid.transcript_hash,
+        ready: AtomicBool::new(false),
+    });
+    let (_, _, first) = c.process(local.clone());
+    first.tick().await.unwrap();
+    let params = c.params().await;
+    for who in [Who::P256, Who::K1] {
+        let (_, approval) = c.approval(&params, &*local, who);
+        c.post(&params, who, &approval).await;
+    }
+    first.tick().await.unwrap();
+    let closed = c.log().await;
+    append_publication_fixture(&c, keys, closed.last().unwrap()).await;
+    c.artifacts.set(&keys.evk.uri, vec![evk.clone()]);
+    let (_, release) = c.artifacts.hold(&keys.evk.uri);
+    local.ready.store(true, Ordering::SeqCst);
+    let (_, _, second) = c.process(local);
+    let baseline = c.artifacts.fetches.load(Ordering::SeqCst);
+    let first = tokio::spawn(async move { first.tick().await });
+    let second = tokio::spawn(async move { second.tick().await });
+    tokio::time::timeout(Duration::from_secs(90), async {
+        while c.artifacts.fetches.load(Ordering::SeqCst) < baseline + 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("two finalizers did not overlap at the published fetch");
+    c.artifacts.clear_hold();
+    release.notify_waiters();
+    tokio::time::timeout(Duration::from_secs(120), async {
+        first.await.unwrap().unwrap();
+        second.await.unwrap().unwrap();
+    })
+    .await
+    .expect("concurrent finalization did not converge");
+    assert_board_state(
+        db,
+        c.attempt,
+        &c.board,
+        AttemptState::InProgress,
+        Phase::Open,
+        None,
+    )
+    .await;
+    let log = c.log().await;
+    assert_eq!(
+        transitions(&log)
+            .filter(|(_, t)| t.action == u8::from(TransitionAction::Unlock))
+            .count(),
+        1
+    );
+    assert_eq!(
+        transitions(&log)
+            .filter(|(_, t)| t.action == u8::from(TransitionAction::Abort))
+            .count(),
+        0
+    );
+    let shares: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core_secret.dsk_share WHERE attempt_id = $1 AND data IS NOT NULL",
+    )
+    .bind(Uuid::from(c.attempt))
+    .fetch_one(db)
+    .await
+    .unwrap();
+    assert_eq!(shares, 1);
+}
+
+/// [DF-06] [SM-08] BA-15. A stalled published-key fetch cannot hold the attempt lock across
+/// cancellation, and a late successful fetch cannot unlock the cancelled board.
+async fn check_cancellation_during_published_fetch(
+    db: &PgPool,
+    valid: &Finalized,
+    keys: &PublishedKeys,
+    evk: &Bytes,
+) {
+    let c = Ceremony::new(db).await;
+    let local = Arc::new(ApprovedOutputs {
+        public: Arc::new(PublicOutputs {
+            ek: valid.public.ek.clone(),
+            evk: valid.public.evk.clone(),
+            crs: valid.public.crs.clone(),
+            verification_keys: valid.public.verification_keys.clone(),
+            backend_data: valid.public.backend_data.clone(),
+        }),
+        transcript: valid.transcript_hash,
+        ready: AtomicBool::new(false),
+    });
+    let (_, lifecycle, tick) = c.process(local.clone());
+    tick.tick().await.unwrap();
+    let params = c.params().await;
+    for who in [Who::P256, Who::K1] {
+        let (_, approval) = c.approval(&params, &*local, who);
+        c.post(&params, who, &approval).await;
+    }
+    tick.tick().await.unwrap();
+    let closed = c.log().await;
+    append_publication_fixture(&c, keys, closed.last().unwrap()).await;
+    c.artifacts.set(&keys.evk.uri, vec![evk.clone()]);
+    let (entered, release) = c.artifacts.hold(&keys.evk.uri);
+    local.ready.store(true, Ordering::SeqCst);
+    let mut pending = tokio::spawn(async move { tick.tick().await });
+    tokio::select! {
+        ready = tokio::time::timeout(Duration::from_secs(60), entered.notified()) => {
+            ready.expect("finalization did not fetch the published EvK");
+        }
+        result = &mut pending => panic!("finalization ended before the published fetch: {result:?}"),
+    }
+    tokio::time::timeout(
+        Duration::from_secs(3),
+        lifecycle.run(c.attempt, Edge::Cancel, Actor::Core),
+    )
+    .await
+    .expect("cancellation waited for remote key I/O")
+    .unwrap();
+    release.notify_waiters();
+    pending.await.unwrap().unwrap();
+    assert_board_state(
+        db,
+        c.attempt,
+        &c.board,
+        AttemptState::Cancelled,
+        Phase::Cancelled,
+        None,
+    )
+    .await;
+    assert_eq!(session(db, c.attempt).await.4, "aborted");
+    let secrets_remain: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM core_secret.dkg_snapshot WHERE attempt_id = $1)
+             OR EXISTS (SELECT 1 FROM core_secret.dsk_share WHERE attempt_id = $1 AND data IS NOT NULL)",
+    )
+    .bind(Uuid::from(c.attempt))
+    .fetch_one(db)
+    .await
+    .unwrap();
+    assert!(!secrets_remain);
+    assert!(
+        transitions(&c.log().await).all(|(_, t)| t.action != u8::from(TransitionAction::Unlock))
+    );
 }
 
 struct ApprovedOutputs {

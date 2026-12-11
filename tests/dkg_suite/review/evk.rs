@@ -62,6 +62,30 @@ async fn cold_evk_load_stops_at_the_signed_unlock(db: PgPool) {
     .await
     .unwrap();
     assert!(c.board.log(0).await.is_err());
-    let (worker, _, _) = c.process(Arc::new(ShortDkg));
-    assert!(worker.evaluation_key(c.attempt).await.is_ok());
+    let (worker, lifecycle, _) = c.process(Arc::new(ShortDkg));
+    let key = worker.evaluation_key(c.attempt).await.unwrap();
+    // #155. [DF-23], T4. Model an interrupted post-commit callback: the signed board and DB
+    // are terminal before this worker observes them, with its old strong EvK slot still live.
+    let weak = Arc::downgrade(&key);
+    drop(key);
+    sqlx::raw_sql(
+        "DROP VIEW board_entry;
+         DROP FUNCTION fixture_read_payload(text, bytea);
+         ALTER TABLE fixture_signed_log RENAME TO board_entry;",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    c.board.cancel().await.unwrap();
+    sqlx::query("UPDATE election_attempt SET state = 'cancelled' WHERE id = $1")
+        .bind(Uuid::from(c.attempt))
+        .execute(&db)
+        .await
+        .unwrap();
+    lifecycle.reconcile(c.attempt).await.unwrap();
+    assert!(
+        weak.upgrade().is_none(),
+        "terminal reconciliation retained the EvK"
+    );
+    assert!(worker.evaluation_key(c.attempt).await.is_err());
 }

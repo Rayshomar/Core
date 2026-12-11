@@ -91,13 +91,55 @@ impl Backend for ShortDkg {
 #[derive(Debug, Default)]
 struct Store {
     chunks: Mutex<HashMap<String, Vec<Bytes>>>,
+    hold: Mutex<Option<HeldFetch>>,
+    upload_hold: Mutex<Option<HeldUpload>>,
     fetches: AtomicUsize,
     polled: AtomicUsize,
+}
+
+#[derive(Clone, Debug)]
+struct HeldFetch {
+    uri: String,
+    entered: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+}
+
+#[derive(Clone, Debug)]
+struct HeldUpload {
+    entered: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
 }
 
 impl Store {
     fn set(&self, uri: &str, chunks: Vec<Bytes>) {
         self.chunks.lock().unwrap().insert(uri.into(), chunks);
+    }
+
+    #[cfg(feature = "insecure-dev")]
+    fn hold(&self, uri: &str) -> (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>) {
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        *self.hold.lock().unwrap() = Some(HeldFetch {
+            uri: uri.into(),
+            entered: entered.clone(),
+            release: release.clone(),
+        });
+        (entered, release)
+    }
+
+    #[cfg(feature = "insecure-dev")]
+    fn clear_hold(&self) {
+        self.hold.lock().unwrap().take();
+    }
+
+    fn hold_upload(&self) -> (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>) {
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        *self.upload_hold.lock().unwrap() = Some(HeldUpload {
+            entered: entered.clone(),
+            release: release.clone(),
+        });
+        (entered, release)
     }
 }
 
@@ -105,19 +147,39 @@ impl Artifacts for Store {
     fn fetch(&self, reference: &BlobRef) -> BoxStream<'_, Result<Bytes, ApiError>> {
         self.fetches.fetch_add(1, Ordering::SeqCst);
         let chunks = self.chunks.lock().unwrap().get(&reference.uri).cloned();
-        stream::iter(chunks.into_iter().flatten())
-            .map(|chunk| {
-                self.polled.fetch_add(1, Ordering::SeqCst);
-                Ok(chunk)
-            })
-            .boxed()
+        let hold = self
+            .hold
+            .lock()
+            .unwrap()
+            .clone()
+            .filter(|hold| hold.uri == reference.uri);
+        stream::once(async move {
+            if let Some(hold) = hold {
+                hold.entered.notify_one();
+                hold.release.notified().await;
+            }
+            chunks.unwrap_or_default()
+        })
+        .flat_map(stream::iter)
+        .map(|chunk| {
+            self.polled.fetch_add(1, Ordering::SeqCst);
+            Ok(chunk)
+        })
+        .boxed()
     }
 
     fn upload(&self, bytes: Arc<[u8]>) -> BoxFuture<'_, Result<String, ApiError>> {
         let chunk = Bytes::copy_from_slice(&bytes);
         let uri = artifact_uri(keccak256(&bytes));
-        self.set(&uri, vec![chunk]);
-        Box::pin(async { Ok(uri) })
+        let hold = self.upload_hold.lock().unwrap().clone();
+        Box::pin(async move {
+            if let Some(hold) = hold {
+                hold.entered.notify_one();
+                hold.release.notified().await;
+            }
+            self.set(&uri, vec![chunk]);
+            Ok(uri)
+        })
     }
 }
 
