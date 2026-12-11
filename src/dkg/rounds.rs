@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use alloy_primitives::{B256, Bytes};
+use alloy_primitives::{B256, Bytes, keccak256};
 use alloy_sol_types::SolValue;
 use dkg::{Backend, BoardMessages, Message, Params, State};
 use futures_util::{StreamExt, stream};
@@ -13,7 +13,7 @@ use protocol::ballot::{Params as BallotParams, SingleChoice};
 use protocol::board::{
     BROADCAST, BoardEntry, Configuration, DkgMessage, Transition, TransitionAction, inline_strategy,
 };
-use protocol::encoding::{BlobRef, BoardEntryKind, session_id};
+use protocol::encoding::{BlobRef, BoardEntryKind, ElectionConfig, session_id};
 use protocol::fhe::{BallotShape, TfheParams, crs_max_bits};
 use protocol::ids::AttemptId;
 use serde::Serialize;
@@ -23,7 +23,6 @@ use tokio::time::{Instant, timeout_at};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use super::outputs::FinishError;
 use super::{Binding, Coordinator, TFHE_VERSION, artifacts};
 use crate::bulletin::{BoardError, BulletinBoard, DbBoard, RoundState, RoundWindow};
 use crate::elections::transitions::{self, Actor, AttemptState, DKG_ABORTED, DkgHook};
@@ -50,6 +49,22 @@ pub(super) enum Step {
     Continue,
     Wait,
     Changed,
+    Finish(Box<Session>, Box<ElectionConfig>, Vec<BoardEntry>, B256),
+    Round(Box<RoundPlan>),
+}
+
+pub(super) struct RoundPlan {
+    session: Session,
+    window: RoundWindow,
+    log: Vec<BoardEntry>,
+    head: B256,
+}
+
+enum RoundAction {
+    Save(Box<State>),
+    Post(Vec<DkgMessage>),
+    Abort(Option<Conflict>),
+    Close(Box<State>),
 }
 
 pub(super) struct Session {
@@ -99,8 +114,9 @@ impl DkgHook for Coordinator {
                 // Commit each step so the next round's signed messages are durable before posting.
                 let _turn = transitions::turn().await?;
                 let mut tx = self.db.begin().await.map_err(ApiError::internal)?;
-                let step = self.step(&mut tx, &board, attempt, io_deadline).await?;
+                let step = self.step(&mut tx, &board, attempt).await?;
                 tx.commit().await.map_err(ApiError::internal)?;
+                drop(_turn);
                 match step {
                     Step::Continue => {}
                     Step::Wait => return Ok(false),
@@ -108,8 +124,87 @@ impl DkgHook for Coordinator {
                         self.round_fetches.lock().await.remove(&attempt);
                         return Ok(true);
                     }
+                    Step::Round(plan) => match self.round_step(&board, *plan, io_deadline).await? {
+                        Step::Continue => {}
+                        Step::Wait => return Ok(false),
+                        Step::Changed => {
+                            self.round_fetches.lock().await.remove(&attempt);
+                            return Ok(true);
+                        }
+                        Step::Finish(..) | Step::Round(..) => unreachable!(),
+                    },
+                    Step::Finish(session, config, log, head) => {
+                        let step = match self.finish(&board, &session, &config, &log, head).await {
+                            Ok(step) => step,
+                            Err(super::outputs::FinishError::Retry(error)) => return Err(error),
+                            Err(super::outputs::FinishError::MissingCustody) => {
+                                let _turn = transitions::turn().await?;
+                                let mut tx = self.db.begin().await.map_err(ApiError::internal)?;
+                                let state: Option<String> = sqlx::query_scalar(
+                                    "SELECT state::text FROM election_attempt WHERE id = $1 FOR NO KEY UPDATE",
+                                )
+                                .bind(Uuid::from(attempt))
+                                .fetch_optional(&mut *tx)
+                                .await
+                                .map_err(ApiError::internal)?;
+                                let changed = if state.as_deref() == Some("starting")
+                                    && self
+                                        .secrets
+                                        .read_share(&mut tx, &session.binding)
+                                        .await?
+                                        .is_none()
+                                    && self
+                                        .secrets
+                                        .read_snapshot(&mut tx, &session.binding)
+                                        .await?
+                                        .is_none()
+                                {
+                                    session.abort(&mut tx, &board, head, None).await?
+                                } else {
+                                    Step::Continue
+                                };
+                                tx.commit().await.map_err(ApiError::internal)?;
+                                changed
+                            }
+                            Err(super::outputs::FinishError::Permanent(reason)) => {
+                                tracing::warn!(%attempt, reason, "DKG finalization cannot complete");
+                                let _turn = transitions::turn().await?;
+                                let mut tx = self.db.begin().await.map_err(ApiError::internal)?;
+                                let state: Option<String> = sqlx::query_scalar(
+                                    "SELECT state::text FROM election_attempt WHERE id = $1 FOR NO KEY UPDATE",
+                                )
+                                .bind(Uuid::from(attempt))
+                                .fetch_optional(&mut *tx)
+                                .await
+                                .map_err(ApiError::internal)?;
+                                let step = if state.as_deref() == Some("starting") {
+                                    session.abort(&mut tx, &board, head, None).await?
+                                } else {
+                                    Step::Wait
+                                };
+                                tx.commit().await.map_err(ApiError::internal)?;
+                                step
+                            }
+                        };
+                        match step {
+                            Step::Continue => {}
+                            Step::Wait => return Ok(false),
+                            Step::Changed => {
+                                self.round_fetches.lock().await.remove(&attempt);
+                                return Ok(true);
+                            }
+                            Step::Finish(..) | Step::Round(..) => unreachable!(),
+                        }
+                    }
                 }
             }
+        })
+    }
+
+    fn terminal(&self, attempt: AttemptId) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            self.evaluation_keys.lock().await.remove(&attempt);
+            self.round_fetches.lock().await.remove(&attempt);
         })
     }
 }
@@ -121,7 +216,6 @@ impl Coordinator {
         tx: &mut PgConnection,
         board: &DbBoard,
         attempt: AttemptId,
-        io_deadline: Instant,
     ) -> Result<Step, ApiError> {
         let ballot: Option<Value> = sqlx::query_scalar(
             "SELECT e.ballot_params FROM election_attempt a JOIN election e ON a.election_id = e.id
@@ -149,36 +243,52 @@ impl Coordinator {
         if self.backend.backend_id() != session.binding.backend {
             return Err(internal("the attempt's frozen DKG backend is unavailable"));
         }
-        let window = match rounds {
+        match rounds {
             RoundState::NotStarted => {
                 if board.lock_dkg_head(tx, head).await? {
                     session.open(tx, board, 0).await?;
                 }
-                return Ok(Step::Continue);
+                Ok(Step::Continue)
             }
-            RoundState::Open(window) => window,
-            RoundState::Closed(round) if round.checked_add(1) == Some(self.backend.rounds()) => {
-                return match self
-                    .finish(tx, board, &session, &config.config, &log, head)
-                    .await
-                {
-                    Ok(step) => Ok(step),
-                    Err(FinishError::Retry(error)) => Err(error),
-                    Err(FinishError::Permanent(reason)) => {
-                        tracing::warn!(%attempt, reason, "DKG finalization cannot complete");
-                        session.abort(tx, board, head, None).await
-                    }
-                };
-            }
-            RoundState::Closed(_) => return Err(internal("the signed DKG rounds are incomplete")),
-        };
+            RoundState::Open(window) => Ok(Step::Round(Box::new(RoundPlan {
+                session,
+                window,
+                log,
+                head,
+            }))),
+            RoundState::Closed(round) if round.checked_add(1) == Some(self.backend.rounds()) => Ok(
+                Step::Finish(Box::new(session), Box::new(config.config), log, head),
+            ),
+            RoundState::Closed(_) => Err(internal("the signed DKG rounds are incomplete")),
+        }
+    }
+
+    async fn round_step(
+        &self,
+        board: &DbBoard,
+        plan: RoundPlan,
+        io_deadline: Instant,
+    ) -> Result<Step, ApiError> {
+        let RoundPlan {
+            session,
+            window,
+            log,
+            head,
+        } = plan;
+        let attempt = session.binding.attempt;
         let round_entries = round_entries(&log, window)?;
         let posted_core_slots: BTreeSet<_> = round_entries
             .iter()
             .filter(|(_, message)| message.leaf.is_zero())
             .map(|(_, message)| message.to)
             .collect();
-        let snapshot = self.secrets.read_snapshot(tx, &session.binding).await?;
+        let mut read_tx = self.db.begin().await.map_err(ApiError::internal)?;
+        let snapshot = self
+            .secrets
+            .read_snapshot(&mut read_tx, &session.binding)
+            .await?;
+        read_tx.commit().await.map_err(ApiError::internal)?;
+        let snapshot_hash = snapshot.as_ref().map(|bytes| keccak256(bytes.as_slice()));
         let state = match snapshot {
             Some(snapshot) => serde_json::from_slice::<State>(&snapshot).ok(),
             None if window.round == 0
@@ -198,18 +308,34 @@ impl Coordinator {
                 let (state, _) = match result {
                     Ok(initialized) => initialized,
                     Err(dkg::Error::InvalidSignature | dkg::Error::Randomness) => {
-                        return self.wait_or_abort(tx, board, &session, window, head).await;
+                        return self
+                            .wait_or_abort_round(board, &session, window, head, snapshot_hash)
+                            .await;
                     }
                     Err(error) => {
                         tracing::warn!(%attempt, %error, "DKG initialization failed");
-                        return session.abort(tx, board, head, None).await;
+                        return self
+                            .commit_round(
+                                board,
+                                &session,
+                                window,
+                                head,
+                                snapshot_hash,
+                                RoundAction::Abort(None),
+                            )
+                            .await;
                     }
                 };
-                if !board.lock_dkg_head(tx, head).await? {
-                    return Ok(Step::Continue);
-                }
-                self.save(tx, &session.binding, &state).await?;
-                return Ok(Step::Continue);
+                return self
+                    .commit_round(
+                        board,
+                        &session,
+                        window,
+                        head,
+                        snapshot_hash,
+                        RoundAction::Save(Box::new(state)),
+                    )
+                    .await;
             }
             None => None,
         };
@@ -220,7 +346,16 @@ impl Coordinator {
                 && state.params().crs_max_bits == session.params.crs_max_bits
                 && state.current_round() == Some(window.round)
         }) else {
-            return session.abort(tx, board, head, None).await;
+            return self
+                .commit_round(
+                    board,
+                    &session,
+                    window,
+                    head,
+                    snapshot_hash,
+                    RoundAction::Abort(None),
+                )
+                .await;
         };
         if !self.expired(window)? {
             let uploads: Vec<_> = state
@@ -238,25 +373,32 @@ impl Coordinator {
                 .collect::<Vec<_>>();
             outgoing.sort_unstable_by_key(|entry| entry.to);
             if !outgoing.is_empty() {
-                if !board.lock_dkg_head(tx, head).await? {
-                    return Ok(Step::Continue);
-                }
-                for entry in outgoing {
-                    match board.post_core_dkg(tx, entry).await {
-                        Ok(()) => {}
-                        // Re-read admissions before deciding which slots missed the deadline.
-                        Err(BoardError::OutsideWindow) if self.expired(window)? => break,
-                        Err(error) => return Err(error.into()),
-                    }
-                }
-                return Ok(Step::Continue);
+                return self
+                    .commit_round(
+                        board,
+                        &session,
+                        window,
+                        head,
+                        snapshot_hash,
+                        RoundAction::Post(outgoing),
+                    )
+                    .await;
             }
         }
         let expected = match session.slots(&*self.backend, window.round) {
             Ok(slots) => slots,
             Err(error) => {
                 tracing::warn!(%attempt, round = window.round, %error, "invalid DKG routes");
-                return session.abort(tx, board, head, None).await;
+                return self
+                    .commit_round(
+                        board,
+                        &session,
+                        window,
+                        head,
+                        snapshot_hash,
+                        RoundAction::Abort(None),
+                    )
+                    .await;
             }
         };
         let slots: Vec<_> = round_entries
@@ -278,21 +420,41 @@ impl Coordinator {
                         first_entry: *first_hash,
                         conflicting_entry: entry_hash,
                     };
-                    return session.abort(tx, board, head, Some(evidence)).await;
+                    return self
+                        .commit_round(
+                            board,
+                            &session,
+                            window,
+                            head,
+                            snapshot_hash,
+                            RoundAction::Abort(Some(evidence)),
+                        )
+                        .await;
                 }
             } else {
                 authenticated.insert(slot, (entry_hash, message));
             }
         }
         if authenticated.len() != expected.len() {
-            return self.wait_or_abort(tx, board, &session, window, head).await;
+            return self
+                .wait_or_abort_round(board, &session, window, head, snapshot_hash)
+                .await;
         }
         if state.outgoing().iter().any(|message| {
             authenticated
                 .get(&(message.from, message.to))
                 .is_none_or(|(_, logged)| logged.as_ref() != message)
         }) {
-            return session.abort(tx, board, head, None).await;
+            return self
+                .commit_round(
+                    board,
+                    &session,
+                    window,
+                    head,
+                    snapshot_hash,
+                    RoundAction::Abort(None),
+                )
+                .await;
         }
         let inbox = authenticated
             .into_values()
@@ -304,49 +466,141 @@ impl Coordinator {
         if let Err(error) = advanced {
             tracing::warn!(%attempt, round = window.round, %error, "DKG advance failed");
             return if dependency_error {
-                self.wait_or_abort(tx, board, &session, window, head).await
+                self.wait_or_abort_round(board, &session, window, head, snapshot_hash)
+                    .await
             } else {
-                session.abort(tx, board, head, None).await
+                self.commit_round(
+                    board,
+                    &session,
+                    window,
+                    head,
+                    snapshot_hash,
+                    RoundAction::Abort(None),
+                )
+                .await
             };
         }
-        if !board.lock_dkg_head(tx, head).await? {
-            return Ok(Step::Continue);
-        }
-        self.save(tx, &session.binding, &state).await?;
-        self.round_fetches.lock().await.remove(&attempt);
-        board
-            .record_dkg_round(tx, TransitionAction::CloseDkgRound, window.round)
-            .await?;
-        if let Some(next) = state.current_round() {
-            session.open(tx, board, next).await?;
-            Ok(Step::Continue)
-        } else {
-            sqlx::query("UPDATE dkg_session SET round_deadline = NULL, updated_at = now() WHERE attempt_id = $1")
-                .bind(Uuid::from(attempt))
-                .execute(tx)
-                .await
-                .map_err(ApiError::internal)?;
-            Ok(Step::Continue)
-        }
+        self.commit_round(
+            board,
+            &session,
+            window,
+            head,
+            snapshot_hash,
+            RoundAction::Close(Box::new(state)),
+        )
+        .await
     }
 
     fn expired(&self, window: RoundWindow) -> Result<bool, ApiError> {
         Ok(u64::try_from((self.clock)()).map_err(ApiError::internal)? > window.deadline)
     }
 
-    async fn wait_or_abort(
+    async fn wait_or_abort_round(
         &self,
-        tx: &mut PgConnection,
         board: &DbBoard,
         session: &Session,
         window: RoundWindow,
         head: B256,
+        snapshot_hash: Option<B256>,
     ) -> Result<Step, ApiError> {
         if self.expired(window)? {
-            session.abort(tx, board, head, None).await
+            self.commit_round(
+                board,
+                session,
+                window,
+                head,
+                snapshot_hash,
+                RoundAction::Abort(None),
+            )
+            .await
         } else {
             Ok(Step::Wait)
         }
+    }
+
+    /// Recheck signed round state and custody after all artifact I/O and backend work, then
+    /// hold the lifecycle permit only for the durable board/DB step ([KG-12], [DF-06], [SM-08]).
+    async fn commit_round(
+        &self,
+        board: &DbBoard,
+        session: &Session,
+        window: RoundWindow,
+        head: B256,
+        snapshot_hash: Option<B256>,
+        action: RoundAction,
+    ) -> Result<Step, ApiError> {
+        let attempt = session.binding.attempt;
+        let _turn = transitions::turn().await?;
+        let mut tx = self.db.begin().await.map_err(ApiError::internal)?;
+        let state: Option<String> = sqlx::query_scalar(
+            "SELECT state::text FROM election_attempt WHERE id = $1 FOR NO KEY UPDATE",
+        )
+        .bind(Uuid::from(attempt))
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(ApiError::internal)?;
+        if state.as_deref() != Some("starting") {
+            return Ok(Step::Wait);
+        }
+        let Some((RoundState::Open(current), log)) = board.dkg_history(&mut tx).await? else {
+            return Ok(Step::Continue);
+        };
+        if current != window || log.last().map(|entry| entry.entry_hash) != Some(head) {
+            return Ok(Step::Continue);
+        }
+        let custody = self
+            .secrets
+            .read_snapshot(&mut tx, &session.binding)
+            .await?;
+        if custody.as_ref().map(|bytes| keccak256(bytes.as_slice())) != snapshot_hash
+            || self
+                .secrets
+                .read_share(&mut tx, &session.binding)
+                .await?
+                .is_some()
+            || !board.lock_dkg_head(&mut tx, head).await?
+        {
+            return Ok(Step::Continue);
+        }
+        let closed = matches!(&action, RoundAction::Close(_));
+        let result = match action {
+            RoundAction::Save(state) => {
+                self.save(&mut tx, &session.binding, &state).await?;
+                Step::Continue
+            }
+            RoundAction::Post(entries) => {
+                for entry in entries {
+                    match board.post_core_dkg(&mut tx, entry).await {
+                        Ok(()) => {}
+                        Err(BoardError::OutsideWindow) if self.expired(window)? => break,
+                        Err(error) => return Err(error.into()),
+                    }
+                }
+                Step::Continue
+            }
+            RoundAction::Abort(evidence) => session.abort(&mut tx, board, head, evidence).await?,
+            RoundAction::Close(state) => {
+                self.save(&mut tx, &session.binding, &state).await?;
+                board
+                    .record_dkg_round(&mut tx, TransitionAction::CloseDkgRound, window.round)
+                    .await?;
+                if let Some(next) = state.current_round() {
+                    session.open(&mut tx, board, next).await?;
+                } else {
+                    sqlx::query("UPDATE dkg_session SET round_deadline = NULL, updated_at = now() WHERE attempt_id = $1")
+                        .bind(Uuid::from(attempt))
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(ApiError::internal)?;
+                }
+                Step::Continue
+            }
+        };
+        tx.commit().await.map_err(ApiError::internal)?;
+        if closed {
+            self.round_fetches.lock().await.remove(&attempt);
+        }
+        Ok(result)
     }
 
     async fn save(

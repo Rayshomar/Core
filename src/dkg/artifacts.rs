@@ -137,10 +137,19 @@ mod kubo {
         fn fetch(&self, reference: &BlobRef) -> BoxStream<'_, Result<Bytes, ApiError>> {
             let child = (|| -> Result<_, ApiError> {
                 let cid = cid(&reference.uri).ok_or_else(|| invalid("invalid Kubo cat CID"))?;
+                let mut encoded = String::with_capacity(cid.len());
+                for byte in cid.bytes() {
+                    if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+                        encoded.push(char::from(byte));
+                    } else {
+                        use std::fmt::Write;
+                        write!(&mut encoded, "%{byte:02X}").expect("writing to a String");
+                    }
+                }
                 // Download at most one byte more than the commitment to detect oversize.
                 let length = reference.size.saturating_add(1);
                 let mut child = self
-                    .command(&format!("/api/v0/cat?arg={cid}&length={length}"))
+                    .command(&format!("/api/v0/cat?arg={encoded}&length={length}"))
                     .spawn()
                     .map_err(ApiError::internal)?;
                 let stdout = child

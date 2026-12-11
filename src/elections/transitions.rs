@@ -16,7 +16,9 @@
 //!   reconciliation below.
 //! - **Connections:** a transition holds its transaction's connection while a [`DbBoard`] takes a
 //!   second one from the same pool. Transitions, reconciliation and DKG custody share at most
-//!   [`TRANSITIONS`] turns, half the pool. Work waiting for a turn holds no connection.
+//!   [`TRANSITIONS`] turns, half the pool. DKG finalization releases its turn before remote
+//!   artifact I/O, then reacquires it to check and commit the signed board state. Work waiting
+//!   for a turn holds no connection.
 //!   Other work blocked on a locked attempt (such as a registration racing a start) still
 //!   holds a connection while it waits.
 //! - **Reconciliation** before every transition and at start-up ([`Lifecycle::reconcile_at_startup`]):
@@ -24,7 +26,7 @@
 //!   `Closed` stopped, `Tallying` finishing, and the terminal phases), the attempt takes the
 //!   phase's state, with a `state_transition` row by actor `core` and reason `reconciled`. A board
 //!   before `initialize` says nothing, and the DB never moves back (P2: the board is the source
-//!   of truth).
+//!   of truth). At start-up this initializes missing boards; the scheduler resumes DKG later.
 //! - **Audit:** actor `interface` with the request's ID (the `x-request-id` of the request logs),
 //!   `scheduler` or `core`; `reason` is `requested` for a cancel and the failure reason for
 //!   `failed`, which `election_attempt.failure_reason` holds too (`dkg_aborted` for an abort).
@@ -306,6 +308,11 @@ pub trait DkgHook: Send + Sync + fmt::Debug {
     fn reconcile_starting(&self, _: AttemptId) -> BoxFuture<'_, Result<bool, ApiError>> {
         Box::pin(async { Ok(false) })
     }
+
+    /// Releases worker material after a terminal state is durably recorded ([DF-23], T4).
+    fn terminal(&self, _: AttemptId) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
 }
 
 /// The hook for a lifecycle without a configured coordinator.
@@ -423,8 +430,12 @@ impl Lifecycle {
         let (from, to, code) = edge.rule();
         if !from.contains(&state) {
             // A refused edge still commits terminal reconciliation and its secret cleanup.
-            if state != locked.state && state.is_terminal() {
-                tx.commit().await.map_err(ApiError::internal)?;
+            if state.is_terminal() {
+                if state != locked.state {
+                    tx.commit().await.map_err(ApiError::internal)?;
+                }
+                drop(turn);
+                self.dkg.terminal(attempt).await;
             }
             return Err(ApiError::Refused {
                 code,
@@ -457,6 +468,10 @@ impl Lifecycle {
         tx.commit().await.map_err(ApiError::internal)?;
         // `reconcile` takes its own turn.
         drop(turn);
+
+        if to.is_terminal() {
+            self.dkg.terminal(attempt).await;
+        }
 
         if let Edge::Start = edge {
             // `initialize`, then the DKG hook; resumed later if it fails (module docs).
@@ -492,6 +507,9 @@ impl Lifecycle {
         let initialized = self.resume(&mut tx, id, state, phase, &*board).await? != phase;
         tx.commit().await.map_err(ApiError::internal)?;
         drop(turn);
+        if state.is_terminal() {
+            self.dkg.terminal(attempt).await;
+        }
         if !resume_dkg {
             return Ok(state != locked.state || initialized);
         }

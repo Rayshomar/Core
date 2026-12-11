@@ -23,7 +23,7 @@ use zeroize::Zeroizing;
 use super::artifacts::{self, invalid};
 use super::rounds::{Session, Step};
 use super::{Coordinator, TFHE_VERSION};
-use crate::bulletin::{BoardError, BulletinBoard, DbBoard};
+use crate::bulletin::{BoardError, BulletinBoard, DbBoard, RoundState};
 use crate::elections::transitions::{self, Actor, AttemptState};
 use crate::error::ApiError;
 use crate::registry::freeze::blob;
@@ -39,6 +39,7 @@ struct PublicKey<'a> {
 
 pub(super) enum FinishError {
     Permanent(&'static str),
+    MissingCustody,
     Retry(ApiError),
 }
 
@@ -58,6 +59,7 @@ impl From<FinishError> for ApiError {
     fn from(error: FinishError) -> Self {
         match error {
             FinishError::Permanent(reason) => invalid(reason),
+            FinishError::MissingCustody => invalid("both the DKG snapshot and share are missing"),
             FinishError::Retry(error) => error,
         }
     }
@@ -69,7 +71,6 @@ impl Coordinator {
     /// before the board can open ([KG-13], [DF-05], [DF-06], [DF-23], [SM-06]).
     pub(super) async fn finish(
         &self,
-        tx: &mut PgConnection,
         board: &DbBoard,
         session: &Session,
         config: &ElectionConfig,
@@ -85,7 +86,21 @@ impl Coordinator {
                 .map_err(|_| FinishError::Permanent("invalid signed DKG publication history"))?;
         }
         let published = publication.keys.as_ref();
-        if let Some(share) = self.secrets.read_share(tx, binding).await? {
+        // Read custody in a short transaction. Artifact I/O and TFHE finalization may take
+        // minutes and must not hold the attempt lock or a lifecycle permit ([DF-06], [SM-08]).
+        let mut read_tx = self.db.begin().await.map_err(ApiError::internal)?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            .execute(&mut *read_tx)
+            .await
+            .map_err(ApiError::internal)?;
+        let share = self.secrets.read_share(&mut read_tx, binding).await?;
+        let snapshot = if share.is_none() {
+            self.secrets.read_snapshot(&mut read_tx, binding).await?
+        } else {
+            None
+        };
+        read_tx.commit().await.map_err(ApiError::internal)?;
+        if let Some(share) = share {
             let keys = published.ok_or(FinishError::Permanent(
                 "a durable DKG share requires published keys",
             ))?;
@@ -105,17 +120,39 @@ impl Coordinator {
             }
             let entries = key_entries(keys, session.storage_strategy, session.params.parties.len())
                 .map_err(FinishError::Permanent)?;
+            for key in &entries {
+                if key.reference.strategy == 3 {
+                    artifacts::fetch(&*self.artifacts, key.reference, key.limit).await?;
+                }
+            }
+            let _turn = transitions::turn().await?;
+            let mut tx = self.db.begin().await.map_err(ApiError::internal)?;
+            if !self
+                .lock_finish(&mut tx, board, binding.attempt, head)
+                .await?
+            {
+                return Ok(Step::Continue);
+            }
+            if self
+                .secrets
+                .read_share(&mut tx, binding)
+                .await?
+                .as_deref()
+                .map(Vec::as_slice)
+                != Some(share.as_slice())
+            {
+                return Ok(Step::Continue);
+            }
             #[cfg(feature = "insecure-dev")]
-            let restored = publication.restore_inline(tx, attempt, &entries).await?;
+            let restored = publication
+                .restore_inline(&mut tx, attempt, &entries)
+                .await?;
             #[cfg(not(feature = "insecure-dev"))]
             let restored = false;
             for key in &entries {
-                if key.reference.strategy == 3 || !restored {
-                    self.published_bytes(tx, attempt, key).await?;
+                if key.reference.strategy != 3 && !restored {
+                    self.published_bytes(&mut tx, attempt, key).await?;
                 }
-            }
-            if !board.lock_dkg_head(tx, head).await? {
-                return Ok(Step::Continue);
             }
             let updated = sqlx::query(
                 "UPDATE dkg_session SET status = 'completed', updated_at = now()
@@ -131,9 +168,9 @@ impl Coordinator {
                     invalid("the open session has no matching finalized transcript").into(),
                 );
             }
-            board.unlock_dkg(tx).await?;
+            board.unlock_dkg(&mut tx).await?;
             transitions::record(
-                tx,
+                &mut tx,
                 attempt,
                 AttemptState::Starting,
                 AttemptState::InProgress,
@@ -142,16 +179,11 @@ impl Coordinator {
                 None,
             )
             .await?;
+            tx.commit().await.map_err(ApiError::internal)?;
             return Ok(Step::Changed);
         }
 
-        let snapshot =
-            self.secrets
-                .read_snapshot(tx, binding)
-                .await?
-                .ok_or(FinishError::Permanent(
-                    "both the DKG snapshot and share are missing",
-                ))?;
+        let snapshot = snapshot.ok_or(FinishError::MissingCustody)?;
         let state: State = serde_json::from_slice(&snapshot)
             .map_err(|_| FinishError::Permanent("the finalized DKG snapshot is invalid"))?;
         if state.party() != binding.party
@@ -169,7 +201,23 @@ impl Coordinator {
             let keys = self
                 .prepare_publication(session, &finalized, fetched)
                 .await?;
-            if !board.lock_dkg_head(tx, head).await? {
+            let _turn = transitions::turn().await?;
+            let mut tx = self.db.begin().await.map_err(ApiError::internal)?;
+            if !self
+                .lock_finish(&mut tx, board, binding.attempt, head)
+                .await?
+            {
+                return Ok(Step::Continue);
+            }
+            if self.secrets.read_share(&mut tx, binding).await?.is_some()
+                || self
+                    .secrets
+                    .read_snapshot(&mut tx, binding)
+                    .await?
+                    .as_deref()
+                    .map(Vec::as_slice)
+                    != Some(snapshot.as_slice())
+            {
                 return Ok(Step::Continue);
             }
             for (key, bytes) in key_entries(
@@ -182,14 +230,15 @@ impl Coordinator {
             .zip(output_bytes(&finalized))
             {
                 mirror(
-                    tx,
+                    &mut tx,
                     attempt,
                     key,
                     (key.reference.strategy != 3).then_some(bytes),
                 )
                 .await?;
             }
-            board.publish_dkg_keys(tx, &keys).await?;
+            board.publish_dkg_keys(&mut tx, &keys).await?;
+            tx.commit().await.map_err(ApiError::internal)?;
             return Ok(Step::Continue);
         };
 
@@ -251,12 +300,28 @@ impl Coordinator {
                 artifacts::fetch(&*self.artifacts, key.reference, key.limit).await?;
             }
         }
-        if !board.lock_dkg_head(tx, head).await? {
+        let _turn = transitions::turn().await?;
+        let mut tx = self.db.begin().await.map_err(ApiError::internal)?;
+        if !self
+            .lock_finish(&mut tx, board, binding.attempt, head)
+            .await?
+        {
+            return Ok(Step::Continue);
+        }
+        if self.secrets.read_share(&mut tx, binding).await?.is_some()
+            || self
+                .secrets
+                .read_snapshot(&mut tx, binding)
+                .await?
+                .as_deref()
+                .map(Vec::as_slice)
+                != Some(snapshot.as_slice())
+        {
             return Ok(Step::Continue);
         }
         for (key, bytes) in entries.iter().zip(output_bytes(&finalized)) {
             mirror(
-                tx,
+                &mut tx,
                 attempt,
                 key,
                 (key.reference.strategy != 3).then_some(bytes),
@@ -279,8 +344,40 @@ impl Coordinator {
         let mut share = Zeroizing::new(keccak256(keys.abi_encode()).to_vec());
         share.extend_from_slice(passphrase.as_slice());
         share.extend_from_slice(&finalized.sealed_dsk.to_bytes());
-        self.secrets.save_final_share(tx, binding, &share).await?;
+        self.secrets
+            .save_final_share(&mut tx, binding, &share)
+            .await?;
+        tx.commit().await.map_err(ApiError::internal)?;
         Ok(Step::Continue)
+    }
+
+    async fn lock_finish(
+        &self,
+        tx: &mut PgConnection,
+        board: &DbBoard,
+        attempt: AttemptId,
+        head: B256,
+    ) -> Result<bool, FinishError> {
+        let state: Option<String> = sqlx::query_scalar(
+            "SELECT state::text FROM election_attempt WHERE id = $1 FOR NO KEY UPDATE",
+        )
+        .bind(Uuid::from(attempt))
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(ApiError::internal)?;
+        if state.as_deref() != Some("starting") {
+            return Ok(false);
+        }
+        let Some((RoundState::Closed(round), log)) = board.dkg_history(tx).await? else {
+            return Ok(false);
+        };
+        if round.checked_add(1) != Some(self.backend.rounds())
+            || log.last().map(|entry| entry.entry_hash) != Some(head)
+            || !board.lock_dkg_head(tx, head).await?
+        {
+            return Ok(false);
+        }
+        Ok(true)
     }
 
     async fn finalize(

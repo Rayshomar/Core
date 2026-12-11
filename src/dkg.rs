@@ -83,6 +83,10 @@ impl Coordinator {
         &self,
         attempt: AttemptId,
     ) -> Result<Arc<tfhe::ServerKey>, ApiError> {
+        if self.is_terminal(attempt).await? {
+            self.evaluation_keys.lock().await.remove(&attempt);
+            return Err(ApiError::Conflict("the attempt is terminal".into()));
+        }
         let slot = self
             .evaluation_keys
             .lock()
@@ -90,8 +94,25 @@ impl Coordinator {
             .entry(attempt)
             .or_default()
             .clone();
-        slot.get_or_try_init(|| self.read_evaluation_key(attempt))
+        let key = slot
+            .get_or_try_init(|| self.read_evaluation_key(attempt))
             .await
-            .cloned()
+            .cloned()?;
+        if self.is_terminal(attempt).await? {
+            self.evaluation_keys.lock().await.remove(&attempt);
+            return Err(ApiError::Conflict("the attempt is terminal".into()));
+        }
+        Ok(key)
+    }
+
+    async fn is_terminal(&self, attempt: AttemptId) -> Result<bool, ApiError> {
+        let terminal: Option<bool> = sqlx::query_scalar(
+            "SELECT state IN ('finished', 'cancelled', 'failed') FROM election_attempt WHERE id = $1",
+        )
+        .bind(uuid::Uuid::from(attempt))
+        .fetch_optional(&self.db)
+        .await
+        .map_err(ApiError::internal)?;
+        Ok(terminal.unwrap_or(true))
     }
 }
