@@ -1,0 +1,18 @@
+[profile.default]
+src = "src"
+test = "test"
+script = "script"
+out = "out"
+libs = ["vendor", "../../contracts/lib"]
+remappings = [
+  "@openzeppelin/contracts/=../../contracts/lib/openzeppelin-contracts/contracts/",
+  "forge-std/=../../contracts/lib/forge-std/src/"
+]
+solc_version = "0.8.37"
+optimizer = true
+via_ir = true
+evm_version = "osaka"
+fs_permissions = [{ access = "read-write", path = "./results" }]
+
+[fmt]
+line_length = 120

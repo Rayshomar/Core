@@ -1,0 +1,30 @@
+{
+  "case": "C3-precompile",
+  "index": 0,
+  "method": "eth_call",
+  "request": {
+    "method": "eth_call",
+    "params": [
+      {
+        "to": "0x0000000000000000000000000000000000000100",
+        "data": "0xbb5a52f42f9c9261ed4361f59422a1e30036e7c32b270c8807a419feca60502300000000000000000000000000000000000000000000000000000000000000050000000000000000000000000000000000000000000000000000000000000001a71af64de5126a4a4e02b7922d66ce9415ce88a4c9d25514d91082c8725ac9575d47723c8fbe580bb369fec9c2665d8e30a435b9932645482e7c9f11e872296b"
+      },
+      "latest"
+    ]
+  },
+  "bundlerResponse": {
+    "httpStatus": 200,
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": "0x0000000000000000000000000000000000000000000000000000000000000001"
+    }
+  },
+  "supportedEntryPoints": null,
+  "userOpReceipt": null,
+  "transactionReceipt": null,
+  "actualGasCost": null,
+  "actualGasUsed": null,
+  "l1DataFee": null,
+  "precompilePresent": true
+}
