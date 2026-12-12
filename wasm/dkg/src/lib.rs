@@ -13,10 +13,16 @@ pub mod hpke;
 mod message;
 mod round;
 
-pub use message::Message;
+pub use message::{BoardMessages, Message, board_payload_limit, check_board_payload};
 pub use round::{
-    Blame, State, dkg_blame, dkg_init, dkg_round, dkg_round_with_publisher, verify_round_zero,
+    Blame, State, dkg_blame, dkg_init, dkg_round, dkg_round_with_publisher, round_recipients,
+    verify_round_zero,
 };
+
+/// Backend ID recorded on development dealer boards.
+pub const INSECURE_DEV_BACKEND_ID: &str = "insecure-dev/v1";
+/// The round in which Core sends the development dealer's only post-approval messages.
+pub const INSECURE_DEV_DEALER_ROUND: u16 = 1;
 
 /// A round-zero approval contains exactly one X25519 public key ([KG-09]).
 pub const MAX_ROUND_ZERO_PAYLOAD_BYTES: usize = 32;
@@ -26,8 +32,7 @@ pub const MAX_DKG_APPROVAL_BYTES: usize = 16 * 1024 * 1024;
 /// The development backend applies this limit to partial proofs from the same credentials.
 pub const MAX_DKG_SIGNATURE_BYTES: usize = 64 * 1024;
 /// Maximum ABI board wrapper for a round-zero key and its signature ([DF-05]).
-pub const MAX_ROUND_ZERO_BOARD_BYTES: usize =
-    MAX_ROUND_ZERO_PAYLOAD_BYTES + MAX_DKG_SIGNATURE_BYTES + 192;
+pub const MAX_ROUND_ZERO_BOARD_BYTES: usize = board_payload_limit(MAX_ROUND_ZERO_PAYLOAD_BYTES);
 /// Conservative upper bound for backend messages other than round zero ([DF-05]).
 pub const MAX_BACKEND_PAYLOAD_BYTES: usize = 16 * 1024 * 1024;
 

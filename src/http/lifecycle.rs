@@ -65,7 +65,10 @@ async fn request(
         .ok_or_else(|| ApiError::ServiceUnavailable("no operator key is configured".into()))?;
     let attempt = transitions::current_attempt(&state.db, election.into()).await?;
     record_attempt_id(attempt);
-    let lifecycle = Lifecycle::no_chain(state.db.clone(), signer, core_instance_id(state)?);
+    let lifecycle = match &state.lifecycle {
+        Some(lifecycle) => lifecycle.clone(),
+        None => Lifecycle::no_chain(state.db.clone(), signer, core_instance_id(state)?),
+    };
     let actor = Actor::Interface { request_id };
     Ok(Json(lifecycle.run(attempt, edge, actor).await?))
 }
@@ -110,8 +113,9 @@ pub struct Proof {
 /// credential (409 `authorities_missing` with their number, never their IDs: [SM-25], BA-19) and
 /// *t* is at most *n*, the authorities plus Core-API (409 `threshold_above_parties`). The start
 /// freezes the participants: the eligibility tree and proofs ([EL-10]), the leaf list and *W*
-/// ([BT-10], 409 `tally_width_unrepresentable`), then initializes the board ([DF-15]). A refused
-/// start writes nothing.
+/// ([BT-10], 409 `tally_width_unrepresentable`), then initializes the board ([DF-15]).
+/// A saved configuration with *q* = 1 requires the development backend at start ([TD-02],
+/// 409 `dkg_backend_required`). A refused start writes nothing.
 #[utoipa::path(
     post,
     path = "/v1/elections/{election_id}/start",
@@ -123,7 +127,7 @@ pub struct Proof {
         (status = 400, description = "Invalid election ID", body = ErrorBody),
         (status = 401, description = "Missing or invalid token", body = ErrorBody),
         (status = 404, description = "No such election", body = ErrorBody),
-        (status = 409, description = "not_ready, authorities_missing, threshold_above_parties or tally_width_unrepresentable", body = ErrorBody),
+        (status = 409, description = "not_ready, authorities_missing, threshold_above_parties, tally_width_unrepresentable or dkg_backend_required", body = ErrorBody),
         (status = 503, description = "No operator key is configured", body = ErrorBody)
     )
 )]

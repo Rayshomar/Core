@@ -18,6 +18,8 @@ How to build and run Core-API. **Design:** [Design.md](Design.md). **Endpoint re
 | `BACKUP_RETENTION_DAYS` | yes | 0 to 30 ([ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)) |
 | `MAIN_API_TOKENS` | one of the two | Accepted Main API Bearer tokens, comma-separated `label:token` (rules: [Design.md §8](Design.md#8-keys-and-secrets), rustdoc of `auth::main_api`) |
 | `MAIN_API_TOKENS_FILE` | one of the two | File with one `label:token` per line; `kill -HUP <pid>` reloads it; a failed reload keeps the current tokens |
+| `DKG_BACKEND` | no | Set to `insecure-dev/v1` to run no-chain ceremonies in a native build with the `insecure-dev` feature |
+| `DKG_IPFS_RPC` | with DKG | HTTP(S) origin of a trusted Kubo RPC server, for example `http://127.0.0.1:5001` |
 | `SECRET_BACKEND` | yes | `dev` (keys in variables or files, development only) until Vault/KMS adapters exist |
 | `OPERATOR_KEY_REF` | no (default: none) | `env:<VAR>` or `file:<path>` of the operator key (`0x` and 64 lowercase hex digits) |
 | `KEK_REF` | no (default: none) | `env:<VAR>` or `file:<path>` of the KEK of Core's share; same format |
@@ -26,6 +28,16 @@ How to build and run Core-API. **Design:** [Design.md](Design.md). **Endpoint re
 | `LOG_FORMAT` | no | `json` (default) or `pretty` |
 
 All variables are checked at start-up and every problem is reported together; no value is echoed. The configured secrets are loaded once at start-up (an invalid one stops it) and `/v1/ready` checks each. Logs carry a request ID (the `x-request-id` response header) and the matched route, never the URI, query string, headers or client IP. The full configuration, built and planned, is in [Design.md §10](Design.md#10-configuration).
+
+### Local DKG
+
+Build with `cargo run --features insecure-dev` and set both DKG variables, `OPERATOR_KEY_REF` and `KEK_REF`. Install `curl` and use a Kubo RPC endpoint on a trusted network. Core uses `add` for uploads and `cat` for bounded downloads. HTTP and scheduled starts use the same coordinator and record `insecure-dev/v1` in the signed configuration. This backend is for development and tests only.
+
+The native integration test runs two authorities in process. Run it with the PostgreSQL test environment.
+
+```sh
+cargo test -p rayshomar-core --features insecure-dev --test scheduler native_ceremony_requires_a_durable_share_and_checked_public_outputs
+```
 
 ## Build, run, test
 ```bash

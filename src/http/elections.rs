@@ -11,7 +11,8 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::AppState;
-use crate::elections::guards::{GuardContext, INSECURE_DEV, NO_CHAIN_LOWER_BOUND_SECS};
+use crate::elections::guards::{GuardContext, NO_CHAIN_LOWER_BOUND_SECS};
+use crate::elections::transitions::Lifecycle;
 use crate::elections::{self, Created, Election, ElectionBody};
 use crate::error::{ApiError, ApiJson, ApiPath, ErrorBody};
 
@@ -66,7 +67,10 @@ fn guard_context(state: &AppState) -> Result<GuardContext, ApiError> {
         .ok_or_else(|| ApiError::ServiceUnavailable("no operator key is configured".into()))?;
     Ok(GuardContext {
         operator: signer.address(),
-        allow_single_attestation: INSECURE_DEV,
+        allow_single_attestation: state
+            .lifecycle
+            .as_ref()
+            .is_some_and(Lifecycle::allows_single_attestation),
         lower_bound_secs: NO_CHAIN_LOWER_BOUND_SECS,
     })
 }
@@ -81,7 +85,7 @@ fn guard_context(state: &AppState) -> Result<GuardContext, ApiError> {
 ///
 /// Guards ([SM-01], [TD-02], [SM-19], [TD-03], [SM-16], [SM-38]), each a 422 `validation_failed`
 /// naming the field: `threshold` at least 2; `attestations_required` at least 2 (1 only with the
-/// `insecure-dev` backend); `verifier_set` at least `attestations_required` distinct, non-zero
+/// explicitly selected `insecure-dev` backend); `verifier_set` at least `attestations_required` distinct, non-zero
 /// addresses, none of them Core-API's operator address in any letter case; each of the five
 /// durations above 10 seconds for `none` (**Proposed**). Without an operator key the request is a
 /// 503.

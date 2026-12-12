@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use alloy_sol_types::{SolType, sol_data};
 use protocol::board::{BROADCAST, DkgMessage, verify_party_digest};
 use protocol::encoding::{B256, DkgApproval, dkg_message_hash};
@@ -6,6 +8,31 @@ use serde::{Deserialize, Serialize};
 use crate::{Backend, Error, MAX_DKG_APPROVAL_BYTES, MAX_DKG_SIGNATURE_BYTES, Params, hpke};
 
 type BoardPayload = (sol_data::Bytes, sol_data::Bytes);
+
+/// Maximum encoded board payload for the round's inner message and credential signature.
+pub const fn board_payload_limit(message_limit: usize) -> usize {
+    message_limit.saturating_add(MAX_DKG_SIGNATURE_BYTES + 192)
+}
+
+/// Validates the lengths of the inline ABI fields before admitting the board message ([DF-05]).
+pub fn check_board_payload(bytes: &[u8], message_limit: usize) -> Result<(), Error> {
+    decode_board_payload(bytes, message_limit).map(|_| ())
+}
+
+pub(crate) fn decode_board_payload(
+    bytes: &[u8],
+    limit: usize,
+) -> Result<(Vec<u8>, Vec<u8>), Error> {
+    if bytes.len() > board_payload_limit(limit) {
+        return Err(Error::TooLarge);
+    }
+    let (payload, signature) =
+        BoardPayload::abi_decode_params_validate(bytes).map_err(|_| Error::InvalidPayload)?;
+    if payload.len() > limit || signature.len() > MAX_DKG_SIGNATURE_BYTES {
+        return Err(Error::TooLarge);
+    }
+    Ok((payload.into(), signature.into()))
+}
 
 fn approval_fields(params: &Params) -> DkgApproval<'_> {
     DkgApproval {
@@ -96,34 +123,37 @@ impl Message {
         entry: &DkgMessage,
         bytes: &[u8],
     ) -> Result<Self, Error> {
-        let payload_limit = backend.payload_limit(entry.round, entry.to, params);
-        if bytes.len() > payload_limit.saturating_add(MAX_DKG_SIGNATURE_BYTES + 192) {
-            return Err(Error::TooLarge);
-        }
         let from = params
             .parties
             .iter()
             .position(|party| party.leaf == entry.leaf)
             .and_then(|index| u16::try_from(index + 1).ok())
             .ok_or(Error::UnexpectedMessage)?;
+        Self::decode_board(backend, params, entry, bytes, from)
+    }
+
+    fn decode_board(
+        backend: &dyn Backend,
+        params: &Params,
+        entry: &DkgMessage,
+        bytes: &[u8],
+        from: u16,
+    ) -> Result<Self, Error> {
+        let limit = backend.payload_limit(entry.round, entry.to, params);
+        if bytes.len() > board_payload_limit(limit) {
+            return Err(Error::TooLarge);
+        }
         if !entry.data.matches(bytes) {
             return Err(Error::InvalidPayload);
         }
-        let (payload, signature) =
-            BoardPayload::abi_decode_params_validate(bytes).map_err(|_| Error::InvalidPayload)?;
-        if payload.len() > payload_limit {
-            return Err(Error::TooLarge);
-        }
-        if signature.len() > MAX_DKG_SIGNATURE_BYTES {
-            return Err(Error::TooLarge);
-        }
+        let (payload, signature) = decode_board_payload(bytes, limit)?;
         Ok(Self {
             session_id: entry.sessionId,
             round: entry.round,
             from,
             to: entry.to,
-            payload: payload.into(),
-            signature: signature.into(),
+            payload,
+            signature,
         })
     }
 
@@ -140,6 +170,63 @@ impl Message {
             return Err(Error::InvalidSignature);
         }
         Ok(())
+    }
+}
+
+/// Verifies a round's board payloads with one party index and one bounded approval commitment
+/// ([KG-08], [KG-10], [DF-05]).
+pub struct BoardMessages<'a> {
+    params: &'a Params,
+    parties: BTreeMap<B256, u16>,
+    round: u16,
+    commitment: B256,
+}
+
+impl<'a> BoardMessages<'a> {
+    /// Prepares the signed configuration for checking messages of `round`.
+    pub fn new(params: &'a Params, round: u16) -> Result<Self, Error> {
+        let commitment = if round == 0 {
+            bounded_approval(params)?.commitment()
+        } else {
+            B256::ZERO
+        };
+        let mut parties = BTreeMap::new();
+        for (index, party) in params.parties.iter().enumerate() {
+            let index = u16::try_from(index + 1).map_err(|_| Error::InvalidParameters)?;
+            if parties.insert(party.leaf, index).is_some() {
+                return Err(Error::InvalidParameters);
+            }
+        }
+        Ok(Self {
+            params,
+            parties,
+            round,
+            commitment,
+        })
+    }
+
+    /// Checks the board commitment, slot and ceremony signature before returning the message.
+    pub fn verify(
+        &self,
+        backend: &dyn Backend,
+        entry: &DkgMessage,
+        bytes: &[u8],
+    ) -> Result<Message, Error> {
+        if entry.round != self.round || entry.sessionId != self.params.session_id {
+            return Err(Error::UnexpectedMessage);
+        }
+        let from = *self
+            .parties
+            .get(&entry.leaf)
+            .ok_or(Error::UnexpectedMessage)?;
+        let message = Message::decode_board(backend, self.params, entry, bytes, from)?;
+        if self.round == 0 {
+            message.round_zero_key()?;
+        }
+        message.verify_signature(self.params, || {
+            message.signing_hash_with_commitment(self.commitment)
+        })?;
+        Ok(message)
     }
 }
 

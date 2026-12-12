@@ -1,6 +1,6 @@
 # Core DB — Design
 
-> **Status:** ✅ Implemented (2026-10-31): every table of §4 is built as a migration, Core's DSK share in its own schema `core_secret` (§4.10). Writing, wrapping and destroying the share are Core-API's (`keys` module, not built yet). The legacy prototype schema was removed (§7). · **Scope:** Core-API's PostgreSQL schema, the life cycle of its rows, retention and migrations · **Last updated:** 2026-10-31
+> **Status:** ✅ Implemented: every table of §4 is built as a migration, including the backup-excluded DKG restart state and share (§§4.9–4.10). The legacy prototype schema was removed (§7). · **Scope:** Core-API's PostgreSQL schema, the life cycle of its rows, retention and migrations · **Last updated:** 2026-12-09
 >
 > Read [docs/overview.md](../docs/overview.md) first. Once migrations exist they become the reference: every table and column carries a SQL `COMMENT ON` matching this document, and this document is updated in the same merge request as the migration.
 
@@ -10,7 +10,7 @@
 
 - **No PII** ([P1](../docs/overview.md#10-design-principles)). The only identifiers of people are opaque external IDs from the Interface; no column may hold names, emails, phone numbers or national IDs.
 - **Chain first** ([P2](../docs/overview.md#10-design-principles)). Tables fall into two classes:
-  - **Core-owned:** state that exists only in Core, such as configuration before deployment, registrations, API keys, Core's key share, the outbox and job state. It must be backed up, except Core's DSK share, which never enters a backup ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)).
+  - **Core-owned:** state that exists only in Core, such as configuration before deployment, registrations, API keys, Core's key share, the outbox and job state. Logical backups exclude Core's DSK share and DKG restart state ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share)).
   - **Mirror:** copies of on-chain data (contracts, ballots, DKG messages, tally, partials, results) that the indexer can **rebuild from the chain**. In no-chain mode, `board_entry` is the bulletin board itself and is Core-owned.
   - **Proposed for no-chain mode.** `DbBoard` projects ballot and verification entries into the `ballot` mirror in the append transaction. These rows can be rebuilt by replaying `board_entry` in sequence (§4.8).
 - **Secrets are encrypted or hashed.** Core's DSK share is envelope-encrypted; API keys are stored as hashes.
@@ -44,6 +44,7 @@ erDiagram
     election_attempt ||--o{ ballot : receives
     election_attempt ||--o| dkg_session : "keys via"
     dkg_session ||--o{ dkg_message : exchanges
+    election_attempt ||--o| dkg_snapshot : "Core's restart state (core_secret)"
     election_attempt ||--o{ key_material : holds
     election_attempt ||--o| dsk_share : "Core's share (core_secret)"
     election_attempt ||--o| tally : "sums into"
@@ -274,10 +275,11 @@ DKG sessions and their transcript ([key generation](../docs/protocols/key-genera
 | `session_id` | bytea(32) | no | On-chain session ID |
 | `backend` | text | no | DKG backend ID |
 | `round` | integer | no | Current round |
-| `round_deadline` | timestamptz | yes | |
+| `round_deadline` | timestamptz | yes | Signed opening time plus the frozen round duration for no-chain attempts. Cleared after the last round closes or when the attempt terminates. |
 | `status` | dkg_status | no | |
 | `transcript_hash` | bytea(32) | yes | Final transcript hash |
-| `blame` | jsonb | yes | Misbehaving parties, if aborted |
+| `backend_data` | bytea | yes | Public backend data for partial verification and combination, mirrored from the signed DKG transcript |
+| `blame` | jsonb | yes | Authenticated evidence, if available at abort. No-chain equivocation records the party, leaf and both signed entry hashes. |
 | `created_at`, `updated_at` | timestamptz | no | |
 
 | `dkg_message` column | Type | Null | Meaning |
@@ -293,6 +295,10 @@ DKG sessions and their transcript ([key generation](../docs/protocols/key-genera
 | `created_at` | timestamptz | no | |
 
 Unique: `(session_id, round, from_party, to_party)`. **Life cycle:** Starting only.
+
+For managed no-chain attempts, the signed configuration and round transitions are authoritative. The coordinator projects the session and its current round in the same transaction as the signed opening, and the board mirrors each admitted message with its signed timestamp. A coordinator abort records blame and the failed attempt alongside the signed board entry. Direct terminal transitions and board-phase reconciliation mark open sessions aborted and clear their deadlines. Completed sessions retain their status. [Coordinator](../src/dkg/rounds.rs) · [No-chain round records](../docs/protocols/data-formats.md#6-no-chain-board-entries)
+
+**Core's DKG restart state** ✅. [The migration](migrations/20261209000001_core_dkg_snapshot.up.sql) defines one `core_secret.dkg_snapshot` row per attempt, with a KEK-wrapped snapshot, its Keccak-256 hash and the KEK's public ID. Custody updates it during Starting and deletes it in the transaction that first saves the share or records a terminal state. The snapshot can recover the share, so logical backups exclude it. [Custody](../src/dkg/custody.rs)
 
 ### 4.10 `key_material` (mirror) and `core_secret.dsk_share` (Core-owned)
 `key_material` references the public keys. Core's own encrypted share is a row of `core_secret.dsk_share`, in a schema of its own ([ADR-0066](../docs/adr/0066-cryptographic-building-blocks.md) point 4).
@@ -311,6 +317,7 @@ Unique: `(session_id, round, from_party, to_party)`. **Life cycle:** Starting on
 | `created_at` | timestamptz | no | |
 
 Unique: `(attempt_id, kind, party_index)`, a NULL `party_index` counting as one value: one EK, EvK and CRS per attempt, one VK per party.
+For inline development ceremonies, Core can rebuild the EK, CRS and VK rows from the signed dealer broadcast after checking them against the signed publication ([KG-13], [DF-05]).
 
 `core_secret.dsk_share`:
 
@@ -325,10 +332,10 @@ Unique: `(attempt_id, kind, party_index)`, a NULL `party_index` counting as one 
 | `created_at` | timestamptz | no | |
 
 **Life cycle:**
-- Both are written at the end of the DKG (Starting).
-- Core's DSK share is never included in DB backups ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share), [SM-07](../docs/security-model.md#3-security-properties)). Schema `core_secret` holds only the share, and no object outside it depends on it, so a logical backup that excludes the schema dumps and restores; [db/README.md §5](README.md#5-backups) documents the backup configuration.
-- The share's `data` is set to NULL and `destroyed_at` is set when the attempt reaches Finished, Cancelled or Failed.
-- Cached public objects (`data` for EK/EvK/CRS) may be purged at any time and re-fetched by `ref`.
+- In Starting, Core records the signed key references, mirrors inline key bytes and writes the authenticated share. The share commit also mirrors the transcript hash and public backend data. The next step checks availability and opens the board, completing the session in the same commit as the lifecycle audit.
+- Schema `core_secret` holds the share and DKG restart state. No object outside the schema depends on them, so logical backups can exclude the schema ([BA-07](../docs/adr/Base_Architecture.md#ba-07-core-api-key-share), [SM-07](../docs/security-model.md#3-security-properties)). [DB backup and restore instructions](README.md#5-backups)
+- In the transaction that records Finished, Cancelled or Failed, the share's `data` is set to NULL, `destroyed_at` is set and any remaining snapshot is deleted. A retry preserves the original tombstone.
+- Inline keys have checked bytes in `data`. Off-chain keys can be fetched by the signed reference, including the EvK under every strategy. The signed round log remains available to replay the public transcript.
 
 ### 4.11 `tally`, `partial_decryption`, `result` (mirror)
 
@@ -505,12 +512,12 @@ Verifier attestations of the cipher tally and of the result ([BA-22](../docs/adr
 | State | Created | Updated | Deleted / destroyed |
 |---|---|---|---|
 | Ready | organization, deployer, election, election_attempt, participant, registration_token | participant credentials, election config | participants removed by the Interface; credentials cleared on a reset |
-| Starting | eligibility, contract, attempt_contract, dkg_session, dkg_message, key_material, core_secret.dsk_share, chain_tx | election_attempt (root, BBSC, pins, versions, statistics, excluded authorities) | — |
+| Starting | eligibility, contract, attempt_contract, dkg_session, dkg_message, key_material, core_secret.dkg_snapshot, core_secret.dsk_share, chain_tx | election_attempt (root, BBSC, pins, versions, statistics, excluded authorities), core_secret.dkg_snapshot | DKG snapshot deleted when the share is durable |
 | InProgress | ballot, api_key, chain_tx | ballot status | — |
 | Stopped | chain_tx | ballot status | — |
 | Finishing | tally, tally_attestation (tally and result), partial_decryption, result, chain_tx | partial status | — |
-| Finished | — | election_attempt (archive) | Core's DSK share destroyed; API keys revoked; cached payloads purgeable; identity mapping erased after the retention period |
-| Cancelled / Failed | — | election_attempt (archive, if a BBSC was deployed) | Core's DSK share destroyed; API keys revoked; never-published (`staged` / `failed`) ballots deleted |
+| Finished | — | election_attempt (archive) | Core's DSK share destroyed and any DKG snapshot deleted; API keys revoked; cached payloads purgeable; identity mapping erased after the retention period |
+| Cancelled / Failed | — | election_attempt (archive, if a BBSC was deployed) | Core's DSK share destroyed and any DKG snapshot deleted; API keys revoked; never-published (`staged` / `failed`) ballots deleted |
 
 Every transition also appends to `state_transition`.
 
@@ -518,7 +525,7 @@ Every transition also appends to `state_transition`.
 - Public data (everything mirrored from chain) MAY be purged and re-indexed at any time.
 - Core-owned audit data (`state_transition`, `chain_tx`, `board_entry`) is kept.
 - The `external_id ↔ credential` mapping in `participant` is erased after the election's `mapping_retention_days` ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle), [security model T13](../docs/security-model.md#4-threats-and-mitigations)).
-- **Backups:** Core's DSK share is never backed up: it lives in schema `core_secret`, which logical backups exclude (§4.10); physical backups, WAL archives, snapshots and replicas copy it ([db/README.md §5](README.md#5-backups)). Backups are kept for at most the backup retention period *B*, at most 30 days ([ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)), so the mapping is fully gone `mapping_retention_days` + *B* after Finished ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)).
+- **Backups.** Logical backups exclude `core_secret`, which holds Core's DSK share and restart state (§§4.9–4.10). Physical backups, WAL archives, snapshots and replicas copy the whole schema ([db/README.md §5](README.md#5-backups)). Backups are kept for at most the backup retention period *B*, at most 30 days ([ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)), so the mapping is fully gone `mapping_retention_days` + *B* after Finished ([BA-19](../docs/adr/Base_Architecture.md#ba-19-credential-life-cycle)).
 
 ## 6. Migrations
 - Migrations live in `db/migrations/` and are managed with **sqlx** (`sqlx migrate add -r <name>` creates reversible up/down files; `sqlx migrate run` applies them). Core-API MAY also run them at startup with `sqlx::migrate!`.

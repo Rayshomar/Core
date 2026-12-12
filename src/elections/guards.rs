@@ -9,8 +9,8 @@
 //! - The operator address is that of Core-API's operator key (`OPERATOR_KEY_REF`). Without an
 //!   operator key, `POST /v1/elections` and `PATCH /v1/elections/{election_id}` are a 503, since
 //!   [TD-03] cannot be checked.
-//! - *q* = 1 is accepted only when the `insecure-dev` key backend is built ([`INSECURE_DEV`],
-//!   ADR-0066); the handlers pass it as [`GuardContext::allow_single_attestation`].
+//! - *q* = 1 requires the explicitly selected `insecure-dev` key backend (ADR-0066).
+//!   The handlers pass that selection as [`GuardContext::allow_single_attestation`].
 //! - The verifier set holds at most [`MAX_VERIFIERS`] entries; [`Config::resolve`] refuses a longer
 //!   one before it reads any entry.
 //! - Each duration must **exceed** the target's lower bound: [`NO_CHAIN_LOWER_BOUND_SECS`] for
@@ -42,7 +42,7 @@ pub const NO_CHAIN_LOWER_BOUND_SECS: u32 = 10;
 pub struct GuardContext {
     /// Core-API's operator address, which never is a verifier ([TD-03], [SM-16]).
     pub operator: Address,
-    /// Whether *q* = 1 is accepted: [`INSECURE_DEV`] in the handlers ([TD-02], [SM-19]).
+    /// Whether the development backend is selected for *q* = 1 ([TD-02], [SM-19]).
     pub allow_single_attestation: bool,
     /// The target's lower bound of every duration, in seconds ([SM-38]).
     pub lower_bound_secs: u32,
@@ -78,7 +78,7 @@ impl Violation {
             Self::Threshold => ("threshold".into(), "must be at least 2"),
             Self::AttestationsRequired => (
                 "attestations_required".into(),
-                if INSECURE_DEV {
+                if ctx.allow_single_attestation {
                     "must be at least 1"
                 } else {
                     "must be at least 2 (1 only with the insecure-dev backend)"

@@ -43,7 +43,7 @@ Security requirements on any backend:
 
 ## 3. Module interface
 
-> **Status:** 🚧 [The crate](../../wasm/dkg/src/lib.rs) implements initialization, round advancement, backend-owned restart state, a shared finalization result and blame for conflicting signed messages, with [finalization](../../wasm/dkg/src/insecure_dev.rs) for `insecure-dev/v1`. Core-API coordination is #40 and the key-holder agent is #44.
+> **Status:** 🚧 [The crate](../../wasm/dkg/src/lib.rs) implements initialization, round advancement, backend-owned restart state, a shared finalization result and blame for conflicting signed messages, with [finalization](../../wasm/dkg/src/insecure_dev.rs) for `insecure-dev/v1`. Core-API runs its own party, advances authenticated rounds and finalizes published outputs on the no-chain board. The key-holder agent is #44.
 
 Authorities run the [DKG crate](../../wasm/Design.md) natively in their **key-holder agent** (`rayshomar-cli`), never in a page served by the Interface ([BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent)). The agent and Core-API's key service expose the same round-based interface:
 
@@ -60,7 +60,7 @@ Each backend supplies its round count, destination and size limit for each messa
 
 ## 4. Message transport
 
-> **Status:** 🚧 [KG-08], [KG-09] and [KG-19] have crate coverage for signed approvals, session and route checks, and encrypted dealer shares. Board I/O is #40 and #44. The authority's review of the parameters in [KG-08] is #44.
+> **Status:** 🚧 [KG-08], [KG-09] and [KG-19] have crate coverage for signed approvals, session and route checks, and encrypted dealer shares. Core checks the signed no-chain history, the committed size and hash of inline or fetched payloads, and ceremony signatures in every expected slot ([KG-10], [DF-05], [DF-06]). The key-holder agent (#44) and EVM transport (#52) are pending, including the authority’s review in [KG-08].
 
 ```mermaid
 sequenceDiagram
@@ -96,22 +96,24 @@ sequenceDiagram
 
 ## 5. Coordination and failure
 
-> **Status:** 🚧 [The DKG crate](../../wasm/dkg/src/lib.rs) checks the published EK, EvK and CRS hashes independently ([KG-13]). Board coordination is #40.
+> **Status:** 🚧 [The DKG crate](../../wasm/dkg/src/lib.rs) checks the published EK, EvK and CRS hashes independently ([KG-13]). Core opens and closes signed no-chain rounds using the board clock and frozen duration, and aborts attempts with incomplete rounds after the deadline ([KG-12]). It records authenticated equivocation when the evidence is available. The no-chain coordinator publishes the transcript and key references, compares them to its local outputs, and unlocks after checking availability and committing its share. Board coordination on EVM (#52) is pending.
 
 - Core-API opens the session, sets a deadline per round (`dkg_round_secs`, longer than the chain's forced-inclusion delay; [BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust), [BA-16](../adr/Base_Architecture.md#ba-16-deadline-schedule)), and closes a round when every expected message is present or the deadline passes.
 - If a round cannot complete (missing or invalid messages beyond what the backend tolerates, or an authority that does not approve the session parameters), Core-API aborts the session and calls `abort(reason)` on the BBSC. The attempt becomes `Failed` with the blame output recorded, and the election may open a new attempt ([BA-15](../adr/Base_Architecture.md#ba-15-election-attempts-and-transitions), [overview §8.3](../overview.md#83-starting)). Each attempt has exactly one DKG session.
+- Core gives round artifact I/O a shared work budget. It runs transfers concurrently within a bounded batch, commits successful Core posts, and reuses authenticated off-chain slots in later ticks of the same signed round. At startup Core reconciles board phases and initializes missing boards. The scheduler resumes Starting ceremonies independently of other election deadlines.
+- A signed transcript or key commitment that disagrees with Core's finalized outputs, incompatible key parameters, or loss of both recovery secrets aborts the ceremony and destroys any remaining DKG secrets. A temporary storage outage keeps the attempt in Starting so Core can check the same publication again.
 - **[KG-12]** Every authority MUST take part in every round before its deadline. The design accepts that a dropout fails the attempt. The agent runs all rounds on its own once the authority has approved round 0; a fully unattended mode is deferred after v1 ([ADR-0068](../adr/0068-v1-scope-archive-and-retention.md)), and the production backend is not required to tolerate dropouts ([BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations)).
 - **[KG-13]** Before using the outputs, every party MUST check that the published EK, EvK and CRS hashes match what its own `dkg_finalize` produced.
 
 ## 6. Storing DSK shares
 
-> **Status:** 🚧 DKG finalization returns a passphrase-sealed share in the [shared envelope](data-formats.md#7-encryption-to-a-party-and-sealed-secrets). Core's KEK store is #40, the CLI keystore is #43 and share backups are #63.
+> **Status:** 🚧 DKG finalization returns a passphrase-sealed share in the [shared envelope](data-formats.md#7-encryption-to-a-party-and-sealed-secrets). [Core's custody boundary](../../src/dkg/custody.rs) stores a finalized local share and restart state for no-chain attempts and the lifecycle shreds them at termination. The no-chain coordinator commits restart state before posting Core’s signed messages and persists its finalized share before unlocking. The CLI keystore and authority share backups follow.
 
 - **Authorities:**
   - The agent keeps $\mathrm{DSK}_k$ sealed in its own encrypted keystore ([BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent)). It is unlocked with a passphrase; the operating system's keychain comes later, and a hardware key stays **Proposed** ([ADR-0066](../adr/0066-cryptographic-building-blocks.md)).
   - The module also offers a **passphrase-encrypted backup export**, stored offline by the authority and deleted when the attempt ends ([BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent)).
   - **[KG-20]** A share backup MUST use the sealed-secret envelope ([DF-09] in [data formats §7](data-formats.md#7-encryption-to-a-party-and-sealed-secrets)) with `session_id`, the party index and `backend_id` as associated data ([ADR-0066](../adr/0066-cryptographic-building-blocks.md)).
-- **Core-API:** $\mathrm{DSK}_k$ is envelope-encrypted with a key-encryption key held in a pluggable secret backend outside the DB ([BA-07](../adr/Base_Architecture.md#ba-07-core-api-key-share)). It lives in a separate DB schema that backup jobs exclude, so it is never included in DB backups ([ADR-0066](../adr/0066-cryptographic-building-blocks.md)), and it is destroyed when the attempt reaches `Finished`, `Cancelled` or `Failed` ([BA-07](../adr/Base_Architecture.md#ba-07-core-api-key-share)).
+- **Core-API** envelope-encrypts its local share with a key-encryption key held in a pluggable secret backend outside the DB. The wrap binds the share to the attempt, session, Core's party index and backend. Any local restart state that could recover the share is wrapped in the same backup-excluded schema and deleted when the share is durably stored. When Core records `Finished`, `Cancelled` or `Failed`, it destroys the share and removes any remaining restart state. [BA-07](../adr/Base_Architecture.md#ba-07-core-api-key-share) · [ADR-0066](../adr/0066-cryptographic-building-blocks.md) · [Backup and restore instructions](../../db/README.md#5-backups)
 
 ## 7. Backends
 
@@ -119,7 +121,7 @@ sequenceDiagram
 |---|---|---|
 | `zama-threshold` | Zama's open-sourced threshold key generation and decryption for TFHE (part of its Threshold KMS), including CRS generation. Runs as server nodes; for fewer than about 18 parties it tolerates fewer than *n*/3 corrupt parties | Candidate for production; license for commercial use to be verified |
 | Own implementation | Built from the literature (e.g. IACR ePrint 2025/699) | Candidate for production |
-| `insecure-dev/v1` | Core-API deals an ordinary key and Shamir-splits the key that unlocks it (below). For local development and tests **only**. | 🚧 Native [key generation](../../wasm/dkg/src/insecure_dev.rs), [tally decryption](threshold-decryption.md#11-development-proof) and the [release gate](../../scripts/release-features.sh) are implemented ([KG-14]). Core and CLI integration are tracked in #40, #42, #44 and #45. |
+| `insecure-dev/v1` | Core-API deals an ordinary key and Shamir-splits the key that unlocks it (below). For local development and tests **only**. | 🚧 Native [key generation](../../wasm/dkg/src/insecure_dev.rs), [tally decryption](threshold-decryption.md#11-development-proof) and the [release gate](../../scripts/release-features.sh) are implemented ([KG-14]). Core-API runs the native coordinator on explicit development opt-in. The tally and CLI integrations are tracked in #42, #44 and #45. |
 
 **How `insecure-dev` works** ([ADR-0066](../adr/0066-cryptographic-building-blocks.md)). Core-API is the dealer. It generates an ordinary TFHE key and CRS, encrypts the client key under a random key *K* and publishes the encrypted client key with the public outputs. It Shamir-splits *K* (*t* of *n*) and sends each party its share, HPKE-encrypted ([KG-19]). A party's "partial" is its share of *K* with its signature; `combine` rebuilds *K* from *t* partials and decrypts. Recovering *K* from the shares requires *t* partials. Combining exposes the whole key, which the dealer knows from the start. The backend therefore deliberately breaks P3 and KG-01–KG-05, and it is acceptable only because it is never released. With it, and only with it, *q* = 1 is allowed ([TD-02]).
 

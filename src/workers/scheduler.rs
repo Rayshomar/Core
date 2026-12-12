@@ -14,6 +14,8 @@
 //!   is written, a warning gives their number (never their external IDs) each time it changes, and
 //!   the election read reports it as `missing_authorities`. Another refusal of the start
 //!   (`threshold_above_parties`, `tally_width_unrepresentable`) is logged the same way.
+//! - **Starting:** reconcile and resume the managed DKG against the signed round deadline
+//!   ([KG-12]).
 //! - **End time:** an attempt in `in_progress` after `end_at` is closed (board `close`).
 //! - **Stopped:** a ballot is pending while its status is `on_chain` (on the board, no final
 //!   status yet, `db/Design.md` §4.8). With none, the attempt moves to `finishing` and the
@@ -41,6 +43,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use futures_util::{StreamExt, stream};
 use protocol::ids::AttemptId;
 use sqlx::PgPool;
 use tokio::sync::watch;
@@ -98,6 +101,9 @@ struct Due {
     result_window_secs: i32,
 }
 
+// Leave capacity for normal lifecycle work and board admissions while ceremonies wait for I/O.
+const STARTING_CONCURRENCY: usize = 2;
+
 impl Scheduler {
     /// The scheduler over `db`, running transitions on `lifecycle`, with time from `clock` and
     /// `tally` called on entering `finishing`.
@@ -113,7 +119,16 @@ impl Scheduler {
 
     /// Ticks every `every` until `shutdown` turns true or its sender is dropped; a tick in
     /// progress finishes first.
-    pub async fn run(self, every: Duration, mut shutdown: watch::Receiver<bool>) {
+    pub async fn run(self, every: Duration, shutdown: watch::Receiver<bool>) {
+        tokio::join!(
+            self.run_pass(every, shutdown.clone(), false),
+            self.run_pass(every, shutdown.clone(), true),
+            self.run_dkg_deadlines(every, shutdown),
+        );
+        tracing::info!("scheduler stopped");
+    }
+
+    async fn run_pass(&self, every: Duration, mut shutdown: watch::Receiver<bool>, starting: bool) {
         let mut interval = tokio::time::interval(every);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
@@ -126,16 +141,72 @@ impl Scheduler {
                     continue;
                 }
             }
-            if let Err(e) = self.tick().await {
+            if let Err(e) = self.tick_pass(starting).await {
                 tracing::warn!(error = %e, "scheduler tick failed");
             }
         }
-        tracing::info!("scheduler stopped");
+    }
+
+    async fn run_dkg_deadlines(&self, every: Duration, mut shutdown: watch::Receiver<bool>) {
+        let mut interval = tokio::time::interval(every);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                _ = interval.tick() => {}
+                changed = shutdown.changed() => {
+                    if changed.is_err() || *shutdown.borrow() { break; }
+                    continue;
+                }
+            }
+            if let Err(error) = self.tick_dkg_deadlines().await {
+                tracing::warn!(%error, "scheduler DKG deadline check failed");
+            }
+        }
     }
 
     /// One pass over every current attempt that is not in a terminal state (module docs); returns
     /// how many transitions it applied.
     pub async fn tick(&self) -> Result<usize, ApiError> {
+        let (deadlines, starting, dkg) = tokio::join!(
+            self.tick_pass(false),
+            self.tick_pass(true),
+            self.tick_dkg_deadlines()
+        );
+        Ok(deadlines? + starting? + dkg?)
+    }
+
+    async fn tick_dkg_deadlines(&self) -> Result<usize, ApiError> {
+        let candidates: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT a.id FROM election e
+             JOIN election_attempt a ON a.id = e.current_attempt_id
+             JOIN dkg_session d ON d.attempt_id = a.id
+             WHERE a.state = 'starting' AND d.status = 'open'
+               AND d.round_deadline < to_timestamp($1::bigint) ORDER BY a.id",
+        )
+        .bind((self.clock)())
+        .fetch_all(&self.db)
+        .await
+        .map_err(ApiError::internal)?;
+        let mut checks = stream::iter(candidates)
+            .map(|id| async move {
+                let attempt = AttemptId::try_from(id).map_err(ApiError::internal)?;
+                self.lifecycle.expire_dkg_round(attempt).await
+            })
+            .buffer_unordered(8);
+        let mut changed = 0;
+        while let Some(result) = checks.next().await {
+            match result {
+                Ok(applied) => changed += usize::from(applied),
+                Err(error) => tracing::warn!(%error, "could not check a DKG round deadline"),
+            }
+        }
+        Ok(changed)
+    }
+
+    async fn tick_pass(&self, starting: bool) -> Result<usize, ApiError> {
+        if !starting {
+            self.lifecycle.retire_terminal_cache().await?;
+        }
         let now = (self.clock)();
         let due: Vec<Due> = sqlx::query_as(
             "SELECT a.id, a.state::text AS state,
@@ -147,16 +218,43 @@ impl Scheduler {
                     e.threshold, e.attestations_required, e.min_counted, e.verification_window_secs,
                     e.attestation_window_secs, e.decryption_window_secs, e.result_window_secs
              FROM election e JOIN election_attempt a ON a.id = e.current_attempt_id
-             WHERE a.state IN ('ready', 'in_progress', 'stopped', 'finishing') ORDER BY a.id",
+             WHERE a.state IN ('ready', 'starting', 'in_progress', 'stopped', 'finishing')
+               AND (a.state IN ('ready', 'starting')) = $1 ORDER BY a.id",
         )
+        .bind(starting)
         .fetch_all(&self.db)
         .await
         .map_err(ApiError::internal)?;
 
+        if starting {
+            let mut applied = 0;
+            let mut reconciled = stream::iter(due)
+                .map(|d| async move {
+                    if d.state == "ready" {
+                        // Starting initializes the board and can immediately enter DKG.
+                        // Run it on this pass so a first-round wait cannot hold up voting deadlines.
+                        return if now >= d.start_at {
+                            self.apply(d.id, Edge::Start).await
+                        } else {
+                            Ok(false)
+                        };
+                    }
+                    let id = AttemptId::try_from(d.id).map_err(ApiError::internal)?;
+                    self.lifecycle.reconcile(id).await
+                })
+                .buffer_unordered(STARTING_CONCURRENCY);
+            while let Some(result) = reconciled.next().await {
+                match result {
+                    Ok(changed) => applied += usize::from(changed),
+                    Err(error) => tracing::warn!(%error, "could not reconcile a starting attempt"),
+                }
+            }
+            return Ok(applied);
+        }
+
         let mut applied = 0;
         for d in due {
             let edge = match d.state.as_str() {
-                "ready" => (now >= d.start_at).then_some(Edge::Start),
                 "in_progress" => (now > d.end_at).then_some(Edge::Close),
                 "stopped" => self.stopped(&d, now).await?,
                 "finishing" => self.finishing(&d, now).await?.map(fail),

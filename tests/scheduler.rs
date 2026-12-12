@@ -8,6 +8,7 @@
 
 mod board_suite;
 mod common;
+mod dkg_suite;
 
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};

@@ -33,6 +33,8 @@
 //! - A partial decryption entry (kind 7) is [`PartialDecryption`], a result entry (kind 8)
 //!   [`ElectionResult`] (not `Result`, which would shadow the prelude's in this module).
 
+use std::collections::BTreeMap;
+
 use alloy_primitives::{Address, B256, Bytes, U256, keccak256};
 use alloy_sol_types::SolValue;
 
@@ -119,8 +121,15 @@ mod sol_types {
             /// Reason of an abort, a cancel or a failure; empty otherwise.
             string reason;
             /// Action data: `abi.encode(PublishedKeys)`, `abi.encode(BlobRef blame)`,
-            /// `abi.encode(PartialVerification)` or empty.
+            /// `abi.encode(PartialVerification)`, `abi.encode(DkgRound)` or empty.
             bytes data;
+        }
+
+        /// Identifies a round in a signed open or close record ([KG-12]).
+        #[derive(Debug, PartialEq, Eq)]
+        struct DkgRound {
+            bytes32 sessionId;
+            uint16 round;
         }
 
         /// Payload of a ballot entry (kind 2).
@@ -232,7 +241,7 @@ mod sol_types {
     }
 }
 pub use sol_types::{
-    Attestation, Ballot, BallotVerification, CipherTally, Configuration, DkgMessage,
+    Attestation, Ballot, BallotVerification, CipherTally, Configuration, DkgMessage, DkgRound,
     ElectionResult, Eligibility, PartialDecryption, PartialVerification, PublishedKeys, Transition,
 };
 
@@ -259,6 +268,10 @@ pub enum TransitionAction {
     Fail = 7,
     /// `postPartialVerification`: Core's finding on a partial, informational; the phase stays.
     PartialVerification = 8,
+    /// Opens a DKG round. Its signed timestamp starts the frozen round duration ([KG-12]).
+    OpenDkgRound = 9,
+    /// Closes a DKG round after every expected slot is authenticated ([KG-10], [KG-12]).
+    CloseDkgRound = 10,
 }
 
 impl TryFrom<u8> for TransitionAction {
@@ -274,6 +287,8 @@ impl TryFrom<u8> for TransitionAction {
             6 => Self::Abort,
             7 => Self::Fail,
             8 => Self::PartialVerification,
+            9 => Self::OpenDkgRound,
+            10 => Self::CloseDkgRound,
             _ => return Err(crate::Error::UnknownCode(code)),
         })
     }
@@ -475,12 +490,11 @@ pub fn verify_attestation(verifier: Address, payload: &[u8], signature: &[u8]) -
     recover(keccak256(payload), signature) == Some(verifier)
 }
 
-fn has_party_signature(parties: &[Party], leaf: B256, entry: &BoardEntry) -> bool {
+fn has_party_signature(parties: &BTreeMap<B256, Party>, leaf: B256, entry: &BoardEntry) -> bool {
     match (&entry.submitter_signature, leaf.is_zero()) {
         (None, own) => own,
         (Some(sig), false) => parties
-            .iter()
-            .find(|p| p.leaf == leaf)
+            .get(&leaf)
             .is_some_and(|p| verify_submitter(p, &entry.payload, sig)),
         (Some(_), true) => false,
     }
@@ -489,6 +503,14 @@ fn has_party_signature(parties: &[Party], leaf: B256, entry: &BoardEntry) -> boo
 /// The configuration's strategy for objects that remain inline on a board (BA-11).
 pub fn inline_strategy(storage_strategy: u8) -> u8 {
     if storage_strategy == 2 { 2 } else { 1 }
+}
+
+impl DkgMessage {
+    /// Checks the board placement and inline commitment ([DF-05], [DF-06]).
+    /// Off-chain bytes also need to be checked after fetching.
+    pub fn has_valid_data(&self, strategy: u8) -> bool {
+        self.data.strategy == strategy && self.data.matches_board_payload(&self.payload)
+    }
 }
 
 impl CipherTally {
@@ -574,29 +596,61 @@ pub fn verify_log_for_board(
 fn verify_log_inner(
     entries: &[BoardEntry],
     operator: Address,
-    mut board_id: Option<Address>,
+    board_id: Option<Address>,
 ) -> Result<(), LogError> {
-    let Some(first) = entries.first() else {
-        return Err(LogError::NoConfiguration);
-    };
-    if first.kind != u8::from(BoardEntryKind::Configuration) {
+    if entries.is_empty() {
         return Err(LogError::NoConfiguration);
     }
-    let mut prev = B256::ZERO;
-    let mut parties: Vec<Party> = Vec::new();
-    let mut verifiers = Vec::new();
-    let mut root = B256::ZERO;
-    let mut storage_strategy = 0;
-    let mut expected_session = board_id.map(|id| session_id(U256::ZERO, id));
-    for (i, e) in entries.iter().enumerate() {
-        let seq = i as u64;
-        if e.seq != seq || e.prev_hash != prev {
+    let mut verifier = BoardLogVerifier::new(operator, board_id);
+    for entry in entries {
+        verifier.verify_entry(entry)?;
+    }
+    Ok(())
+}
+
+/// Incremental signature and chain verification for board log readers ([DF-13], [DF-14]).
+/// Entries must be supplied in order, starting with the configuration.
+pub struct BoardLogVerifier {
+    operator: Address,
+    board_id: Option<Address>,
+    seq: u64,
+    prev: B256,
+    parties: BTreeMap<B256, Party>,
+    verifiers: Vec<Address>,
+    root: B256,
+    storage_strategy: u8,
+    expected_session: Option<B256>,
+}
+
+impl BoardLogVerifier {
+    /// Starts a verifier, optionally binding domains to an independently known board ID.
+    pub fn new(operator: Address, board_id: Option<Address>) -> Self {
+        Self {
+            operator,
+            board_id,
+            seq: 0,
+            prev: B256::ZERO,
+            parties: BTreeMap::new(),
+            verifiers: Vec::new(),
+            root: B256::ZERO,
+            storage_strategy: 0,
+            expected_session: board_id.map(|id| session_id(U256::ZERO, id)),
+        }
+    }
+
+    /// Verifies the next entry. Discard the verifier after any error.
+    pub fn verify_entry(&mut self, e: &BoardEntry) -> Result<(), LogError> {
+        let seq = self.seq;
+        if seq == 0 && e.kind != u8::from(BoardEntryKind::Configuration) {
+            return Err(LogError::NoConfiguration);
+        }
+        if e.seq != seq || e.prev_hash != self.prev {
             return Err(LogError::Chain { seq });
         }
         if e.entry_hash != board_entry_hash(e.seq, e.prev_hash, e.kind, &e.payload, e.timestamp) {
             return Err(LogError::EntryHash { seq });
         }
-        if recover(eth_signed_message_hash(e.entry_hash), &e.signature) != Some(operator) {
+        if recover(eth_signed_message_hash(e.entry_hash), &e.signature) != Some(self.operator) {
             return Err(LogError::OperatorSignature { seq });
         }
         let payload = LogError::Payload { seq };
@@ -604,27 +658,29 @@ fn verify_log_inner(
         match BoardEntryKind::try_from(e.kind) {
             Ok(BoardEntryKind::Configuration) if seq == 0 => {
                 let configuration = Configuration::abi_decode(&e.payload).map_err(|_| payload)?;
-                root = configuration.eligibility.root;
-                storage_strategy = configuration.config.storageStrategy;
-                parties = configuration.parties;
-                verifiers = configuration.config.verifierPolicy.verifiers;
+                self.root = configuration.eligibility.root;
+                self.storage_strategy = configuration.config.storageStrategy;
+                for party in configuration.parties {
+                    self.parties.entry(party.leaf).or_insert(party);
+                }
+                self.verifiers = configuration.config.verifierPolicy.verifiers;
                 if e.submitter_signature.is_some() {
                     return Err(submitter);
                 }
             }
             Ok(BoardEntryKind::Ballot) => {
                 let ballot = Ballot::abi_decode_validate(&e.payload).map_err(|_| payload)?;
-                if board_id.is_none() {
+                if self.board_id.is_none() {
                     let session = session_id(U256::ZERO, ballot.boardId);
-                    if *expected_session.get_or_insert(session) != session {
+                    if *self.expected_session.get_or_insert(session) != session {
                         return Err(payload);
                     }
                 }
-                if ballot.boardId != *board_id.get_or_insert(ballot.boardId)
+                if ballot.boardId != *self.board_id.get_or_insert(ballot.boardId)
                     || ballot.leaf.is_zero()
-                    || parties.iter().any(|party| party.leaf == ballot.leaf)
-                    || !ballot.has_valid_proof(root)
-                    || ballot.data.strategy != inline_strategy(storage_strategy)
+                    || self.parties.contains_key(&ballot.leaf)
+                    || !ballot.has_valid_proof(self.root)
+                    || ballot.data.strategy != inline_strategy(self.storage_strategy)
                     || ballot.payloadHash != ballot.data.hash
                     || !ballot.data.matches_board_payload(&ballot.payload)
                 {
@@ -652,10 +708,10 @@ fn verify_log_inner(
             }
             Ok(BoardEntryKind::DkgMessage) => {
                 let m = DkgMessage::abi_decode(&e.payload).map_err(|_| payload)?;
-                if m.sessionId != *expected_session.get_or_insert(m.sessionId) {
+                if m.sessionId != *self.expected_session.get_or_insert(m.sessionId) {
                     return Err(payload);
                 }
-                if !has_party_signature(&parties, m.leaf, e) {
+                if !has_party_signature(&self.parties, m.leaf, e) {
                     return Err(submitter);
                 }
             }
@@ -663,8 +719,8 @@ fn verify_log_inner(
                 let (tally, checked_count) =
                     CipherTally::decode_logged(&e.payload).map_err(|_| payload)?;
                 if checked_count.is_none()
-                    || tally.cipherTally.strategy != storage_strategy
-                    || tally.countedList.strategy != inline_strategy(storage_strategy)
+                    || tally.cipherTally.strategy != self.storage_strategy
+                    || tally.countedList.strategy != inline_strategy(self.storage_strategy)
                 {
                     return Err(payload);
                 }
@@ -675,12 +731,12 @@ fn verify_log_inner(
             Ok(BoardEntryKind::TallyAttestation) => {
                 let a = Attestation::abi_decode_validate(&e.payload).map_err(|_| payload)?;
                 if AttestationSubject::try_from(a.subject).is_err()
-                    || a.sessionId != *expected_session.get_or_insert(a.sessionId)
+                    || a.sessionId != *self.expected_session.get_or_insert(a.sessionId)
                 {
                     return Err(payload);
                 }
-                if a.verifier == operator
-                    || !verifiers.contains(&a.verifier)
+                if a.verifier == self.operator
+                    || !self.verifiers.contains(&a.verifier)
                     || !e
                         .submitter_signature
                         .as_ref()
@@ -691,13 +747,13 @@ fn verify_log_inner(
             }
             Ok(BoardEntryKind::PartialDecryption) => {
                 let p = PartialDecryption::abi_decode_validate(&e.payload).map_err(|_| payload)?;
-                if p.sessionId != *expected_session.get_or_insert(p.sessionId)
-                    || p.data.strategy != storage_strategy
+                if p.sessionId != *self.expected_session.get_or_insert(p.sessionId)
+                    || p.data.strategy != self.storage_strategy
                     || !p.has_valid_data()
                 {
                     return Err(payload);
                 }
-                if !has_party_signature(&parties, p.leaf, e) {
+                if !has_party_signature(&self.parties, p.leaf, e) {
                     return Err(submitter);
                 }
             }
@@ -716,15 +772,27 @@ fn verify_log_inner(
                 if t.action == u8::from(TransitionAction::PartialVerification) {
                     PartialVerification::abi_decode_validate(&t.data).map_err(|_| payload)?;
                 }
+                if matches!(
+                    TransitionAction::try_from(t.action),
+                    Ok(TransitionAction::OpenDkgRound | TransitionAction::CloseDkgRound)
+                ) {
+                    let round = DkgRound::abi_decode_validate(&t.data).map_err(|_| payload)?;
+                    if !t.reason.is_empty()
+                        || round.sessionId != *self.expected_session.get_or_insert(round.sessionId)
+                    {
+                        return Err(payload);
+                    }
+                }
                 if e.submitter_signature.is_some() {
                     return Err(submitter);
                 }
             }
             _ => return Err(payload),
         }
-        prev = e.entry_hash;
+        self.prev = e.entry_hash;
+        self.seq += 1;
+        Ok(())
     }
-    Ok(())
 }
 
 #[cfg(test)]

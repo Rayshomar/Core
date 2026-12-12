@@ -7,6 +7,8 @@ pub mod auth;
 pub mod bulletin;
 pub mod clock;
 pub mod config;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod dkg;
 pub mod elections;
 pub mod error;
 pub mod http;
@@ -38,6 +40,12 @@ pub async fn run(
     secret_config: SecretConfig,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let secrets = Secrets::load(secret_config.backend(), secret_config).await?;
+    if config.dkg_ipfs_rpc.is_some() && (secrets.operator_signer.is_none() || secrets.kek.is_none())
+    {
+        return Err(
+            std::io::Error::other("DKG_BACKEND requires OPERATOR_KEY_REF and KEK_REF").into(),
+        );
+    }
     tracing::info!("secrets loaded");
     #[cfg(unix)]
     reload_on_sighup(main_api.clone())?;
@@ -57,16 +65,37 @@ pub async fn run(
     // `starting` before their `initialize`.
     let (stop_scheduler, stopped) = watch::channel(false);
     let mut scheduler = None;
+    let mut http_lifecycle = None;
     if let Some(signer) = &secrets.operator_signer {
         let core_instance_id = config.core_instance_id.parse()?;
         let clock = system_clock();
-        let lifecycle = elections::transitions::Lifecycle::no_chain_with_clock(
+        use elections::transitions::{DkgHook, Lifecycle, NoDkg};
+
+        let dkg: Arc<dyn DkgHook> = Arc::new(NoDkg);
+        #[cfg(feature = "insecure-dev")]
+        let dkg: Arc<dyn DkgHook> =
+            if let (Some(endpoint), Some(kek)) = (&config.dkg_ipfs_rpc, &secrets.kek) {
+                tracing::warn!("explicitly enabled insecure-dev DKG for no-chain attempts");
+                Arc::new(dkg::Coordinator::new(
+                    db.clone(),
+                    signer.clone(),
+                    clock.clone(),
+                    dkg::Custody::new(db.clone(), kek.clone()),
+                    Arc::new(::dkg::insecure_dev::InsecureDev),
+                    Arc::new(dkg::Ipfs::new(endpoint.clone())),
+                ))
+            } else {
+                dkg
+            };
+        let lifecycle = Lifecycle::no_chain_with_dkg(
             db.clone(),
             signer.clone(),
             core_instance_id,
             clock.clone(),
+            dkg,
         );
-        let reconciled = lifecycle.reconcile_all().await?;
+        http_lifecycle = Some(lifecycle.clone());
+        let reconciled = lifecycle.reconcile_at_startup().await?;
         tracing::info!(reconciled, "attempts reconciled with their boards");
         let worker = Scheduler::new(db.clone(), lifecycle, clock, Arc::new(NoTally));
         let every = Duration::from_secs(config.scheduler_tick_secs);
@@ -78,8 +107,11 @@ pub async fn run(
 
     let listener = TcpListener::bind(config.bind_addr).await?;
     tracing::info!(addr = %listener.local_addr()?, "listening");
-    let app =
-        http::router(AppState::new(db.clone(), Arc::new(config), main_api).with_secrets(secrets));
+    let mut state = AppState::new(db.clone(), Arc::new(config), main_api).with_secrets(secrets);
+    if let Some(lifecycle) = http_lifecycle {
+        state = state.with_lifecycle(lifecycle);
+    }
+    let app = http::router(state);
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await?;

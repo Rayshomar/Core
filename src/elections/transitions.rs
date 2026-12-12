@@ -15,16 +15,18 @@
 //!   commit fails after the board operation, the board is ahead of the DB until the
 //!   reconciliation below.
 //! - **Connections:** a transition holds its transaction's connection while a [`DbBoard`] takes a
-//!   second one from the same pool, so at most [`TRANSITIONS`] transitions (and
-//!   reconciliations) of the process run at once, half the pool: transitions alone never exhaust
-//!   it, and a transition waiting for its turn holds no connection. Other work blocked on a locked
-//!   attempt (a registration racing a start) still holds a connection while it waits.
-//! - **Reconciliation** before every transition and at start-up ([`Lifecycle::reconcile_all`]):
+//!   second one from the same pool. Transitions, reconciliation and DKG custody share at most
+//!   [`TRANSITIONS`] turns, half the pool. DKG finalization releases its turn before remote
+//!   artifact I/O, then reacquires it to check and commit the signed board state. Work waiting
+//!   for a turn holds no connection.
+//!   Other work blocked on a locked attempt (such as a registration racing a start) still
+//!   holds a connection while it waits.
+//! - **Reconciliation** before every transition and at start-up ([`Lifecycle::reconcile_at_startup`]):
 //!   when the board's phase is past the attempt's state (`Locked` starting, `Open` in_progress,
 //!   `Closed` stopped, `Tallying` finishing, and the terminal phases), the attempt takes the
 //!   phase's state, with a `state_transition` row by actor `core` and reason `reconciled`. A board
 //!   before `initialize` says nothing, and the DB never moves back (P2: the board is the source
-//!   of truth).
+//!   of truth). At start-up this initializes missing boards; the scheduler resumes DKG later.
 //! - **Audit:** actor `interface` with the request's ID (the `x-request-id` of the request logs),
 //!   `scheduler` or `core`; `reason` is `requested` for a cancel and the failure reason for
 //!   `failed`, which `election_attempt.failure_reason` holds too (`dkg_aborted` for an abort).
@@ -38,13 +40,12 @@
 //!   list and *W*), so a refused freeze writes nothing. The board's `initialize` comes after the
 //!   commit, under the attempt's lock again, with the configuration read back from the frozen
 //!   attempt ([`crate::elections::configuration`], [DF-15]); then the start calls the
-//!   [`DkgHook`], which does nothing until #40, so the attempt waits in `starting`. Not inside the
-//!   start's transaction: a board initialized for a commit that then failed would hold a tree the
-//!   DB never froze.
+//!   configured [`DkgHook`] to open the ceremony. The start commits the freeze first so a board
+//!   only records a durable tree. With no coordinator the attempt waits in `starting`.
 //! - **Resumed `initialize`:** an attempt in `starting` whose board is still uninitialized (the
 //!   start's `initialize` failed, or Core-API stopped in between) is initialized from the DB at
-//!   start-up ([`Lifecycle::reconcile_all`], which then calls the [`DkgHook`]) and by the next
-//!   transition that leaves `starting`, before its own board operation. The start answers its new
+//!   start-up and by the next transition that leaves `starting`, before its own board operation.
+//!   The scheduler resumes DKG independently after start-up ([KG-12]). The start answers its new
 //!   state even when its `initialize` failed; the failure is logged.
 
 use std::fmt;
@@ -61,20 +62,22 @@ use uuid::Uuid;
 
 use crate::bulletin::{BoardResult, BulletinBoard, DbBoard, Phase};
 use crate::clock::{Clock, system_clock};
+use crate::dkg::Custody;
 use crate::elections::configuration;
+use crate::elections::guards::INSECURE_DEV;
 use crate::error::ApiError;
 use crate::registry::freeze::freeze;
 use crate::secrets::{BoxFuture, OperatorSigner};
 use crate::storage::MAX_CONNECTIONS;
 
-/// How many transitions and reconciliations of the process run at once (module docs): each
-/// takes up to two pool connections.
+/// How many lifecycle and custody transactions of the process run at once. Each takes up to
+/// two pool connections.
 pub const TRANSITIONS: usize = MAX_CONNECTIONS as usize / 2;
 
 static RUNNING: Semaphore = Semaphore::const_new(TRANSITIONS);
 
-/// A turn to run a transition, taken before its transaction's connection.
-async fn turn() -> Result<SemaphorePermit<'static>, ApiError> {
+/// A turn to lock an attempt, taken before acquiring a pool connection.
+pub(crate) async fn turn() -> Result<SemaphorePermit<'static>, ApiError> {
     RUNNING.acquire().await.map_err(ApiError::internal)
 }
 
@@ -126,11 +129,15 @@ impl AttemptState {
         }
     }
 
-    fn parse(s: &str) -> Result<Self, ApiError> {
+    pub(crate) fn parse(s: &str) -> Result<Self, ApiError> {
         Self::ALL
             .into_iter()
             .find(|state| state.as_str() == s)
             .ok_or_else(|| ApiError::internal(std::io::Error::other("unknown attempt state")))
+    }
+
+    pub(crate) fn is_terminal(self) -> bool {
+        matches!(self, Self::Finished | Self::Cancelled | Self::Failed)
     }
 
     /// The position in the life cycle; the terminal states share the last one.
@@ -146,7 +153,7 @@ impl AttemptState {
     }
 
     /// The state a board phase stands for (`contracts/Design.md` §2.2); none before `initialize`.
-    fn of_phase(phase: Phase) -> Option<Self> {
+    pub(crate) fn of_phase(phase: Phase) -> Option<Self> {
         match phase {
             Phase::Uninitialized => None,
             Phase::Locked => Some(Self::Starting),
@@ -176,7 +183,8 @@ pub enum Edge {
     /// `ready`, `starting` or `in_progress → cancelled` (BA-15 point 4); board `cancel` once the
     /// board is initialized.
     Cancel,
-    /// `starting → in_progress` once the keys are published (board `unlock`).
+    /// `starting → in_progress` for boards without a managed DKG. Managed attempts use their
+    /// coordinator to check public outputs and custody before committing unlock.
     Unlock,
     /// `starting → failed` when the DKG cannot complete: board `abort` with reason `dkg_aborted`
     /// and the blame output.
@@ -285,14 +293,40 @@ pub struct Transitioned {
     pub state: AttemptState,
 }
 
-/// What the start calls once the Starting step has initialized the board: the DKG (#40).
+/// Starts and resumes a ceremony on the initialized board.
 pub trait DkgHook: Send + Sync + fmt::Debug {
+    /// The selected backend ID to freeze before creating the signed configuration.
+    fn backend_id(&self) -> Option<&str> {
+        None
+    }
+
     /// The attempt is in `starting` and its board initialized; called again for an attempt whose
     /// `initialize` was resumed.
     fn started(&self, attempt: AttemptId) -> BoxFuture<'_, ()>;
+
+    /// Resumes an initialized Starting attempt. Returns whether the ceremony changed its phase.
+    fn reconcile_starting(&self, _: AttemptId) -> BoxFuture<'_, Result<bool, ApiError>> {
+        Box::pin(async { Ok(false) })
+    }
+
+    /// Releases worker material after a terminal state is durably recorded ([DF-23], T4).
+    fn terminal(&self, _: AttemptId) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+
+    /// Retires cached worker material for terminal attempts whose post-commit callback was
+    /// interrupted before it ran ([DF-23]).
+    fn retire_terminal(&self) -> BoxFuture<'_, Result<(), ApiError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    /// Checks an overdue signed DKG round without waiting on artifact workers ([KG-12]).
+    fn expire_round(&self, _: AttemptId) -> BoxFuture<'_, Result<bool, ApiError>> {
+        Box::pin(async { Ok(false) })
+    }
 }
 
-/// The [`DkgHook`] until #40: does nothing, so the attempt waits in `starting`.
+/// The hook for a lifecycle without a configured coordinator.
 #[derive(Debug)]
 pub struct NoDkg;
 
@@ -323,6 +357,8 @@ struct Locked {
     attempt_no: i32,
     election: Uuid,
     threshold: i16,
+    attestations_required: i16,
+    managed_dkg: bool,
 }
 
 impl Lifecycle {
@@ -357,6 +393,17 @@ impl Lifecycle {
         core_instance_id: B256,
         clock: Clock,
     ) -> Self {
+        Self::no_chain_with_dkg(db, signer, core_instance_id, clock, Arc::new(NoDkg))
+    }
+
+    /// The no-chain engine with a shared coordinator for the HTTP and scheduler entry points.
+    pub fn no_chain_with_dkg(
+        db: PgPool,
+        signer: Arc<dyn OperatorSigner>,
+        core_instance_id: B256,
+        clock: Clock,
+        dkg: Arc<dyn DkgHook>,
+    ) -> Self {
         let pool = db.clone();
         let operator = signer.address();
         let boards: Boards = Arc::new(move |attempt| {
@@ -367,7 +414,12 @@ impl Lifecycle {
                 clock.clone(),
             ))
         });
-        Self::new(db, boards, Arc::new(NoDkg), operator, core_instance_id)
+        Self::new(db, boards, dkg, operator, core_instance_id)
+    }
+
+    /// The one-verifier exception requires the selected development backend ([TD-02], [SM-19]).
+    pub fn allows_single_attestation(&self) -> bool {
+        INSECURE_DEV && self.dkg.backend_id() == Some(dkg::INSECURE_DEV_BACKEND_ID)
     }
 
     /// Runs `edge` on `attempt` for `actor` (module docs): 404 for no such attempt, a 409 with
@@ -388,15 +440,38 @@ impl Lifecycle {
 
         let (from, to, code) = edge.rule();
         if !from.contains(&state) {
+            // A refused edge still commits terminal reconciliation and its secret cleanup.
+            if state.is_terminal() {
+                if state != locked.state {
+                    tx.commit().await.map_err(ApiError::internal)?;
+                }
+                drop(turn);
+                self.dkg.terminal(attempt).await;
+            }
             return Err(ApiError::Refused {
                 code,
                 message: format!("the attempt is in {state}"),
             });
         }
+        if matches!(edge, Edge::Unlock) && locked.managed_dkg {
+            return Err(ApiError::Conflict(
+                "the managed DKG coordinator unlocks this attempt".into(),
+            ));
+        }
         let phase = self.resume(&mut tx, id, state, phase, &*board).await?;
         if let Edge::Start = edge {
+            if locked.attestations_required == 1 && !self.allows_single_attestation() {
+                return Err(ApiError::Refused {
+                    code: "dkg_backend_required",
+                    message: "one required attestation requires the insecure-dev DKG backend"
+                        .into(),
+                });
+            }
             start_guard(&mut tx, locked.election, locked.threshold).await?;
             freeze(&mut tx, id).await?;
+            if let Some(backend) = self.dkg.backend_id() {
+                configuration::freeze_dkg(&mut tx, id, backend).await?;
+            }
         }
         edge.on_board(&*board, phase).await?;
         let failure = edge.reason().filter(|_| to == AttemptState::Failed);
@@ -404,6 +479,10 @@ impl Lifecycle {
         tx.commit().await.map_err(ApiError::internal)?;
         // `reconcile` takes its own turn.
         drop(turn);
+
+        if to.is_terminal() {
+            self.dkg.terminal(attempt).await;
+        }
 
         if let Edge::Start = edge {
             // `initialize`, then the DKG hook; resumed later if it fails (module docs).
@@ -421,6 +500,24 @@ impl Lifecycle {
     /// in `starting` that is still uninitialized, then calls the [`DkgHook`] (module docs);
     /// returns whether it changed the attempt or its board.
     pub async fn reconcile(&self, attempt: AttemptId) -> Result<bool, ApiError> {
+        self.reconcile_attempt(attempt, true).await
+    }
+
+    /// A short periodic cleanup independent of Starting ceremony work ([DF-23]).
+    pub async fn retire_terminal_cache(&self) -> Result<(), ApiError> {
+        self.dkg.retire_terminal().await
+    }
+
+    /// Checks a candidate round deadline on the signed board independently of DKG I/O.
+    pub async fn expire_dkg_round(&self, attempt: AttemptId) -> Result<bool, ApiError> {
+        self.dkg.expire_round(attempt).await
+    }
+
+    async fn reconcile_attempt(
+        &self,
+        attempt: AttemptId,
+        resume_dkg: bool,
+    ) -> Result<bool, ApiError> {
         let id = Uuid::from(attempt);
         let turn = turn().await?;
         let mut tx = self.db.begin().await.map_err(ApiError::internal)?;
@@ -431,8 +528,22 @@ impl Lifecycle {
         let initialized = self.resume(&mut tx, id, state, phase, &*board).await? != phase;
         tx.commit().await.map_err(ApiError::internal)?;
         drop(turn);
+        if state.is_terminal() {
+            self.dkg.terminal(attempt).await;
+        }
+        if !resume_dkg {
+            return Ok(state != locked.state || initialized);
+        }
         if initialized {
             self.dkg.started(attempt).await;
+        } else if state == AttemptState::Starting && phase == Phase::Locked {
+            return match self.dkg.reconcile_starting(attempt).await {
+                Ok(changed) => Ok(changed || state != locked.state),
+                Err(error) => {
+                    tracing::warn!(%attempt, %error, "could not reconcile the DKG");
+                    Ok(state != locked.state)
+                }
+            };
         }
         Ok(state != locked.state || initialized)
     }
@@ -456,9 +567,18 @@ impl Lifecycle {
         Ok(Phase::Locked)
     }
 
-    /// [`Lifecycle::reconcile`] for every attempt that is not in a terminal state, at start-up;
-    /// returns how many changed.
+    /// [`Lifecycle::reconcile`] for every attempt that is not in a terminal state.
     pub async fn reconcile_all(&self) -> Result<usize, ApiError> {
+        self.reconcile_attempts(true).await
+    }
+
+    /// Reconciles board phases and initializes missing boards at startup; the scheduler
+    /// resumes the ceremonies independently of voting deadlines ([KG-12], [DF-06], BA-16).
+    pub async fn reconcile_at_startup(&self) -> Result<usize, ApiError> {
+        self.reconcile_attempts(false).await
+    }
+
+    async fn reconcile_attempts(&self, resume_dkg: bool) -> Result<usize, ApiError> {
         let ids: Vec<Uuid> = sqlx::query_scalar(
             "SELECT id FROM election_attempt
              WHERE state NOT IN ('finished', 'cancelled', 'failed') ORDER BY id",
@@ -469,7 +589,7 @@ impl Lifecycle {
         let mut changed = 0;
         for id in ids {
             let attempt = AttemptId::try_from(id).map_err(ApiError::internal)?;
-            changed += usize::from(self.reconcile(attempt).await?);
+            changed += usize::from(self.reconcile_attempt(attempt, resume_dkg).await?);
         }
         Ok(changed)
     }
@@ -491,8 +611,9 @@ pub async fn current_attempt(db: &PgPool, election: Uuid) -> Result<AttemptId, A
 
 /// Locks the attempt row until the commit (module docs); 404 for no such attempt.
 async fn lock(tx: &mut PgConnection, attempt: Uuid) -> Result<Locked, ApiError> {
-    let row: Option<(String, i32, Uuid, i16)> = sqlx::query_as(
-        "SELECT a.state::text, a.attempt_no, e.id, e.threshold
+    let row: Option<(String, i32, Uuid, i16, i16, bool)> = sqlx::query_as(
+        "SELECT a.state::text, a.attempt_no, e.id, e.threshold, e.attestations_required,
+                a.backend_id IS NOT NULL
          FROM election_attempt a JOIN election e ON e.id = a.election_id
          WHERE a.id = $1 FOR NO KEY UPDATE OF a",
     )
@@ -500,13 +621,15 @@ async fn lock(tx: &mut PgConnection, attempt: Uuid) -> Result<Locked, ApiError> 
     .fetch_optional(tx)
     .await
     .map_err(ApiError::internal)?;
-    let (state, attempt_no, election, threshold) =
+    let (state, attempt_no, election, threshold, attestations_required, managed_dkg) =
         row.ok_or_else(|| ApiError::NotFound("no such attempt".into()))?;
     Ok(Locked {
         state: AttemptState::parse(&state)?,
         attempt_no,
         election,
         threshold,
+        attestations_required,
+        managed_dkg,
     })
 }
 
@@ -563,8 +686,9 @@ async fn start_guard(
     Ok(())
 }
 
-/// Writes the new state, its `failure_reason` if any, and its `state_transition` row.
-async fn record(
+/// Writes the state and audit row. At termination, aborts any open DKG session and destroys
+/// the attempt's secrets in the same commit ([KG-12], [SM-08], BA-15).
+pub(crate) async fn record(
     tx: &mut PgConnection,
     attempt: Uuid,
     from: AttemptState,
@@ -598,5 +722,16 @@ async fn record(
     .execute(&mut *tx)
     .await
     .map_err(ApiError::internal)?;
+    if to.is_terminal() {
+        sqlx::query(
+            "UPDATE dkg_session SET status = 'aborted', round_deadline = NULL, updated_at = now()
+             WHERE attempt_id = $1 AND status = 'open'",
+        )
+        .bind(attempt)
+        .execute(&mut *tx)
+        .await
+        .map_err(ApiError::internal)?;
+        Custody::shred(tx, attempt).await?;
+    }
     Ok(())
 }
