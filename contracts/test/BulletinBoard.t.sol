@@ -106,7 +106,6 @@ contract BulletinBoardConformanceTest is EncodingVectorReader {
 
     /// @notice [SM-01] Threshold is bounded below and by the frozen party count.
     function test_initializeThresholdBounds() public {
-        vm.skip(true); // pending #26
         BulletinBoard board = newBoard(DSC);
         vm.expectRevert(IBulletinBoard.InvalidParties.selector);
         initialize(board, exampleConfig(1), exampleParties(), 1);
@@ -119,7 +118,6 @@ contract BulletinBoardConformanceTest is EncodingVectorReader {
 
     /// @notice [TD-02] Only insecure-dev/v1 can lower the quorum to one, and no quorum can be zero.
     function test_initializeVerifierQuorum() public {
-        vm.skip(true); // pending #26
         BulletinBoard board = newBoard(DSC);
         ElectionConfig memory config = exampleConfig(1);
         config.verifierPolicy.q = 0;
@@ -139,7 +137,6 @@ contract BulletinBoardConformanceTest is EncodingVectorReader {
 
     /// @notice [SM-16] [TD-03] Initializing with the operator in the verifier set fails.
     function test_initializeRejectsOperatorAsVerifier() public {
-        vm.skip(true); // pending #26
         BulletinBoard board = newBoard(DSC);
         ElectionConfig memory config = exampleConfig(1);
         config.verifierPolicy.verifiers[1] = OPERATOR;
@@ -149,7 +146,6 @@ contract BulletinBoardConformanceTest is EncodingVectorReader {
 
     /// @notice [BT-01] The deploying DSC commits the frozen groups, including the ballot type and parameters.
     function test_initializeFreezesAndEmitsConfiguration() public {
-        vm.skip(true); // pending #26
         BulletinBoard board = newBoard(DSC);
         ElectionConfig memory config = exampleConfig(1);
         Party[] memory parties = exampleParties();
@@ -175,7 +171,6 @@ contract BulletinBoardConformanceTest is EncodingVectorReader {
 
     /// @notice Contracts Design §2.3 and §6. Only the deployer named by the configuration can initialize.
     function test_initializeRequiresTheDeployingDsc() public {
-        vm.skip(true); // pending #26
         BulletinBoard board = newBoard(DSC);
         ElectionConfig memory config = exampleConfig(1);
         vm.expectRevert(IBulletinBoard.Unauthorized.selector);
@@ -195,7 +190,6 @@ contract BulletinBoardConformanceTest is EncodingVectorReader {
 
     /// @notice Contracts Design §2.1 and key generation §1. Core is last and authority leaves are unique and nonzero.
     function test_initializeChecksOrderedPartyList() public {
-        vm.skip(true); // pending #26
         BulletinBoard board = newBoard(DSC);
         ElectionConfig memory config = exampleConfig(1);
         Party[] memory parties = exampleParties();
@@ -220,7 +214,6 @@ contract BulletinBoardConformanceTest is EncodingVectorReader {
 
     /// @notice [DF-07] The deployed contract matches each shared configuration hash vector.
     function test_configHashMatchesSharedVectors() public {
-        vm.skip(true); // pending #26
         uint256 n = count("config_hash");
         for (uint256 i; i < n; ++i) {
             string memory c = caseKey("config_hash", i);
@@ -240,7 +233,6 @@ contract BulletinBoardConformanceTest is EncodingVectorReader {
 
     /// @notice [SM-32] [DF-05] Authorized DKG messages retain their sender indices and calldata payloads.
     function test_dkgRecordsAuthorityAndCoreMessages() public {
-        vm.skip(true); // pending #26
         BulletinBoard board = locked(1);
         BlobRef memory data = blob(1, "authority message");
         vm.expectEmit(true, true, false, true, address(board));
@@ -265,7 +257,6 @@ contract BulletinBoardConformanceTest is EncodingVectorReader {
 
     /// @notice [SM-32] The SAC and operator routes accept disjoint sender leaves.
     function test_dkgRejectsUnauthorizedSender() public {
-        vm.skip(true); // pending #26
         BulletinBoard board = locked(1);
         expectDkgRevert(board, SAC, bytes32(uint256(99)), 1, IBulletinBoard.Unauthorized.selector);
         expectDkgRevert(board, SAC, 0, 1, IBulletinBoard.Unauthorized.selector);
@@ -276,7 +267,6 @@ contract BulletinBoardConformanceTest is EncodingVectorReader {
 
     /// @notice Key generation §4 and Contracts Design §2.2. Only Locked accepts messages with valid recipients.
     function test_dkgRejectsInvalidRecipientAndPhase() public {
-        vm.skip(true); // pending #26
         BulletinBoard board = locked(1);
         expectDkgRevert(board, SAC, AUTHORITY, 0, IBulletinBoard.InvalidRecipient.selector);
         expectDkgRevert(board, SAC, AUTHORITY, 4, IBulletinBoard.InvalidRecipient.selector);
@@ -296,7 +286,6 @@ contract BulletinBoardConformanceTest is EncodingVectorReader {
 
     /// @notice [DF-05] Inline transcript payloads must match their size and hash under either inline strategy.
     function test_dkgValidatesInlineBytesAndStoresStoragePayload() public {
-        vm.skip(true); // pending #26
         for (uint8 strategy = 1; strategy <= 2; ++strategy) {
             BulletinBoard board = locked(strategy);
             BlobRef memory data = blob(strategy, "message");
@@ -317,7 +306,6 @@ contract BulletinBoardConformanceTest is EncodingVectorReader {
 
     /// @notice Data formats §4. Off-chain messages store a reference and require empty inline bytes.
     function test_dkgOffchainReference() public {
-        vm.skip(true); // pending #26
         BulletinBoard board = locked(3);
         BlobRef memory data = blob(3, "remote message");
         vm.expectRevert(IBulletinBoard.InvalidBlob.selector);
@@ -332,7 +320,6 @@ contract BulletinBoardConformanceTest is EncodingVectorReader {
 
     /// @notice Contracts Design §2.1–2.3 and data formats §4. Operator-only publication in Locked, with off-chain EvK.
     function test_publishKeysChecksPolicyAndEmitsReferences() public {
-        vm.skip(true); // pending #26
         BulletinBoard board = locked(1);
         (PublishedKeys memory keys, KeyPayloads memory payloads) = keyInputs();
 
@@ -371,7 +358,6 @@ contract BulletinBoardConformanceTest is EncodingVectorReader {
 
     /// @notice [DF-07] Contracts Design §2.2. Unlock requires operator and published keys and preserves configHash.
     function test_unlockRequiresKeysAndEmitsTransition() public {
-        vm.skip(true); // pending #26
         BulletinBoard board = locked(1);
         bytes32 before = board.configHash();
         vm.expectRevert(IBulletinBoard.Unauthorized.selector);
@@ -397,7 +383,6 @@ contract BulletinBoardConformanceTest is EncodingVectorReader {
 
     /// @notice [DF-07] Contracts Design §2.2. A Locked abort records blame and never reopens the attempt.
     function test_abortRecordsFailureAndIsTerminal() public {
-        vm.skip(true); // pending #26
         BulletinBoard board = locked(1);
         bytes32 before = board.configHash();
         BlobRef memory blame = blob(1, "evidence");
@@ -421,7 +406,6 @@ contract BulletinBoardConformanceTest is EncodingVectorReader {
 
     /// @notice [DF-07] Contracts Design §2.2. Only the operator may cancel from Locked or Open before end.
     function test_cancelFromLockedAndOpen() public {
-        vm.skip(true); // pending #26
         BulletinBoard first = locked(1);
         vm.expectRevert(IBulletinBoard.Unauthorized.selector);
         vm.prank(OUTSIDER);
@@ -438,7 +422,6 @@ contract BulletinBoardConformanceTest is EncodingVectorReader {
 
     /// @notice Contracts Design §2.2 and BA-15. Cancellation is forbidden at and after the voting end.
     function test_cancelRejectsVotingEnd() public {
-        vm.skip(true); // pending #26
         BulletinBoard first = locked(1);
         BulletinBoard second = locked(1);
         publish(second);

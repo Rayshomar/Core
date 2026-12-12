@@ -1,8 +1,8 @@
 # Smart Contracts — Design
 
-> **Status:** 📐 Designed (no contracts exist yet) · **Scope:** BBSC, SAC, PSC, DSC and their use of ERC-4337 · **Last updated:** 2026-10-21
+> **Status:** 🚧 BBSC configuration, early phases, DKG transcript and key publication implemented · **Scope:** BBSC, SAC, PSC, DSC and their use of ERC-4337 · **Last updated:** 2026-12-12
 >
-> Read [docs/overview.md](../docs/overview.md) first. Protocols used here: [eligibility](../docs/protocols/eligibility.md), [ballot submission](../docs/protocols/ballot-submission.md), [key generation](../docs/protocols/key-generation.md), [threshold decryption](../docs/protocols/threshold-decryption.md), [data formats](../docs/protocols/data-formats.md). Function-level reference will live in NatSpec (`forge doc`).
+> Read [docs/overview.md](../docs/overview.md) first. Protocols used here: [eligibility](../docs/protocols/eligibility.md), [ballot submission](../docs/protocols/ballot-submission.md), [key generation](../docs/protocols/key-generation.md), [threshold decryption](../docs/protocols/threshold-decryption.md), [data formats](../docs/protocols/data-formats.md). The function reference lives in NatSpec (`forge doc`).
 
 Four contracts make up Rayshomar's on-chain side. The **BBSC** is the public record of an election. The **SAC** and **PSC** let voters vote without paying fees. The **DSC** deploys everything and holds the money. The contracts are chain-agnostic EVM: they run on public L2s, L1 and permissioned chains ([BA-10](../docs/adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)). In no-chain mode none of them is deployed.
 
@@ -52,6 +52,8 @@ flowchart TB
 
 ## 2. BBSC: Bulletin Board Smart Contract
 
+> **Status:** 🚧 The board freezes configuration, eligibility and parties, records DKG messages and key references, and supports opening, aborting and cancelling an attempt. Ballots and closing are #27. Tally and decryption are #28.
+
 **Role.** The authoritative, public record of one election attempt ([P2](../docs/overview.md#10-design-principles)). Everything needed to verify the election is stored here or referenced from here by hash.
 
 ### 2.1 State
@@ -86,18 +88,18 @@ The BBSC mirrors the attempt's state ([overview §8](../docs/overview.md#8-elect
 
 **Proposed (#28):** `attestation_timeout` also covers a tally below `min_counted` after the tally attestation deadline. Even with *q* attestations, that tally leaves the decryption window closed. The no-chain board and scheduler exercise this outcome (S12).
 
-### 2.3 Functions (conceptual)
+### 2.3 Functions
 
-The BBSC configuration, DKG and early lifecycle interface is documented in [`IBulletinBoard` NatSpec](src/interfaces/IBulletinBoard.sol).
+See [`IBulletinBoard` NatSpec](src/interfaces/IBulletinBoard.sol) for implemented signatures, events, getters and errors. Functions planned for #27 and #28 are listed by their conceptual signatures.
 
 | Function | Caller | Phase | Effect |
 |---|---|---|---|
-| `initialize(config)` | DSC | — | Sets configuration, eligibility and key holders; phase `Locked`. The configuration has no setter |
-| `configHash()` | Anyone (view) | any | `config_hash` of the configuration, which every authority signs in DKG round 0 ([BA-21](../docs/adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)) |
-| `postDkgMessage(leaf, round, to, data)` | Key holders (authorities via SAC with their leaf, Core via operator) | `Locked` | Appends a transcript message from the leaf's party; the leaf must be in the party list ([BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)) |
-| `publishKeys(ek, evk, crs, vks, transcriptHash)` | Operator | `Locked` | Records key BlobRefs |
-| `abort(reason)` | Operator | `Locked → Failed` | The DKG cannot complete; records the reason and blame ([BA-15](../docs/adr/Base_Architecture.md#ba-15-election-attempts-and-transitions)) |
-| `unlock()` | Operator | `Locked → Open` | Requires keys published |
+| [`initialize`](src/interfaces/IBulletinBoard.sol#L151) | DSC | — | Sets configuration, eligibility and key holders; phase `Locked`. The configuration has no setter |
+| [`configHash`](src/interfaces/IBulletinBoard.sol#L162) | Anyone (view) | any | `config_hash` of the configuration, which every authority signs in DKG round 0 ([BA-21](../docs/adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)) |
+| [`postDkgMessage`](src/interfaces/IBulletinBoard.sol#L208) | Key holders (authorities via SAC with their leaf, Core via operator) | `Locked` | Appends a transcript message from the leaf's party; the leaf must be in the party list ([BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)) |
+| [`publishKeys`](src/interfaces/IBulletinBoard.sol#L226) | Operator | `Locked` | Records key BlobRefs |
+| [`abort`](src/interfaces/IBulletinBoard.sol#L245) | Operator | `Locked → Failed` | The DKG cannot complete; records the reason and blame ([BA-15](../docs/adr/Base_Architecture.md#ba-15-election-attempts-and-transitions)) |
+| [`unlock`](src/interfaces/IBulletinBoard.sol#L238) | Operator | `Locked → Open` | Requires keys published |
 | `submitBallot(leaf, data)` | Registered SAC | `Open`, inside window | Records a `pending` ballot per the re-voting policy, if the leaf is not in the party list ([BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)) and is below `max_ballots_per_leaf` ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)); under `single` a new ballot is accepted only if all earlier ones of the leaf were rejected ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)) |
 | `submitBallotDirect(weight, proof, data)` | EOA voter | `Open`, inside window | Verifies `leaf(voter, EOA, msg.sender, weight)`, then the same as above |
 | `postVerification(indices, statuses, witnesses)` | Operator | `Open`, `Closed` | Sets each `pending` ballot's final status: `verified`, `rejected(reason)`, or `skipped` with the index of a newer `verified` ballot of the same leaf as witness (`last_counts` only). A final status never changes ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)) |
@@ -108,13 +110,16 @@ The BBSC configuration, DKG and early lifecycle interface is documented in [`IBu
 | `postPartialVerification(party, valid)` | Operator | `Tallying` | Records Core's verification result (informational) |
 | `attestResult(resultHash)` | Verifier of the approved set, as `msg.sender` in a plain transaction | `Tallying` | Records that the verifier checked the partials and combined them into this result ([BA-23](../docs/adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results)) |
 | `postResult(result)` | Anyone | `Tallying → Finished` | Requires *q* distinct result attestations for `keccak256(result)` |
-| `cancel()` / `fail(reason)` | Operator | see §2.2 | Terminal; `fail` only under the conditions in §2.2 |
+| [`cancel`](src/interfaces/IBulletinBoard.sol#L255) | Operator | `Locked` or `Open` → `Cancelled` | Requires the chain timestamp to be earlier than the voting end |
+| `fail(reason)` | Operator | see §2.2 | Terminal under the conditions in §2.2 |
 
-Every function emits an event carrying everything an indexer needs, including the data itself when the strategy is `calldata` ([data formats §4](../docs/protocols/data-formats.md#4-large-data-and-blob-references)).
+State-changing functions emit events carrying everything an indexer needs, including the data itself when a BlobRef uses `calldata` ([data formats §4](../docs/protocols/data-formats.md#4-large-data-and-blob-references)). Under `storage`, corresponding getters return the bytes. The DSC identity is fixed by the board's constructor and checked during initialization.
+
+**Proposed:** The DKG transcript closes when the operator commits its hash with the key publication. Party indices start at 1 and the broadcast value is `0xffff`, matching the no-chain board. The EVM coordinator tracks round progress and off-chain availability.
 
 ### 2.4 Invariants
 - No ballot is accepted outside `[start, end)` or outside phase `Open`.
-- Configuration, eligibility and key-holder data never change after `unlock()`.
+- Configuration, eligibility and key-holder data never change after initialization.
 - At most one ballot per leaf is *counted*: under `single` a further ballot is accepted only after rejections; under `last_counts` the newest verified one counts and the leaf's other ballots are *superseded*. "Counted" and "superseded" are derived from the statuses, never stored ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)).
 - A ballot's status changes only from `pending`, and only once.
 - Authority functions accept only party-list leaves, and ballots are never accepted from them. Each party posts at most one partial, and partials are counted by party ([BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)).

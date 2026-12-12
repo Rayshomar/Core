@@ -32,7 +32,7 @@ $$
 It depends on the parameters and, for `weighting = budget`, on the voter's weight $w$. The paper proves $\mathbf{v}_i \in \Omega$ inside the ballot's ZK proof. Here the proof covers only well-formedness, and $\Omega$ is enforced by sanitization ([BA-04](../adr/Base_Architecture.md#ba-04-homomorphic-sanitization)).
 
 Requirements:
-- **[BT-01]** The BBSC MUST store the ballot type `id` and the `params_hash`.
+- **[BT-01]** The BBSC MUST store the ballot type `id` and the `params_hash`. 🚧 The [BBSC](../../contracts/src/BulletinBoard.sol) freezes both in the configuration and exposes them through getters. The ballot submission and verification path follows in #27.
 - **[BT-14]** The parameter bytes MUST be `abi.encode(id, params)`, where `params` is the type's Solidity-ABI parameter struct, and `params_hash` MUST be `keccak256` of these bytes ([ADR-0065](../adr/0065-canonical-encodings.md)). The JSON form of the parameters is only the API's view of the struct.
 - **[BT-02]** Every client MUST check them before encoding.
 - **[BT-03]** `encode` MUST produce exactly the number and types of entries the type declares for the given parameters. Core-API rejects any other shape during proof verification ([ballot submission](ballot-submission.md)).

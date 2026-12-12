@@ -84,8 +84,6 @@ interface IBulletinBoard {
         Failed
     }
 
-    /// @notice The skeleton has no implementation for this call.
-    error NotImplemented();
     /// @notice The caller is unauthorized for this operation or party.
     error Unauthorized();
     /// @notice The board has already been initialized.

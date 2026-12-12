@@ -2,7 +2,7 @@
 
 How to build and test the contracts. **Design:** [Design.md](Design.md). **Function reference:** NatSpec in the sources (`forge doc`).
 
-The BBSC interface lives in [`src/interfaces/IBulletinBoard.sol`](src/interfaces/IBulletinBoard.sol). The shared configuration and party types live in [`src/interfaces/ElectionConfig.sol`](src/interfaces/ElectionConfig.sol).
+The [BBSC](src/BulletinBoard.sol) implements one-time configuration, an append-only DKG transcript, key publication, and the early attempt transitions. Its interface lives in [`src/interfaces/IBulletinBoard.sol`](src/interfaces/IBulletinBoard.sol). The shared configuration and party types live in [`src/interfaces/ElectionConfig.sol`](src/interfaces/ElectionConfig.sol).
 
 ## Requirements
 - [Foundry](https://book.getfoundry.sh/) (`forge`, `cast`, `anvil`)
