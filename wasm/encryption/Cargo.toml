@@ -21,3 +21,11 @@ tfhe = { version = "=1.8.1", default-features = false }
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 getrandom = { version = "0.4.1", features = ["wasm_js"] }
 zeroize = "1.8.2"
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dev-dependencies]
+wasm-bindgen = "0.2.129"
+
+[[example]]
+name = "wasm_ballot"
+path = "tests/wasm/ballot.rs"
+crate-type = ["cdylib"]

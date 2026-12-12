@@ -244,6 +244,17 @@ For **testing**, the CLI drives complete elections against a local Anvil chain o
 - **Cross-implementation vectors:** Merkle roots versus OpenZeppelin's JS implementation; hashes and ABI encodings versus Solidity (consumed by `forge` tests); ballots encrypted in WASM, verified by Core-API.
 - **End to end:** CLI + Anvil + Core-API.
 
+The ballot encryption conformance case runs the Rust crate under Node.js and verifies the result natively. Use a Node.js version with Web Crypto and `wasm-bindgen-cli` matching `wasm-bindgen` in `Cargo.lock`.
+
+```sh
+cargo build -p encryption --release --target wasm32-unknown-unknown --example wasm_ballot
+wasm-bindgen --target nodejs --out-dir target/wasm-ballot-conformance \
+  "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/examples/wasm_ballot.wasm"
+WASM_BALLOT_TEST_MODULE="$PWD/target/wasm-ballot-conformance/wasm_ballot.js" \
+  cargo test -p rayshomar-core --release --features insecure-dev --test scheduler \
+  client_ballot_produced_on_wasm_verifies_natively -- --ignored
+```
+
 ## 11. Open questions
 - ❓ Packaging of the key-holder agent for desktop platforms. The agent runs all DKG rounds on its own after the round-0 approval; a fully unattended mode is deferred after v1 ([BA-08](../docs/adr/Base_Architecture.md#ba-08-native-key-holder-agent), [ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)).
 - ❓ Maximum ballot size feasible on low-end phones, and the device target: set by benchmarks before v1 ([BA-09](../docs/adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets)).

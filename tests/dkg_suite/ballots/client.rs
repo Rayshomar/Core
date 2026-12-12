@@ -110,6 +110,61 @@ fn client_ballot_is_canonical_and_bound_to_chain_board_and_leaf() {
     }
 }
 
+/// [BS-01] [BS-25] The Rust encryption entry point runs in JS with the frozen EK and CRS.
+/// Native verification accepts its canonical Verify proof for the same choice context.
+#[test]
+#[ignore = "requires the Node.js wasm_ballot fixture described in wasm/Design.md"]
+fn client_ballot_produced_on_wasm_verifies_natively() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let k = keys();
+    let context = context(AttemptId::try_from(Uuid::now_v7()).unwrap());
+    let leaf = B256::repeat_byte(1);
+    let input = json!([
+        Bytes::copy_from_slice(&k.ek),
+        Bytes::copy_from_slice(&k.crs),
+        context.ek_hash,
+        context.crs_hash,
+        context.params_hash,
+        context.bbsc_address,
+        leaf,
+    ]);
+    let module = std::env::var_os("WASM_BALLOT_TEST_MODULE")
+        .expect("set WASM_BALLOT_TEST_MODULE to the absolute path of the generated wasm_ballot.js");
+    let mut js = Command::new("node")
+        .arg("wasm/encryption/tests/wasm/run.cjs")
+        .arg(module)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    js.stdin
+        .take()
+        .unwrap()
+        .write_all(&serde_json::to_vec(&input).unwrap())
+        .unwrap();
+    let output = js.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let ct = output.stdout;
+    let shape = choices().shape();
+    let list = read_ballot(TFHE, &k.tfhe.crs, &shape, &ct).unwrap();
+    assert_eq!(safe_serialize(&list).unwrap(), ct);
+    let keys = ElectionKeys {
+        ek: &k.tfhe.ek,
+        evk: &k.tfhe.evk,
+        crs: &k.tfhe.crs,
+    };
+    let entries = verify_ballot(&context, leaf, keccak256(&ct), &ct, &shape, &keys).unwrap();
+    assert_eq!(entries.len(), shape.0.len());
+}
+
 /// [DF-20] Check the digest against independent ABI encoding and the returned request against
 /// the board's signature validator.
 #[tokio::test]
