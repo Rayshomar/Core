@@ -2,7 +2,8 @@
 #![cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 
 use alloy_primitives::{Address, B256, U256};
-use protocol::ballot::{Params, SingleChoice, SingleChoiceJson, Weighting};
+use protocol::ballot::single_choice::SingleChoiceJson;
+use protocol::ballot::{Params, SingleChoice, Weighting};
 use protocol::fhe::{ElectionContext, TfheParams};
 use wasm_bindgen::prelude::*;
 
