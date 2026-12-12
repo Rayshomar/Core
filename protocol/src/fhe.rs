@@ -989,11 +989,15 @@ mod tests {
     #[test]
     fn read_ek_checks_hash_and_parameters() {
         use alloy_primitives::keccak256;
+        use tfhe::core_crypto::prelude::{DynamicDistribution, LweDimension};
+        use tfhe::integer::public_key::CompactPublicKey as IntegerCompactPublicKey;
+
         let with_hash = |bytes: &[u8]| ElectionContext {
             ek_hash: keccak256(bytes),
             ..context()
         };
-        let ek = safe_serialize(&new_ek(PARAMS.config())).expect("EK");
+        let key = new_ek(PARAMS.config());
+        let ek = safe_serialize(&key).expect("EK");
         assert!(read_ek(&with_hash(&ek), &ek).is_ok());
         let mut flipped = ek.clone();
         flipped[ek.len() / 2] ^= 1;
@@ -1002,23 +1006,25 @@ mod tests {
             Some(Error::HashMismatch)
         );
 
-        // The noise bound's log2 is a `u32`, the dimension a `u64`.
-        for (value, width, to) in [(17, 4, 0), (2048, 8, 1024)] {
-            let at = offsets_of(&ek, value, width);
-            assert!(!at.is_empty(), "{value} not found");
-            for i in at {
-                let hostile = patched(&ek, i, to, width);
-                assert!(
-                    read_ek(&with_hash(&hostile), &hostile).is_err(),
-                    "{value} at {i} set to {to} accepted"
-                );
-            }
+        // Change only the stored parameters. The randomized coefficient bytes may contain
+        // the same byte patterns as those fields.
+        let (integer_key, tag) = key.into_raw_parts();
+        let shortint_key = integer_key.into_raw_parts();
+        let mut low_noise = shortint_key.clone();
+        low_noise.parameters.encryption_noise_distribution = DynamicDistribution::new_t_uniform(0);
+        let mut other_dimension = shortint_key;
+        other_dimension.parameters.encryption_lwe_dimension = LweDimension(1024);
+        for key in [low_noise, other_dimension] {
+            let key = CompactPublicKey::from_raw_parts(
+                IntegerCompactPublicKey::from_raw_parts(key),
+                tag.clone(),
+            );
+            let bytes = safe_serialize(&key).expect("EK with changed parameters");
+            assert_eq!(
+                read_ek(&with_hash(&bytes), &bytes).err(),
+                Some(Error::NotConformant)
+            );
         }
-        let noiseless = patched(&ek, offsets_of(&ek, 17, 4)[0], 0, 4);
-        assert_eq!(
-            read_ek(&with_hash(&noiseless), &noiseless).err(),
-            Some(Error::NotConformant)
-        );
 
         let other = safe_serialize(&new_ek(other_config())).expect("EK");
         assert_eq!(
