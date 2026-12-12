@@ -288,6 +288,8 @@ interface IBulletinBoard {
     error VotingNotEnded();
     /// @notice This leaf has reached the configured submission cap.
     error BallotCapReached();
+    /// @notice The frozen re-voting policy code is unsupported.
+    error InvalidRevotePolicy();
     /// @notice The leaf's latest ballot is pending or verified under the single policy.
     error RevoteNotAllowed();
     /// @notice The ballot payload is empty or over MAX_BALLOT_BYTES.

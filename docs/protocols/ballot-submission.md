@@ -77,6 +77,9 @@ sequenceDiagram
 `ballot_data` is always the full serialized `ct`: in calldata (also when the election's strategy is `offchain`) or in contract storage. Ballots never go to IPFS, so every party sees the same ballots ([BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability)).
 
 ### 2.2 What each contract MUST check
+
+> **Status:** 🚧 Partly implemented. The [BBSC](../../contracts/src/BulletinBoard.sol) enforces the aided submission checks, including the cap and the `single` policy's pending-ballot check. The SAC and PSC checks are planned in #29 and #31.
+
 - **SAC:**
   - **[BS-03]** the Merkle proof of the leaf against the root it holds for the target BBSC;
   - **[BS-04]** the signature by the credential; a WebAuthn assertion only as [EL-15] allows;
@@ -105,6 +108,9 @@ sequenceDiagram
 - **[BS-18]** Clients SHOULD tell voters that they can switch to self-pay by re-registering before the freeze ([client obligations §4](client-obligations.md#4-submission-paths)).
 
 ## 3. Self-pay path
+
+> **Status:** 🚧 Partly implemented. The [BBSC](../../contracts/src/BulletinBoard.sol) checks the wallet's Merkle proof and applies the same submission rules as on the aided path. Verification and client inclusion are covered in §5.
+
 
 ```mermaid
 sequenceDiagram

@@ -93,7 +93,6 @@ contract BulletinBoardBallotsTest is BallotFixture {
 
     /// @notice [BS-12] Only a registered SAC may call the aided path.
     function test_registeredSacOnly() public {
-        vm.skip(true); // pending #27
         BulletinBoard board = ballotBoard(1, LAST_COUNTS, 2, true);
         vm.etch(SAC, hex"00");
         vm.etch(OUTSIDER, hex"00");
@@ -109,7 +108,6 @@ contract BulletinBoardBallotsTest is BallotFixture {
 
     /// @notice [BS-13] [SM-35] No configured authority leaf or Core's sentinel can submit via SAC.
     function test_partyLeavesRefused() public {
-        vm.skip(true); // pending #27
         BulletinBoard board = ballotBoard(1, LAST_COUNTS, 2, true);
         bytes32[3] memory leaves = [AUTHORITY, OTHER_AUTHORITY, bytes32(0)];
         for (uint256 i; i < leaves.length; ++i) {
@@ -121,7 +119,6 @@ contract BulletinBoardBallotsTest is BallotFixture {
 
     /// @notice [EL-10] A self-pay ballot records the exact wallet leaf from a shared tree vector.
     function test_directWalletProofMatchesSharedTree() public {
-        vm.skip(true); // pending #27
         string memory vectors = vm.readFile(string.concat(vm.projectRoot(), "/../test-vectors/merkle.json"));
         bytes memory walletBytes = vectors.readBytes(".trees[2].values[2].credential");
         address wallet = address(bytes20(walletBytes));
@@ -138,7 +135,6 @@ contract BulletinBoardBallotsTest is BallotFixture {
 
     /// @notice Eligibility §4: self-pay proofs bind weight, caller, voter role and EOA kind.
     function test_directRefusesWrongProofInputs() public {
-        vm.skip(true); // pending #27
         BulletinBoard board = ballotBoard(1, LAST_COUNTS, 2, true);
         bytes32[] memory proof = walletProof(VOTER);
         vm.prank(VOTER);
@@ -166,7 +162,6 @@ contract BulletinBoardBallotsTest is BallotFixture {
 
     /// @notice [BS-14] Both paths require Open and use the exact half-open voting window.
     function test_votingWindowOnBothPaths() public {
-        vm.skip(true); // pending #27
         BulletinBoard board = ballotBoard(1, LAST_COUNTS, 3, false);
         bothPathsRevert(board, IBulletinBoard.InvalidPhase.selector);
         vm.warp(START - 1);
@@ -191,7 +186,6 @@ contract BulletinBoardBallotsTest is BallotFixture {
 
     /// @notice [BS-14] Cancellation from Open closes both paths immediately.
     function test_submissionsRefusedAfterCancel() public {
-        vm.skip(true); // pending #27
         BulletinBoard board = ballotBoard(1, LAST_COUNTS, 2, true);
         vm.prank(OPERATOR);
         board.cancel();
@@ -200,7 +194,6 @@ contract BulletinBoardBallotsTest is BallotFixture {
 
     /// @notice [BS-15] [BS-23] Both paths have the same per-leaf cap and leave other leaves unaffected.
     function test_lastCountsCapOnBothPaths() public {
-        vm.skip(true); // pending #27
         BulletinBoard board = ballotBoard(1, LAST_COUNTS, 2, true);
         for (uint256 i; i < 2; ++i) {
             submit(board, false, false);
@@ -214,7 +207,6 @@ contract BulletinBoardBallotsTest is BallotFixture {
 
     /// @notice [BS-23] The cap follows the leaf across the entry points.
     function test_capSharedByBothEntryPoints() public {
-        vm.skip(true); // pending #27
         BulletinBoard board = ballotBoard(1, LAST_COUNTS, 1, true);
         direct(board, VOTER, DATA);
         vm.expectRevert(IBulletinBoard.BallotCapReached.selector);
@@ -226,7 +218,6 @@ contract BulletinBoardBallotsTest is BallotFixture {
 
     /// @notice [BS-16] Under single, a pending ballot blocks another submission.
     function test_singleRefusesPendingPredecessor() public {
-        vm.skip(true); // pending #27
         BulletinBoard board = ballotBoard(1, SINGLE, 3, true);
         submit(board, false, false);
         submit(board, true, false);
@@ -271,7 +262,6 @@ contract BulletinBoardBallotsTest is BallotFixture {
 
     /// @notice [BS-22] All strategies share the provisional size limit, including its inclusive upper bound.
     function test_ballotSizeBoundaries() public {
-        vm.skip(true); // pending #27
         // Sparse bytes check the length boundary here. Dense payload costs are measured separately.
         bytes memory atLimit = new bytes(PROVISIONAL_LIMIT);
         bytes memory overLimit = new bytes(PROVISIONAL_LIMIT + 1);
@@ -289,7 +279,6 @@ contract BulletinBoardBallotsTest is BallotFixture {
 
     /// @notice [SM-09] Every strategy records the hash and makes the full bytes available on chain.
     function test_payloadRetrievableInEachStrategy() public {
-        vm.skip(true); // pending #27
         bytes32 digest = keccak256(DATA);
         for (uint8 strategy = 1; strategy <= 3; ++strategy) {
             BulletinBoard board = ballotBoard(strategy, LAST_COUNTS, 2, true);
@@ -304,7 +293,6 @@ contract BulletinBoardBallotsTest is BallotFixture {
 
     /// @notice Contracts §2.1: ballot indices, per-leaf records and pending counts follow submission order.
     function test_recordsAndCounters() public {
-        vm.skip(true); // pending #27
         BulletinBoard board = ballotBoard(1, LAST_COUNTS, 3, true);
         assertEq(board.ballotIndices(AIDED_LEAF).length, 0);
         assertEq(board.leafBallotCount(AIDED_LEAF), 0);
@@ -340,7 +328,6 @@ contract BulletinBoardBallotsTest is BallotFixture {
 
     /// @notice [BS-14] Only the operator can stop Open voting before its end.
     function test_stopClosesBothPaths() public {
-        vm.skip(true); // pending #27
         BulletinBoard board = ballotBoard(1, LAST_COUNTS, 2, true);
         vm.prank(OUTSIDER);
         vm.expectRevert(IBulletinBoard.Unauthorized.selector);
@@ -354,7 +341,6 @@ contract BulletinBoardBallotsTest is BallotFixture {
 
     /// @notice [BS-14] Only the operator can close voting at or after endTime, and stop is then unavailable.
     function test_closeClosesBothPathsAtOrAfterEnd() public {
-        vm.skip(true); // pending #27
         BulletinBoard board = ballotBoard(1, LAST_COUNTS, 2, true);
         BulletinBoard late = ballotBoard(1, LAST_COUNTS, 2, true);
         vm.prank(OPERATOR);
@@ -381,7 +367,6 @@ contract BulletinBoardBallotsTest is BallotFixture {
 
     /// @notice Contracts §2.2: a Locked or Cancelled board cannot stop or close.
     function test_timeTransitionsRequireOpen() public {
-        vm.skip(true); // pending #27
         BulletinBoard board = ballotBoard(1, LAST_COUNTS, 2, false);
         transitionsRevertOutsideOpen(board);
         vm.prank(OPERATOR);

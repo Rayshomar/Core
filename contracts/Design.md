@@ -1,6 +1,6 @@
 # Smart Contracts — Design
 
-> **Status:** 🚧 BBSC configuration, early phases, DKG transcript and key publication implemented · **Scope:** BBSC, SAC, PSC, DSC and their use of ERC-4337 · **Last updated:** 2026-12-12
+> **Status:** 🚧 BBSC configuration, DKG, ballot submission and voting closure implemented · **Scope:** BBSC, SAC, PSC, DSC and their use of ERC-4337 · **Last updated:** 2026-12-12
 >
 > Read [docs/overview.md](../docs/overview.md) first. Protocols used here: [eligibility](../docs/protocols/eligibility.md), [ballot submission](../docs/protocols/ballot-submission.md), [key generation](../docs/protocols/key-generation.md), [threshold decryption](../docs/protocols/threshold-decryption.md), [data formats](../docs/protocols/data-formats.md). The function reference lives in NatSpec (`forge doc`).
 
@@ -90,27 +90,27 @@ The BBSC mirrors the attempt's state ([overview §8](../docs/overview.md#8-elect
 
 ### 2.3 Functions
 
-See [`IBulletinBoard` NatSpec](src/interfaces/IBulletinBoard.sol) for implemented signatures, events, getters and errors. Functions planned for #27 and #28 are listed by their conceptual signatures.
+See [`IBulletinBoard` NatSpec](src/interfaces/IBulletinBoard.sol) for implemented signatures, events, getters and errors. The planned verification and tally functions are listed by their conceptual signatures.
 
 | Function | Caller | Phase | Effect |
 |---|---|---|---|
-| [`initialize`](src/interfaces/IBulletinBoard.sol#L151) | DSC | — | Sets configuration, eligibility and key holders; phase `Locked`. The configuration has no setter |
-| [`configHash`](src/interfaces/IBulletinBoard.sol#L162) | Anyone (view) | any | `config_hash` of the configuration, which every authority signs in DKG round 0 ([BA-21](../docs/adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)) |
-| [`postDkgMessage`](src/interfaces/IBulletinBoard.sol#L208) | Key holders (authorities via SAC with their leaf, Core via operator) | `Locked` | Appends a transcript message from the leaf's party; the leaf must be in the party list ([BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)) |
-| [`publishKeys`](src/interfaces/IBulletinBoard.sol#L226) | Operator | `Locked` | Records key BlobRefs |
-| [`abort`](src/interfaces/IBulletinBoard.sol#L245) | Operator | `Locked → Failed` | The DKG cannot complete; records the reason and blame ([BA-15](../docs/adr/Base_Architecture.md#ba-15-election-attempts-and-transitions)) |
-| [`unlock`](src/interfaces/IBulletinBoard.sol#L238) | Operator | `Locked → Open` | Requires keys published |
-| `submitBallot(leaf, data)` | Registered SAC | `Open`, inside window | Records a `pending` ballot per the re-voting policy, if the leaf is not in the party list ([BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)) and is below `max_ballots_per_leaf` ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)); under `single` a new ballot is accepted only if all earlier ones of the leaf were rejected ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)) |
-| `submitBallotDirect(weight, proof, data)` | EOA voter | `Open`, inside window | Verifies `leaf(voter, EOA, msg.sender, weight)`, then the same as above |
+| [`initialize`](src/interfaces/IBulletinBoard.sol#L167) | DSC | — | Sets configuration, eligibility and key holders; phase `Locked`. The configuration has no setter |
+| [`configHash`](src/interfaces/IBulletinBoard.sol#L178) | Anyone (view) | any | `config_hash` of the configuration, which every authority signs in DKG round 0 ([BA-21](../docs/adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)) |
+| [`postDkgMessage`](src/interfaces/IBulletinBoard.sol#L224) | Key holders (authorities via SAC with their leaf, Core via operator) | `Locked` | Appends a transcript message from the leaf's party; the leaf must be in the party list ([BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)) |
+| [`publishKeys`](src/interfaces/IBulletinBoard.sol#L242) | Operator | `Locked` | Records key BlobRefs |
+| [`abort`](src/interfaces/IBulletinBoard.sol#L261) | Operator | `Locked → Failed` | The DKG cannot complete; records the reason and blame ([BA-15](../docs/adr/Base_Architecture.md#ba-15-election-attempts-and-transitions)) |
+| [`unlock`](src/interfaces/IBulletinBoard.sol#L254) | Operator | `Locked → Open` | Requires keys published |
+| [`submitBallot`](src/interfaces/IBulletinBoard.sol#L329) | Registered SAC | `Open`, inside window | Records a `pending` ballot per the re-voting policy, if the leaf is not in the party list ([BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)) and is below `max_ballots_per_leaf` ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)); under `single` a new ballot is accepted only if all earlier ones of the leaf were rejected ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)) |
+| [`submitBallotDirect`](src/interfaces/IBulletinBoard.sol#L337) | EOA voter | `Open`, inside window | Verifies `leaf(voter, EOA, msg.sender, weight)`, then the same as above |
 | `postVerification(indices, statuses, witnesses)` | Operator | `Open`, `Closed` | Sets each `pending` ballot's final status: `verified`, `rejected(reason)`, or `skipped` with the index of a newer `verified` ballot of the same leaf as witness (`last_counts` only). A final status never changes ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)) |
-| `stop()` / `close()` | Operator | `Open → Closed` | Stops accepting ballots |
+| [`stop`](src/interfaces/IBulletinBoard.sol#L350) / [`close`](src/interfaces/IBulletinBoard.sol#L353) | Operator | `Open → Closed` | Stops accepting ballots |
 | `postTally(countedList, cipherTally)` | Operator | `Closed → Tallying` | Requires no pending ballot |
 | `attestTally(tallyHash)` | Verifier of the approved set (never the operator), as `msg.sender` in a plain transaction ([ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)) | `Tallying` | Records an attestation for the posted counted list and tally, made after re-verifying the ballots ([BA-22](../docs/adr/Base_Architecture.md#ba-22-tally-attestations)); *q* distinct ones open the decryption window if the counted list has at least `min_counted` entries |
 | `postPartialDecryption(leaf, data)` | Key holders: the operator first, then authorities via SAC with their leaf | `Tallying`, window open | Records the party's partial, at most one per party; authority partials are accepted only after the operator's ([BA-23](../docs/adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results), [BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)) |
 | `postPartialVerification(party, valid)` | Operator | `Tallying` | Records Core's verification result (informational) |
 | `attestResult(resultHash)` | Verifier of the approved set, as `msg.sender` in a plain transaction | `Tallying` | Records that the verifier checked the partials and combined them into this result ([BA-23](../docs/adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results)) |
 | `postResult(result)` | Anyone | `Tallying → Finished` | Requires *q* distinct result attestations for `keccak256(result)` |
-| [`cancel`](src/interfaces/IBulletinBoard.sol#L255) | Operator | `Locked` or `Open` → `Cancelled` | Requires the chain timestamp to be earlier than the voting end |
+| [`cancel`](src/interfaces/IBulletinBoard.sol#L271) | Operator | `Locked` or `Open` → `Cancelled` | Requires the chain timestamp to be earlier than the voting end |
 | `fail(reason)` | Operator | see §2.2 | Terminal under the conditions in §2.2 |
 
 State-changing functions emit events carrying everything an indexer needs, including the data itself when a BlobRef uses `calldata` ([data formats §4](../docs/protocols/data-formats.md#4-large-data-and-blob-references)). Under `storage`, corresponding getters return the bytes. The DSC identity is fixed by the board's constructor and checked during initialization.
@@ -211,6 +211,19 @@ The public L2 provider and EntryPoint combinations remain unmeasured; see the [p
 - P-256 verification costs a few thousand gas with a precompile but hundreds of thousands with the Solidity fallback, and WebAuthn adds parsing on top. Fee estimation must use the target chain's real numbers.
 - The [prototype's local v0.8 direct `handleOps` measurements](../research/erc4337/results/local/handleops-gas.md) were 197,249 gas for native raw P-256 and 542,272 for forced Solidity, and 805,407/1,215,491 gas for 18,674/28,890-byte nonzero payloads. These exclude provider acceptance, production verification, L1 data fees and public-chain receipts ([assessment](../docs/reviews/2026-12-12-erc4337-feasibility.md)).
 - Verification flags are posted in **batches**.
+
+### 8.1 BBSC ballot submission measurements
+
+The [Foundry gas snapshot](.gas-snapshot) measures the first ballot for a leaf with a nonzero payload and, on the direct path, a one-sibling Merkle proof. The tests exclude setup and the transaction's intrinsic gas, EntryPoint and bundler overhead, and L1 data fees.
+
+| Storage strategy | Entry point | 18,674 bytes (one block) | 36,864 bytes (provisional limit) |
+|---|---|---:|---:|
+| Calldata | `submitBallot` | 784,237 | 1,520,889 |
+| Calldata | `submitBallotDirect` | 785,582 | 1,522,269 |
+| Contract storage | `submitBallot` | 13,470,698 | 26,380,746 |
+| Contract storage | `submitBallotDirect` | 13,472,744 | 26,382,870 |
+
+A dense ballot at the provisional limit in contract storage exceeds Ethereum's 16,777,216 gas per-transaction limit. The `calldata` and `offchain` strategies emit the ballot bytes. Benchmark #66 will use these measurements to set storage and payload limits for target chains. [EIP-7825](https://eips.ethereum.org/EIPS/eip-7825)
 
 ## 9. Repository layout and conventions
 ```

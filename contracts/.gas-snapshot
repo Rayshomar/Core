@@ -1,0 +1,8 @@
+BulletinBoardSubmissionGasTest:test_gasSubmitBallotCalldataLimit() (gas: 1520889)
+BulletinBoardSubmissionGasTest:test_gasSubmitBallotCalldataOneBlock() (gas: 784237)
+BulletinBoardSubmissionGasTest:test_gasSubmitBallotDirectCalldataLimit() (gas: 1522269)
+BulletinBoardSubmissionGasTest:test_gasSubmitBallotDirectCalldataOneBlock() (gas: 785582)
+BulletinBoardSubmissionGasTest:test_gasSubmitBallotDirectStorageLimit() (gas: 26382870)
+BulletinBoardSubmissionGasTest:test_gasSubmitBallotDirectStorageOneBlock() (gas: 13472744)
+BulletinBoardSubmissionGasTest:test_gasSubmitBallotStorageLimit() (gas: 26380746)
+BulletinBoardSubmissionGasTest:test_gasSubmitBallotStorageOneBlock() (gas: 13470698)
