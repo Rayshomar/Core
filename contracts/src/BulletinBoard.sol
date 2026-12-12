@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.37;
 
+import {MerkleProof} from "@openzeppelin/contracts/utils/cryptography/MerkleProof.sol";
+
 import {
+    BallotRecord,
     BlobRef,
     ConfigurationPayloads,
     DkgRecord,
@@ -13,18 +16,30 @@ import {
     PublishedKeys
 } from "./interfaces/IBulletinBoard.sol";
 
-/// @notice Immutable election configuration and append-only DKG transcript for one attempt.
+/// @notice On-chain configuration, DKG transcript and ballots for one election attempt.
 /// @dev The deploying DSC initializes this instance in the deployment transaction (BA-14).
 contract BulletinBoard is IBulletinBoard {
     uint8 private constant CALLDATA = 1;
     uint8 private constant STORAGE = 2;
     uint8 private constant OFFCHAIN = 3;
     uint16 private constant BROADCAST = type(uint16).max;
+    uint8 private constant SINGLE = 1;
+    uint8 private constant LAST_COUNTS = 2;
 
     address private immutable _deployer = msg.sender;
     Phase private _phase;
+    address private _operator;
+    uint8 private _storageStrategy;
+    uint8 private _revotePolicy;
+    uint16 private _maxBallotsPerLeaf;
+    uint64 private _startTime;
+    uint64 private _endTime;
 
-    ElectionConfig private _config;
+    // Keep the immutable configuration as ABI bytes and mirror only the frequently read fields.
+    // This avoids compiling deep storage copies for its nested arrays and strings.
+    bytes private _encodedConfiguration;
+    bytes32 private _paramsHash;
+    string private _ballotTypeId;
     bytes32 private _configHash;
     Eligibility private _eligibility;
     ConfigurationPayloads private _storedConfiguration;
@@ -36,13 +51,20 @@ contract BulletinBoard is IBulletinBoard {
 
     DkgRecord[] private _transcript;
     mapping(uint256 index => bytes payload) private _storedMessages;
-    PublishedKeys private _keys;
+    // Published references use the same ABI encoding as their getter.
+    bytes private _encodedKeys;
     KeyPayloads private _storedKeys;
     bool private _keysPublished;
 
     string private _abortReason;
     BlobRef private _blame;
     bytes private _storedBlame;
+
+    uint64 private _ballotCount;
+    mapping(uint64 index => BallotRecord record) private _ballots;
+    mapping(uint64 index => bytes payload) private _storedBallots;
+    mapping(bytes32 leaf => uint64[] indices) private _leafBallots;
+    mapping(BallotStatus status => uint64 count) private _statusCounts;
 
     /// @inheritdoc IBulletinBoard
     /// @dev [SM-01] [SM-16] [TD-02] [TD-03] [DF-07] The DSC identity is bound at deployment,
@@ -73,7 +95,15 @@ contract BulletinBoard is IBulletinBoard {
             _storedConfiguration.registrationStats = payloads.registrationStats;
         }
 
-        _config = config;
+        _encodedConfiguration = abi.encode(config);
+        _operator = config.coreOperator;
+        _storageStrategy = config.storageStrategy;
+        _revotePolicy = config.revotePolicy;
+        _maxBallotsPerLeaf = config.maxBallotsPerLeaf;
+        _startTime = config.startTime;
+        _endTime = config.endTime;
+        _paramsHash = config.ballotParams.hash;
+        _ballotTypeId = config.ballotTypeId;
         _eligibility = eligibilityData;
         _configHash = keccak256(abi.encode("rayshomar/config/v1", config, parties, t));
         emit ConfigurationInitialized(
@@ -154,19 +184,20 @@ contract BulletinBoard is IBulletinBoard {
 
     /// @inheritdoc IBulletinBoard
     function configuration() external view override returns (ElectionConfig memory config) {
-        return _config;
+        if (_phase == Phase.Uninitialized) return config;
+        return abi.decode(_encodedConfiguration, (ElectionConfig));
     }
 
     /// @inheritdoc IBulletinBoard
     /// @dev [BT-01] Read from the immutable configuration group.
     function ballotTypeId() external view override returns (string memory id) {
-        return _config.ballotTypeId;
+        return _ballotTypeId;
     }
 
     /// @inheritdoc IBulletinBoard
     /// @dev [BT-01] The BlobRef commits to the canonical ballot parameter bytes.
     function paramsHash() external view override returns (bytes32 digest) {
-        return _config.ballotParams.hash;
+        return _paramsHash;
     }
 
     /// @inheritdoc IBulletinBoard
@@ -200,13 +231,13 @@ contract BulletinBoard is IBulletinBoard {
         if (_keysPublished) revert KeysAlreadyPublished();
 
         uint16 sender = _partyIndices[leaf];
-        if (msg.sender == _config.coreOperator) {
+        if (msg.sender == _operator) {
             if (leaf != 0) revert Unauthorized();
         } else if (!_sacs[msg.sender] || leaf == 0 || sender == 0) {
             revert Unauthorized();
         }
         if (to != BROADCAST && (to == 0 || to > _parties.length)) revert InvalidRecipient();
-        if (data.strategy != _config.storageStrategy) revert InvalidBlob();
+        if (data.strategy != _storageStrategy) revert InvalidBlob();
         _checkBlob(data, payload);
 
         uint256 index = _transcript.length;
@@ -239,10 +270,6 @@ contract BulletinBoard is IBulletinBoard {
         _checkBlob(keys.ek, payloads.ek);
         _checkBlob(keys.evk, payloads.ek[:0]);
         _checkBlob(keys.crs, payloads.crs);
-        _keys.ek = keys.ek;
-        _keys.evk = keys.evk;
-        _keys.crs = keys.crs;
-        _keys.transcriptHash = keys.transcriptHash;
         if (keys.ek.strategy == STORAGE) _storedKeys.ek = payloads.ek;
         if (keys.crs.strategy == STORAGE) _storedKeys.crs = payloads.crs;
 
@@ -253,18 +280,19 @@ contract BulletinBoard is IBulletinBoard {
             BlobRef calldata vk = keys.vks[i];
             bytes calldata payload = payloads.vks[i];
             _checkBlob(vk, payload);
-            _keys.vks.push(vk);
             _storedKeys.vks.push();
             if (vk.strategy == STORAGE) _storedKeys.vks[i] = payload;
             eventBytes.vks[i] = _eventPayload(vk, payload);
         }
+        _encodedKeys = abi.encode(keys);
         _keysPublished = true;
         emit KeysPublished(keys, eventBytes);
     }
 
     /// @inheritdoc IBulletinBoard
     function publishedKeys() external view override returns (PublishedKeys memory keys, bool published) {
-        return (_keys, _keysPublished);
+        if (!_keysPublished) return (keys, false);
+        return (abi.decode(_encodedKeys, (PublishedKeys)), true);
     }
 
     /// @inheritdoc IBulletinBoard
@@ -310,12 +338,12 @@ contract BulletinBoard is IBulletinBoard {
         if (_phase != Phase.Locked && _phase != Phase.Open) revert InvalidPhase();
         // The voting window uses the chain's timestamp (BA-15).
         // forge-lint: disable-next-line(block-timestamp)
-        if (block.timestamp >= _config.endTime) revert VotingEnded();
+        if (block.timestamp >= _endTime) revert VotingEnded();
         _transition(Phase.Cancelled);
     }
 
     function _requireOperator() private view {
-        if (msg.sender != _config.coreOperator) revert Unauthorized();
+        if (msg.sender != _operator) revert Unauthorized();
     }
 
     function _transition(Phase next) private {
@@ -340,5 +368,158 @@ contract BulletinBoard is IBulletinBoard {
 
     function _eventPayload(BlobRef calldata data, bytes calldata payload) private pure returns (bytes calldata) {
         return data.strategy == CALLDATA ? payload : payload[:0];
+    }
+
+    /// @inheritdoc IBulletinBoard
+    uint256 public constant override MAX_BALLOT_BYTES = 36_864;
+
+    /// @inheritdoc IBulletinBoard
+    function submitBallot(bytes32 leaf, bytes calldata data) external override {
+        if (!_sacs[msg.sender]) revert Unauthorized();
+        _submitBallot(leaf, data);
+    }
+
+    /// @inheritdoc IBulletinBoard
+    function submitBallotDirect(uint64 weight, bytes32[] calldata proof, bytes calldata data) external override {
+        bytes32 leaf =
+            keccak256(bytes.concat(keccak256(abi.encode(uint8(1), uint8(3), abi.encodePacked(msg.sender), weight))));
+        if (!MerkleProof.verifyCalldata(proof, _eligibility.root, leaf)) revert InvalidVoterProof();
+        _submitBallot(leaf, data);
+    }
+
+    function _submitBallot(bytes32 leaf, bytes calldata data) private {
+        if (_phase != Phase.Open) revert InvalidPhase();
+        // The voting window uses the chain timestamp (BA-15).
+        // forge-lint: disable-next-line(block-timestamp)
+        if (block.timestamp < _startTime) revert VotingNotStarted();
+        // forge-lint: disable-next-line(block-timestamp)
+        if (block.timestamp >= _endTime) revert VotingEnded();
+        if (_partyIndices[leaf] != 0) revert PartyLeaf();
+        if (data.length == 0 || data.length > MAX_BALLOT_BYTES) revert InvalidBallotSize();
+
+        uint64[] storage indices = _leafBallots[leaf];
+        uint256 count = indices.length;
+        if (count >= _maxBallotsPerLeaf) revert BallotCapReached();
+        if (_revotePolicy != SINGLE && _revotePolicy != LAST_COUNTS) revert InvalidRevotePolicy();
+        // Under single, a ballot can only have a successor once it is irrevocably rejected.
+        if (_revotePolicy == SINGLE && count != 0 && _ballots[indices[count - 1]].status != BallotStatus.Rejected) {
+            revert RevoteNotAllowed();
+        }
+
+        uint64 index = _ballotCount++;
+        bytes32 digest = keccak256(data);
+        // data.length is bounded by MAX_BALLOT_BYTES and realistic EVM heights fit in uint64.
+        // forge-lint: disable-next-line(unsafe-typecast)
+        _ballots[index] = BallotRecord(leaf, digest, uint64(block.number), uint32(data.length), BallotStatus.Pending, 0);
+        indices.push(index);
+        ++_statusCounts[BallotStatus.Pending];
+
+        if (_storageStrategy == STORAGE) {
+            _storedBallots[index] = data;
+            emit BallotSubmitted(leaf, index, digest, "");
+        } else {
+            // The offchain strategy only applies to non-ballot objects (BA-11).
+            emit BallotSubmitted(leaf, index, digest, data);
+        }
+    }
+
+    /// @inheritdoc IBulletinBoard
+    /// @dev [SM-36] Finalize in order so an earlier entry can witness a later skip.
+    function postVerification(uint64[] calldata indices, uint8[] calldata statuses, uint64[] calldata witnesses)
+        external
+        override
+    {
+        _requireOperator();
+        if (_phase != Phase.Open && _phase != Phase.Closed) revert InvalidPhase();
+        uint256 count = indices.length;
+        if (count != statuses.length || count != witnesses.length) revert InvalidVerificationBatch();
+        for (uint256 i; i < count; ++i) {
+            _finalizeBallot(indices[i], statuses[i], witnesses[i]);
+        }
+    }
+
+    function _finalizeBallot(uint64 index, uint8 statusCode, uint64 witness) private {
+        if (index >= _ballotCount) revert UnknownBallot();
+        BallotRecord storage record = _ballots[index];
+        if (record.status != BallotStatus.Pending) revert FinalBallotStatus();
+        if (statusCode == uint8(BallotStatus.Pending) || statusCode > uint8(BallotStatus.Skipped)) {
+            revert InvalidBallotStatus();
+        }
+
+        BallotStatus status = BallotStatus(statusCode);
+        if (status == BallotStatus.Skipped) {
+            if (_revotePolicy != LAST_COUNTS || witness <= index || witness >= _ballotCount) {
+                revert InvalidBallotStatus();
+            }
+            BallotRecord storage newer = _ballots[witness];
+            if (newer.leaf != record.leaf || newer.status != BallotStatus.Verified) revert InvalidBallotStatus();
+        } else if (status == BallotStatus.Rejected) {
+            record.reason = witness;
+        } else if (witness != 0) {
+            revert InvalidBallotStatus();
+        }
+
+        record.status = status;
+        --_statusCounts[BallotStatus.Pending];
+        ++_statusCounts[status];
+        emit BallotVerified(index, status, witness);
+    }
+
+    /// @inheritdoc IBulletinBoard
+    function stop() external override {
+        _requireOperator();
+        if (_phase != Phase.Open) revert InvalidPhase();
+        // forge-lint: disable-next-line(block-timestamp)
+        if (block.timestamp >= _endTime) revert VotingEnded();
+        _transition(Phase.Closed);
+    }
+
+    /// @inheritdoc IBulletinBoard
+    function close() external override {
+        _requireOperator();
+        if (_phase != Phase.Open) revert InvalidPhase();
+        // forge-lint: disable-next-line(block-timestamp)
+        if (block.timestamp < _endTime) revert VotingNotEnded();
+        _transition(Phase.Closed);
+    }
+
+    /// @inheritdoc IBulletinBoard
+    function ballot(uint64 index) external view override returns (BallotRecord memory record) {
+        if (index >= _ballotCount) revert UnknownBallot();
+        return _ballots[index];
+    }
+
+    /// @inheritdoc IBulletinBoard
+    function storedBallot(uint64 index) external view override returns (bytes memory data) {
+        if (index >= _ballotCount) revert UnknownBallot();
+        return _storedBallots[index];
+    }
+
+    /// @inheritdoc IBulletinBoard
+    function ballotIndices(bytes32 leaf) external view override returns (uint64[] memory indices) {
+        return _leafBallots[leaf];
+    }
+
+    /// @inheritdoc IBulletinBoard
+    function leafBallotCount(bytes32 leaf) external view override returns (uint256 count) {
+        return _leafBallots[leaf].length;
+    }
+
+    /// @inheritdoc IBulletinBoard
+    function latestBallotIndex(bytes32 leaf) external view override returns (uint64 index) {
+        uint64[] storage indices = _leafBallots[leaf];
+        uint256 count = indices.length;
+        if (count == 0) revert UnknownBallot();
+        return indices[count - 1];
+    }
+
+    /// @inheritdoc IBulletinBoard
+    function ballotCount() external view override returns (uint64 count) {
+        return _ballotCount;
+    }
+
+    /// @inheritdoc IBulletinBoard
+    function ballotStatusCount(BallotStatus status) external view override returns (uint64 count) {
+        return _statusCounts[status];
     }
 }

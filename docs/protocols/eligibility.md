@@ -1,6 +1,6 @@
 # Eligibility and Credentials
 
-> **Status:** 🚧 Partly implemented · **Scope:** who may submit to a BBSC, and how that is proven on chain · **Last updated:** 2026-11-01
+> **Status:** 🚧 Partly implemented · **Scope:** who may submit to a BBSC, and how that is proven on chain · **Last updated:** 2026-12-12
 >
 > Decisions: [BA-02 P1](../adr/Base_Architecture.md#ba-02-design-principles) (no PII), [BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent) (authorities register with tokens), [BA-12](../adr/Base_Architecture.md#ba-12-signature-schemes) (signature schemes), [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility) (tokens, replacement, statistics, token-only, attempt-bound registration), [BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle) (authority exclusion, register early, mapping retention), [ADR-0065](../adr/0065-canonical-encodings.md) (replacement and statistics formats), [ADR-0066](../adr/0066-cryptographic-building-blocks.md) (WebAuthn assertions, token encryption), [ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md) (scheduled start), [ADR-0068](../adr/0068-v1-scope-archive-and-retention.md) (v1 deferrals), [ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md) (typed `reg_msg` and replacement encodings). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `EL-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
@@ -92,7 +92,7 @@ The signature encodings and the exact accept rules are in [data formats §3.1](d
 
 ## 3. The eligibility tree (state `Starting`)
 
-> **Status:** 🚧 Partly implemented: the leaf ([DF-17]), the tree, proofs and `verify_proof` ([EL-10]) are in [`protocol::merkle`](../../protocol/src/merkle.rs), byte-identical to OpenZeppelin's `StandardMerkleTree` on the vectors of `test-vectors/merkle.json`. Core-API freezes the participants with a credential in the start's transaction, writes each leaf, `leaf_index` and proof, the root and the leaf list (the **Proposed** encoding of [data formats §4](data-formats.md#4-large-data-and-blob-references)), records them in the no-chain board's configuration and serves each participant's proof and, in no-chain mode, the leaf-list bytes ([`registry::freeze`](../../src/registry/freeze.rs), `tests/starting_conformance.rs`). Remaining: the registration statistics ([EL-14], #59), the publication on an EVM board (#52), the on-chain checks of §4 (#27, #29).
+> **Status:** 🚧 Partly implemented: the leaf ([DF-17]), the tree, proofs and `verify_proof` ([EL-10]) are in [`protocol::merkle`](../../protocol/src/merkle.rs), byte-identical to OpenZeppelin's `StandardMerkleTree` on the vectors of `test-vectors/merkle.json`. Core-API freezes the participants with a credential in the start's transaction, writes each leaf, `leaf_index` and proof, the root and the leaf list (the **Proposed** encoding of [data formats §4](data-formats.md#4-large-data-and-blob-references)), records them in the no-chain board's configuration and serves each participant's proof and, in no-chain mode, the leaf-list bytes ([`registry::freeze`](../../src/registry/freeze.rs), `tests/starting_conformance.rs`). The [BBSC](../../contracts/src/BulletinBoard.sol) checks the frozen root with the same tree format for self-pay ballots. Registration statistics ([EL-14], #59), EVM publication (#52) and SAC checks (#29) remain planned.
 
 At Starting step 2 Core-API freezes the participant set and builds one Merkle tree per attempt.
 
@@ -128,6 +128,8 @@ leaf = keccak256( keccak256( abi.encode(uint8 role, uint8 kind, bytes credential
 - Publication is the only safeguard. There is no sign-off gate before unlocking ([BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility)).
 
 ## 4. On-chain checks
+
+> **Status:** 🚧 Partly implemented. The BBSC verifies self-pay wallet leaves, refuses party-list leaves on ballot submission and checks the operator for lifecycle calls. The SAC verifies aided credentials starting in #29.
 
 | Path | Checked by | Check |
 |---|---|---|
