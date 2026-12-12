@@ -1463,6 +1463,10 @@ dependencies = [
 [[package]]
 name = "encryption"
 version = "0.0.0"
+dependencies = [
+ "alloy-primitives",
+ "protocol",
+]
 
 [[package]]
 name = "enum-ordinalize"
@@ -3092,6 +3096,7 @@ dependencies = [
  "cid",
  "dkg",
  "dotenvy",
+ "encryption",
  "futures-util",
  "getrandom 0.4.1",
  "http-body-util",

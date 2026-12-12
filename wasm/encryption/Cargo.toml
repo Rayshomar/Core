@@ -11,3 +11,7 @@ crate-type = ["cdylib", "rlib"]
 
 [lints]
 workspace = true
+
+[dependencies]
+alloy-primitives = "1.7.3"
+protocol = { path = "../../protocol", default-features = false, features = ["client"] }

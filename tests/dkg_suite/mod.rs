@@ -1,6 +1,9 @@
 //! Pending #40 against the scheduler, signed DbBoard and PostgreSQL. The small backend uses
 //! real DKG approvals and routing without generating TFHE keys.
 
+// The optimized Core CI target selects this suite with the dkg_suite filter.
+#[cfg(feature = "insecure-dev")]
+mod ballots;
 mod custody;
 #[cfg(feature = "insecure-dev")]
 mod native;
