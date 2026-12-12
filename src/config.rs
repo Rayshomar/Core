@@ -7,6 +7,7 @@ use std::fmt;
 use std::net::SocketAddr;
 use std::str::FromStr;
 
+use axum::http::Uri;
 use sqlx::postgres::PgConnectOptions;
 use tracing_subscriber::EnvFilter;
 
@@ -14,6 +15,10 @@ const DEFAULT_BIND_ADDR: &str = "0.0.0.0:4591";
 const DEFAULT_RUST_LOG: &str = "info";
 /// `BACKUP_RETENTION_DAYS` is at most this (ADR-0068).
 const MAX_BACKUP_RETENTION_DAYS: i64 = 30;
+/// Default `SCHEDULER_TICK_SECS`.
+const DEFAULT_SCHEDULER_TICK_SECS: u64 = 5;
+/// `SCHEDULER_TICK_SECS` is at most this (**Proposed**).
+const MAX_SCHEDULER_TICK_SECS: u64 = 3600;
 
 /// Output format of the logs (`LOG_FORMAT`, Proposed).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +33,7 @@ pub enum LogFormat {
 #[derive(Clone)]
 pub struct Config {
     database_url: String,
+    pub(crate) dkg_ipfs_rpc: Option<Uri>,
     /// Whether the embedded migrations run at start-up (`RUN_MIGRATIONS`).
     pub run_migrations: bool,
     /// Listen address (`BIND_ADDR`).
@@ -36,6 +42,8 @@ pub struct Config {
     pub core_instance_id: String,
     /// How long DB backups are kept, 0 to 30 days (`BACKUP_RETENTION_DAYS`).
     pub backup_retention_days: u8,
+    /// Seconds between two scheduler ticks, 1 to 3600, default 5 (`SCHEDULER_TICK_SECS`).
+    pub scheduler_tick_secs: u64,
     /// `tracing` filter directives (`RUST_LOG`).
     pub rust_log: String,
     /// Log output format (`LOG_FORMAT`).
@@ -106,6 +114,17 @@ impl Config {
             },
         };
 
+        let scheduler_tick_secs = match lookup("SCHEDULER_TICK_SECS") {
+            None => DEFAULT_SCHEDULER_TICK_SECS,
+            Some(secs) => match secs.parse::<u64>() {
+                Ok(s) if (1..=MAX_SCHEDULER_TICK_SECS).contains(&s) => s,
+                _ => {
+                    report("SCHEDULER_TICK_SECS", "must be an integer from 1 to 3600");
+                    DEFAULT_SCHEDULER_TICK_SECS
+                }
+            },
+        };
+
         let rust_log = lookup("RUST_LOG").unwrap_or_else(|| DEFAULT_RUST_LOG.to_owned());
         if EnvFilter::try_new(&rust_log).is_err() {
             report("RUST_LOG", "is not a valid tracing filter");
@@ -120,15 +139,53 @@ impl Config {
             }
         };
 
+        let backend = lookup("DKG_BACKEND");
+        let ipfs = lookup("DKG_IPFS_RPC");
+        let dkg_ipfs_rpc = match (backend.as_deref(), ipfs) {
+            (None, None) => None,
+            (Some("insecure-dev/v1"), endpoint) if crate::elections::guards::INSECURE_DEV => {
+                let uri = endpoint
+                    .and_then(|endpoint| endpoint.parse::<Uri>().ok())
+                    .filter(|uri| {
+                        matches!(uri.scheme_str(), Some("http" | "https"))
+                            && uri
+                                .authority()
+                                .is_some_and(|authority| !authority.as_str().contains('@'))
+                            && uri.path() == "/"
+                            && uri.query().is_none()
+                    });
+                if uri.is_none() {
+                    report(
+                        "DKG_IPFS_RPC",
+                        "must be the HTTP(S) origin of a Kubo RPC server",
+                    );
+                }
+                uri
+            }
+            (None, Some(_)) => {
+                report("DKG_BACKEND", "is required with DKG_IPFS_RPC");
+                None
+            }
+            (Some(_), _) => {
+                report(
+                    "DKG_BACKEND",
+                    "requires insecure-dev/v1 and a native insecure-dev build",
+                );
+                None
+            }
+        };
+
         if !problems.is_empty() {
             return Err(ConfigError { problems });
         }
         Ok(Self {
             database_url,
+            dkg_ipfs_rpc,
             run_migrations,
             bind_addr,
             core_instance_id,
             backup_retention_days,
+            scheduler_tick_secs,
             rust_log,
             log_format,
         })
@@ -148,6 +205,7 @@ impl fmt::Debug for Config {
             .field("bind_addr", &self.bind_addr)
             .field("core_instance_id", &self.core_instance_id)
             .field("backup_retention_days", &self.backup_retention_days)
+            .field("scheduler_tick_secs", &self.scheduler_tick_secs)
             .field("rust_log", &self.rust_log)
             .field("log_format", &self.log_format)
             .finish()
@@ -239,8 +297,29 @@ mod tests {
         assert_eq!(c.rust_log, "info");
         assert_eq!(c.log_format, LogFormat::Json);
         assert_eq!(c.backup_retention_days, 7);
+        assert_eq!(c.scheduler_tick_secs, 5);
         assert_eq!(c.core_instance_id, ID);
         assert_eq!(c.database_url(), URL);
+    }
+
+    #[test]
+    fn dkg_requires_native_feature_and_explicit_configuration() {
+        let endpoint = "http://127.0.0.1:5001";
+        assert!(load(&[]).unwrap().dkg_ipfs_rpc.is_none());
+        assert!(load(&[("DKG_IPFS_RPC", endpoint)]).is_err());
+        assert!(load(&[("DKG_BACKEND", "insecure-dev/v1")]).is_err());
+        let configured = load(&[
+            ("DKG_BACKEND", "insecure-dev/v1"),
+            ("DKG_IPFS_RPC", endpoint),
+        ]);
+        assert_eq!(configured.is_ok(), crate::elections::guards::INSECURE_DEV);
+        assert!(
+            load(&[
+                ("DKG_BACKEND", "insecure-dev/v1"),
+                ("DKG_IPFS_RPC", "http://host/not-an-origin")
+            ])
+            .is_err()
+        );
     }
 
     #[test]
@@ -291,6 +370,19 @@ mod tests {
                 .backup_retention_days,
             30
         );
+    }
+
+    #[test]
+    fn scheduler_tick_secs_is_1_to_3600() {
+        for bad in ["0", "3601", "-1", "abc", ""] {
+            let p = problems(&[("SCHEDULER_TICK_SECS", bad)]);
+            assert!(p[0].starts_with("SCHEDULER_TICK_SECS:"), "{bad}: {p:?}");
+        }
+        for good in [1, 3600] {
+            let secs = good.to_string();
+            let c = load(&[("SCHEDULER_TICK_SECS", secs.as_str())]).unwrap();
+            assert_eq!(c.scheduler_tick_secs, good);
+        }
     }
 
     #[test]

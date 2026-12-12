@@ -1,0 +1,54 @@
+{
+  "case": "C2-staked",
+  "index": 0,
+  "method": "eth_sendUserOperation",
+  "request": {
+    "method": "eth_sendUserOperation",
+    "params": [
+      {
+        "sender": "0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0",
+        "nonce": "0x382e3f5cc5b9ff970ea8d43c11c306786d3e688a28980c630000000000000000",
+        "callData": "0x1cff79cd000000000000000000000000e7f1725e7734ce288f8367e1bb143e90bb3f0512000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000843eb77925a2f1a0be913d5848932306ee258efcd0cbbc69020b2734c33ce0e5a2d52ba5e500000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000020ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff00000000000000000000000000000000000000000000000000000000",
+        "callGasLimit": "0xf44c0",
+        "verificationGasLimit": "0x16e360",
+        "preVerificationGas": "0x24bf0",
+        "maxFeePerGas": "0x41136d9a",
+        "maxPriorityFeePerGas": "0x3b9aca00",
+        "paymaster": "0x0165878a594ca255338adfa4d48449f69242eb8f",
+        "paymasterVerificationGasLimit": "0x493e0",
+        "paymasterPostOpGasLimit": "0x186a0",
+        "paymasterData": "0x",
+        "signature": "0xa2f1a0be913d5848932306ee258efcd0cbbc69020b2734c33ce0e5a2d52ba5e50000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000c000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000376aac07ad725e01357b1725b5cec61ae10473c0000000000000000000000000000000000000000000000000000000000000041c74b823438d7a632b26f425e4788ec3cd99bb19d5c1341e88a232e50a2a4a55724fa09c7cb1ac691e4855d6b4aba2efc788b5e828cd674e38a514ccd9f31232c1b00000000000000000000000000000000000000000000000000000000000000"
+      },
+      "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+    ]
+  },
+  "bundlerResponse": {
+    "httpStatus": 200,
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "error": {
+        "code": -32601,
+        "message": "Method not found"
+      }
+    }
+  },
+  "supportedEntryPoints": {
+    "httpStatus": 200,
+    "body": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "error": {
+        "code": -32601,
+        "message": "Method not found"
+      }
+    }
+  },
+  "userOpReceipt": null,
+  "transactionReceipt": null,
+  "actualGasCost": null,
+  "actualGasUsed": null,
+  "l1DataFee": null,
+  "precompilePresent": null
+}

@@ -35,6 +35,7 @@ pub mod encoding;
 pub mod fhe;
 pub mod ids;
 pub mod merkle;
+pub mod sealed_secret;
 pub mod signature;
 
 /// Errors of this crate's parsing and validation.
@@ -53,6 +54,8 @@ pub enum Error {
     /// A credential value of the wrong length for its kind, a P-256 key not on the curve, or the
     /// zero address (eligibility §1).
     InvalidCredential,
+    /// Leaf-list bytes that are not a canonical, sorted `abi.encode(LeafEntry[])` (eligibility §3).
+    InvalidLeafList,
 }
 
 impl fmt::Display for Error {
@@ -66,6 +69,7 @@ impl fmt::Display for Error {
             Self::NonCanonicalText => f.write_str("not the canonical text form"),
             Self::EmptyTree => f.write_str("Merkle tree without leaves"),
             Self::InvalidCredential => f.write_str("invalid credential for its kind"),
+            Self::InvalidLeafList => f.write_str("invalid leaf list"),
         }
     }
 }

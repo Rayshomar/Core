@@ -11,10 +11,13 @@ const TABLE: &str = "_sqlx_migrations";
 /// Migrations embedded at compile time from `db/migrations/` (`db/Design.md` §6).
 static MIGRATOR: Migrator = sqlx::migrate!("db/migrations");
 
+/// The size of the connection pool.
+pub const MAX_CONNECTIONS: u32 = 10;
+
 /// Opens the connection pool to `database_url` (`DATABASE_URL`).
 pub async fn create_pool(database_url: &str) -> Result<PgPool, sqlx::Error> {
     PgPoolOptions::new()
-        .max_connections(10)
+        .max_connections(MAX_CONNECTIONS)
         .connect(database_url)
         .await
 }

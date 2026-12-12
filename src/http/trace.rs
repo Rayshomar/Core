@@ -20,9 +20,9 @@ use uuid::Uuid;
 /// The response header that carries the request ID.
 const REQUEST_ID_HEADER: HeaderName = HeaderName::from_static("x-request-id");
 
-/// A request's ID, a UUID v7 that Core makes up itself.
-#[derive(Clone, Copy)]
-struct RequestId(Uuid);
+/// A request's ID, a UUID v7 that Core makes up itself; handlers read it as an `Extension`.
+#[derive(Clone, Copy, Debug)]
+pub struct RequestId(pub Uuid);
 
 /// Wraps `router` so that every request, 404s included, gets a request ID (returned in
 /// `x-request-id`) and a `request` span with the fields above plus an empty `attempt_id`

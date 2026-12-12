@@ -18,7 +18,7 @@ use sqlx::migrate::Migrator;
 static MIGRATOR: Migrator = sqlx::migrate!("db/migrations");
 
 /// Tables built by the migrations (`db/Design.md` §4).
-const TABLES: [&str; 24] = [
+const TABLES: [&str; 27] = [
     "organization",
     "deployer",
     "election",
@@ -36,17 +36,20 @@ const TABLES: [&str; 24] = [
     "dkg_message",
     "key_material",
     "core_secret.dsk_share",
+    "core_secret.dkg_snapshot",
     "tally",
     "partial_decryption",
     "result",
     "tally_attestation",
     "board_entry",
+    "db_board_ballot_state",
+    "db_board_ballot_checkpoint",
     "state_transition",
     "wasm_artifact",
 ];
 
 /// Every fixed-length `bytea` column: table, column, required length in bytes.
-const FIXED_LENGTH: [(&str, &str, usize); 34] = [
+const FIXED_LENGTH: [(&str, &str, usize); 36] = [
     ("deployer", "address", 20),
     ("election_attempt", "bbsc_address", 20),
     ("election_attempt", "eligibility_root", 32),
@@ -60,6 +63,8 @@ const FIXED_LENGTH: [(&str, &str, usize); 34] = [
     ("contract", "address", 20),
     ("contract", "deploy_tx", 32),
     ("ballot", "leaf", 32),
+    ("db_board_ballot_state", "leaf", 32),
+    ("board_entry", "tally_guard", 36),
     ("ballot", "payload_hash", 32),
     ("ballot", "user_op_hash", 32),
     ("ballot", "tx_hash", 32),
@@ -84,23 +89,29 @@ const FIXED_LENGTH: [(&str, &str, usize); 34] = [
 ];
 
 /// `bytea` columns of variable length (credentials and signatures, ballot and call data, cached
-/// public keys).
-const VARIABLE_LENGTH: [(&str, &str); 9] = [
+/// public keys, backend DKG data, the leaf list).
+const VARIABLE_LENGTH: [(&str, &str); 11] = [
+    ("election_attempt", "leaf_list"),
     ("participant", "credential"),
     ("participant", "pop"),
     ("participant", "replacement_auth"),
     ("ballot", "payload"),
     ("chain_tx", "calldata"),
+    ("dkg_session", "backend_data"),
     ("key_material", "data"),
     ("board_entry", "payload"),
     ("board_entry", "signature"),
     ("board_entry", "submitter_signature"),
 ];
 
-/// `bytea` columns of schema `core_secret`: `hash` is 32 bytes and `data` is variable. Not in
-/// `FIXED_LENGTH` because the probe leaves `destroyed_at` NULL, which `dsk_share`'s own CHECK
-/// rejects; the length is pinned by the conformance tests of #128.
-const CORE_SECRET_BYTEA: [(&str, &str); 2] = [("dsk_share", "hash"), ("dsk_share", "data")];
+/// `bytea` columns of schema `core_secret`: `hash` is 32 bytes and `data` is variable.
+/// The generic length probe only covers the public schema.
+const CORE_SECRET_BYTEA: [(&str, &str); 4] = [
+    ("dsk_share", "hash"),
+    ("dsk_share", "data"),
+    ("dkg_snapshot", "hash"),
+    ("dkg_snapshot", "data"),
+];
 
 /// db/Design.md §6: schema `core_secret`, and every table and every column of `public` and
 /// `core_secret`, carry a `COMMENT ON`. Tables outside `public` are named with their schema.

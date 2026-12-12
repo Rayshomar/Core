@@ -4,11 +4,16 @@
 # backend (BA-06). Review M1-4-07; CI job `release-features`.
 #
 # `--workspace` unifies the features of every member, a superset of what each release binary
-# (Core-API, rayshomar-cli, the WASM modules) builds with on its own.
+# (Core-API, rayshomar-cli, the WASM modules) builds with on its own. Pass --features to
+# check additional release feature selections against the same forbidden list.
 set -eu
 
-tree=$(cargo tree --workspace --edges features,no-dev --target all --prefix none)
-found=$(printf '%s\n' "$tree" | grep -E 'feature "(test-keys|insecure-dev[^"]*)"' | sort -u || true)
+# The package's resolved feature list includes command-line selections even when the tree has
+# no dependency edge labelled with the feature (for example, a directly selected workspace root).
+tree=$(cargo tree --workspace --edges normal,build --target all --prefix none --format '{p}|{f}|' "$@")
+found=$(printf '%s\n' "$tree" | awk -F '|' '
+    NF >= 3 && $(NF-1) ~ /(^|,)(test-keys|insecure-dev[^,]*)(,|$)/ { print $1 ": " $(NF-1) }
+' | sort -u)
 if [ -n "$found" ]; then
     echo "Release builds would enable test-only features:" >&2
     echo "$found" >&2

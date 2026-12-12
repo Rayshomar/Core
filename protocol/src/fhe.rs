@@ -4,9 +4,9 @@
 //! `docs/protocols/ballot-submission.md` §1 and §5 ([SM-03], [BS-25]),
 //! `docs/protocols/key-generation.md` §1 (`tfhe_params`, `crs_max_bits`).
 //!
-//! Features: everything here except [`verify_ballot`] is in the default `client` feature and
-//! builds for wasm32. `server` adds [`verify_ballot`], which expands ballots homomorphically and
-//! is native only. `test-keys` adds [`test_keys`].
+//! The default `client` feature builds for wasm32. `server` adds [`verify_ballot`], which expands
+//! ballots homomorphically and is native only. `test-keys` adds [`test_keys`]. The recovered
+//! development client key reader is available only with native `insecure-dev`.
 //!
 //! Untrusted bytes are read only through [`read_ek`], [`read_evk`], [`read_crs`] and
 //! [`read_ballot`], which check the size limit, the election's hash or shape, and conformance;
@@ -264,6 +264,8 @@ pub fn crs_max_bits(params: TfheParams, shape: &BallotShape) -> Result<usize, Er
 /// Kind of TFHE object read from outside, each with its size limit ([DF-02]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ObjectKind {
+    /// The full local client key, serialized by the development dealer.
+    ClientKey,
     /// EK, a `CompactPublicKey`.
     Ek,
     /// EvK, a `ServerKey` with its casting key.
@@ -303,9 +305,10 @@ impl ObjectKind {
     /// [`ObjectKind::Ballot`]'s 1 MiB bounds what [`safe_serialize`] writes, including test
     /// ballots split into several proven lists of about 18.7 kB each. A ciphertext grows by
     /// about 16,500 bytes per block, so the widest tally entry (*W* = 64, 32 blocks) stays
-    /// under the floor. The limit for the DSK shares comes with their format (#39).
+    /// under the floor. The development dealer's client key uses the 1 MiB floor.
     pub fn size_limit(self) -> u64 {
         match self {
+            Self::ClientKey => 1 << 20,
             Self::Ek => 1 << 20,
             Self::Evk => 256 << 20,
             Self::Crs => 4608 << 10,
@@ -354,6 +357,10 @@ pub trait TfheObject: Serialize + Versionize + Named {
 /// A TFHE object [`safe_deserialize`] may read. Ballots are not: they are read with
 /// [`read_ballot`], which also checks conformance ([DF-03]).
 pub trait SafeDeserialize: TfheObject + DeserializeOwned + Unversionize {}
+
+impl TfheObject for tfhe::ClientKey {
+    const KIND: ObjectKind = ObjectKind::ClientKey;
+}
 
 impl TfheObject for CompactPublicKey {
     const KIND: ObjectKind = ObjectKind::Ek;
@@ -408,6 +415,31 @@ pub fn safe_serialize<T: TfheObject>(obj: &T) -> Result<Vec<u8>, Error> {
 /// after their hash is checked, by [`read_evk`].
 pub fn safe_deserialize<T: SafeDeserialize>(bytes: &[u8]) -> Result<T, Error> {
     read(bytes, T::KIND.size_limit())
+}
+
+/// Reads the development dealer's client key after its envelope has been authenticated.
+/// Checks the version, size, compute parameters and decryption key dimension before returning
+/// the integer key used for tally entries ([DF-01], [DF-02], [KG-14]).
+#[cfg(all(feature = "insecure-dev", not(target_arch = "wasm32")))]
+pub fn read_development_client_key(
+    params: TfheParams,
+    bytes: &[u8],
+) -> Result<tfhe::integer::ClientKey, Error> {
+    let expected = params.compute().into();
+    // TFHE's key reader or key view can panic on structurally invalid key material.
+    std::panic::catch_unwind(|| {
+        let client: tfhe::ClientKey = read(bytes, ObjectKind::ClientKey.size_limit())?;
+        if client.computation_parameters() != expected {
+            return Err(Error::NotConformant);
+        }
+        let (integer, ..) = client.into_raw_parts();
+        let key = integer.into_raw_parts();
+        if key.encryption_key().lwe_dimension() != key.parameters().encryption_lwe_dimension() {
+            return Err(Error::NotConformant);
+        }
+        Ok(tfhe::integer::ClientKey::from_raw_parts(key))
+    })
+    .map_err(|_| Error::Malformed)?
 }
 
 /// Reads `T` within its kind's size limit, after checking `keccak256(bytes) == hash`, and checks

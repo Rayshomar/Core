@@ -44,3 +44,4 @@ Later ADRs:
 | [0071](0071-canonical-tally-computation.md) | Compute the cipher tally in one canonical way on listed platforms | Accepted |
 | [0072](0072-spk-fingerprint-and-webauthn-signature-rules.md) | Adopt the SPK fingerprint format and bound WebAuthn indices and signature bytes | Accepted |
 | [0073](0073-conformance-tests-on-the-issue-branch-and-reviews-in-the-issue-mr.md) | Commit conformance tests to the issue branch and keep each issue's review and fixes in its merge request | Accepted |
+| [0074](0074-select-entrypoint-v08-provisionally.md) | Select EntryPoint v0.8 provisionally for the first public L2 targets | Proposed |

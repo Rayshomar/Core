@@ -13,7 +13,9 @@
 
 ## 2. TFHE objects
 
-> **Status:** 🚧 Partly implemented: [`protocol::fhe`](../../protocol/src/fhe.rs) (rustdoc: `cargo doc -p protocol --features server,test-keys`) writes and reads the EK, EvK, CRS and ballots with safe serialization and the versioned header only, refuses input over each kind's measured size limit before parsing (`ObjectKind::size_limit`), reads the EK, EvK and CRS after checking their hashes and with conformance to `tfhe_params` (`read_ek`, `read_evk`, `read_crs`), and reads ballots in their canonical form only, with conformance parameters from their `BallotShape` and the CRS (`read_ballot`). Only `protocol::fhe` may call `tfhe::safe_serialization` ([clippy.toml](../../clippy.toml)). Raw `bincode` is banned from workspace code by cargo-deny ([deny.toml](../../deny.toml)). Ballot proofs are verified by `verify_ballot` (feature `server`, [ballot submission §5](ballot-submission.md#5-verification-and-inclusion)). Cipher tally entries are read with their measured limit and conformance to `tfhe_params` and *W* (`read_tally_entry`). Remaining: publishing the cipher tally and `tally_hash` (#28, #42), DSK shares (#39), and Core-API and the CLI, which will use these readers.
+> **Status:** 🚧 Partly implemented: [`protocol::fhe`](../../protocol/src/fhe.rs) (rustdoc: `cargo doc -p protocol --features server,test-keys`) writes and reads the EK, EvK, CRS and ballots with safe serialization and the versioned header only, refuses input over each kind's measured size limit before parsing (`ObjectKind::size_limit`), reads the EK, EvK and CRS after checking their hashes and with conformance to `tfhe_params` (`read_ek`, `read_evk`, `read_crs`), and reads ballots in their canonical form only, with conformance parameters from their `BallotShape` and the CRS (`read_ballot`). Only `protocol::fhe` may call `tfhe::safe_serialization` ([clippy.toml](../../clippy.toml)). Raw `bincode` is banned from workspace code by cargo-deny ([deny.toml](../../deny.toml)). Ballot proofs are verified by `verify_ballot` (feature `server`, [ballot submission §5](ballot-submission.md#5-verification-and-inclusion)). Cipher tally entries are read with their measured limit and conformance to `tfhe_params` and *W* (`read_tally_entry`). The development dealer uses the same bounded serialization for its client key before encryption ([key generation §7](key-generation.md#7-backends)). Development recovery authenticates the encrypted key and checks the decoded key against the compute parameters before decrypting conformant tally entries ([threshold decryption §1.1](threshold-decryption.md#11-development-proof)). Remaining: publishing the cipher tally and `tally_hash` (#28, #42), and Core-API and CLI integration.
+> The no-chain coordinator checks published EK, EvK and CRS with those readers before unlock. Worker EvK loads apply the same checks after restart.
+
 
 **[DF-01]** TFHE objects (EK, EvK, CRS, ballot lists, cipher tally, DSK shares) MUST be serialized with TFHE-rs's **safe serialization** (`tfhe::safe_serialization` in Rust, the `safe_serialize` / `safe_deserialize` methods in the JS API):
 
@@ -32,7 +34,7 @@ Requirements:
 
 ## 3. Hashing and domain separation
 
-> **Status:** 🚧 Partly implemented: every row of the encoding table below except the replacement, the no-chain ballot signature hash ([DF-20]), and `ElectionConfig` with `config_hash`, are in [`protocol::encoding`](../../protocol/src/encoding.rs) (rustdoc: `cargo doc -p protocol`), tested against Foundry vectors. The eligibility leaves are in [`protocol::merkle`](../../protocol/src/merkle.rs), tested against OpenZeppelin vectors. Remaining: the replacement hash and the registration statistics (#59), the BBSC side (#26).
+> **Status:** 🚧 Partly implemented: The shared encodings, including the no-chain ballot signature hash ([DF-20]) and `ElectionConfig` with `config_hash`, live in [`protocol::encoding`](../../protocol/src/encoding.rs) and are tested against Foundry vectors. The development tally and partial digests live in the [native backend](../../wasm/dkg/src/insecure_dev/decryption.rs). The eligibility leaves are in [`protocol::merkle`](../../protocol/src/merkle.rs), tested against OpenZeppelin vectors. Remaining: the replacement hash and the registration statistics (#59), the BBSC side (#26).
 
 The hash function is **keccak256** everywhere data is referenced on chain, so contracts can verify it cheaply. Every hashed message starts with a domain tag, except the one listed as an exception:
 
@@ -43,6 +45,11 @@ The hash function is **keccak256** everywhere data is referenced on chain, so co
 | *(OpenZeppelin standard leaf, no tag)* | Eligibility leaves | [eligibility](eligibility.md#3-the-eligibility-tree-state-starting) |
 | `rayshomar/ballot/v1` | ZK proof metadata of a ballot | [ballot submission](ballot-submission.md#1-the-ballot-payload) |
 | `rayshomar/dkg/v1` | DKG session ID | [key generation](key-generation.md#1-parties-and-parameters) |
+| `rayshomar/dkg-message/v1` | Ceremony signature on a DKG message ([KG-08], [KG-09]) | [key generation §4](key-generation.md#4-message-transport) |
+| `rayshomar/insecure-dev/share/v1` | Commitment to a development dealer share | [key generation §7](key-generation.md#7-backends) |
+| `rayshomar/insecure-dev/transcript/v1` | Development ceremony transcript hash | [key generation §7](key-generation.md#7-backends) |
+| `rayshomar/insecure-dev/tally/v1` | Cipher tally digest inside the development partial proof | [threshold decryption §1.1](threshold-decryption.md#11-development-proof) |
+| `rayshomar/insecure-dev/partial/v1` | Signature binding a development share to its session, party and tally | [threshold decryption §1.1](threshold-decryption.md#11-development-proof) |
 | `rayshomar/board/v1` | No-chain board entries | §6 |
 | `rayshomar/config/v1` | `config_hash`, the hash of the BBSC configuration that authorities sign in DKG round 0 ([BA-21](../adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)); encoding below | [key generation](key-generation.md#4-message-transport) |
 | `rayshomar/receipt/v1` | Submission receipt signed by Core-API's operator key ([BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability)) | [ballot submission](ballot-submission.md#2-aided-path-erc-4337) |
@@ -62,6 +69,9 @@ Payload hashes are always taken over the exact serialized bytes (`payload_hash =
 | Replacement | `keccak256(abi.encode("rayshomar/replace/v1", bytes32 reg_msg_new))` |
 | Ballot metadata | `abi.encode("rayshomar/ballot/v1", uint256 chain_id, address bbsc, bytes32 eligibility_leaf)` (the proof's metadata bytes, not hashed) |
 | `session_id` | `keccak256(abi.encode("rayshomar/dkg/v1", uint256 chain_id, address bbsc))` |
+| DKG message | `keccak256(abi.encode("rayshomar/dkg-message/v1", bytes32 session_id, uint16 round, uint16 from, uint16 to, bytes payload, bytes32 approval_commitment))` |
+| Development tally digest | `keccak256(abi.encode("rayshomar/insecure-dev/tally/v1", string tfhe_params, uint8 tally_width, bytes32 ek_hash, bytes32 evk_hash, bytes32 crs_hash, bytes32[] entry_hashes))`, with `keccak256(entry_bytes)` for each entry in tally order |
+| Development partial | `keccak256(abi.encode("rayshomar/insecure-dev/partial/v1", bytes32 session_id, uint16 party, bytes32 tally_digest, bytes32 commitment))`, using the development tally digest above and the commitment from [key generation §7](key-generation.md#7-backends) |
 | Board entry | `keccak256(abi.encode("rayshomar/board/v1", uint64 seq, bytes32 prev_hash, uint8 kind, bytes payload, uint64 timestamp))` (§6) |
 | `config_hash` | Below ([DF-07]) |
 | Receipt | `keccak256(abi.encode("rayshomar/receipt/v1", bytes32 user_op_hash, address bbsc, uint64 received_at))` |
@@ -69,6 +79,12 @@ Payload hashes are always taken over the exact serialized bytes (`payload_hash =
 | No-chain ballot signature | `keccak256(abi.encode(bytes metadata, bytes32 payload_hash))`, with `metadata` the ballot metadata bytes; untagged ([DF-20]) |
 
 `kind` is the credential kind code of [eligibility §1](eligibility.md#1-credentials); `credential` is the stored value (P-256 `x‖y`, 64 bytes, or an address, 20 bytes); `election_id` is the UUID's 16 bytes. In no-chain mode `chain_id = 0` and `bbsc` is the board ID (§5).
+
+**DKG messages.** Sender and recipient indices start at 1 in party-list order, with `0xffff` for broadcast. Round 0 broadcasts the 32 serialized bytes of the party's ephemeral X25519 public key as `payload`. Validation rejects keys that yield an all-zero X25519 shared result. Round 0's `approval_commitment` is `keccak256(abi.encode(string backend_id, string tfhe_params, Party[] parties, uint8 t, uint32 crs_max_bits, bytes32 config_hash, VerifierPolicy verifier_policy))`, using the shared configuration types below. The crate checks that the approval encoding fits within 16 MiB before encoding or hashing it and computes the commitment once per inbox. Later rounds use a zero `approval_commitment` and carry backend data as `payload`, encrypted for a named recipient (§7). The digest is signed in the party's credential format ([DF-21]).
+
+The board carries `abi.encode(bytes payload, bytes signature)` as the data named by its BlobRef, with sender derived from the entry's party leaf. The signature inside those bytes authenticates the ceremony message. The no-chain submitter separately signs the board entry payload (§6).
+
+The development tally digest is local to the backend proof. The board's `tally_hash` follows the cipher tally format in §2.
 
 - **[DF-17]** Every domain-tagged hash and the ballot metadata MUST be encoded exactly as in the table above, with `abi.encode` and the listed field types; `abi.encodePacked` MUST NOT be used for them ([ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md)).
 - **[DF-20]** The no-chain ballot signature MUST be over `keccak256(abi.encode(bytes metadata, bytes32 payload_hash))` as in the table above. It is the only hash without a tag of its own ([ADR-0070](../adr/0070-external-id-format-and-untagged-no-chain-signature-hash.md)).
@@ -102,7 +118,7 @@ The encoding of a WebAuthn assertion is not unique: anyone can append bytes to a
 
 ## 4. Large data and blob references
 
-> **Status:** 🚧 Partly implemented: `BlobRef` and its [DF-05] check (`BlobRef::matches`) are in [`protocol::encoding`](../../protocol/src/encoding.rs). Remaining: fetching, the availability checks ([DF-06]) and the archive ([DF-16]).
+> **Status:** 🚧 Partly implemented: `BlobRef` and its [DF-05] check (`BlobRef::matches`) are in [`protocol::encoding`](../../protocol/src/encoding.rs). Core-API streams no-chain DKG artifacts from the configured Kubo endpoint and checks committed size, digest and availability before use ([DF-05], [DF-06]). General pinning and the archive ([DF-16]) remain pending.
 
 Large objects are stored according to the attempt's strategy ([BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability)). The BBSC refers to each of them with a **BlobRef**:
 
@@ -128,6 +144,8 @@ For `calldata`, the bytes are located through the event that carries them (trans
 | Partial decryptions + proofs | Small to medium (backend-dependent) | any |
 | Result | Small | storage |
 
+**Eligibility leaf list (Proposed, #37).** The bytes are `abi.encode(LeafEntry[])` with `LeafEntry = (uint8 role, uint8 kind, bytes credential, uint64 weight)`, the fields of each leaf ([eligibility §3](eligibility.md#3-the-eligibility-tree-state-starting)), in `leaf_index` order, that is sorted by leaf ascending ([`protocol::merkle::encode_leaf_list`](../../protocol/src/merkle.rs); `decode_leaf_list` refuses any other bytes). Its BlobRef has the election's storage strategy, the keccak256 and size of the bytes and an empty `uri`. In no-chain mode Core-API stores the bytes when it freezes the participants and serves them at `GET /v1/attempts/{attempt_id}/leaf-list`; on an EVM board they travel in `initialize`'s calldata (#52).
+
 **[DF-05]** Every consumer MUST check `keccak256(bytes) == hash` before using fetched bytes.
 
 **[DF-06]** Before a step uses an off-chain object, its availability MUST be checked ([BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability)): a DKG message that cannot be fetched counts as missing for its round, keys that cannot be fetched block `unlock()`, and verifiers do not attest a tally or result whose inputs they cannot fetch.
@@ -140,7 +158,7 @@ Off-chain objects stay available beyond Core-API's own pinning ([BA-11](../adr/B
 
 ## 5. API and identifier conventions
 
-> **Status:** 🚧 Partly implemented: the identifier types, the external ID check ([DF-18]) and the strict text forms ([DF-19]) are in [`protocol::ids`](../../protocol/src/ids.rs). Remaining: the HTTP/JSON side, which is Core-API's.
+> **Status:** 🚧 Partly implemented: the identifier types, the external ID check ([DF-18]) and the strict text forms ([DF-19]) are in [`protocol::ids`](../../protocol/src/ids.rs). The HTTP/JSON side is built for the organization, election and participant endpoints of the Main API (`src/Design.md` §4: external IDs, verifier addresses and UUIDs are checked before they are stored); the other endpoints check theirs as they are built.
 
 - **JSON over HTTP** (Core-API). Large binary objects are transferred as `application/octet-stream` or referenced by URI, never embedded in JSON.
   - **[DF-19]** Hashes, public keys, signatures and other byte strings MUST be written as `0x` and lowercase hex. Addresses MUST be all lowercase, or mixed case with a valid EIP-55 checksum. UUIDs MUST be hyphenated lowercase. Core-API MUST reject every other form (uppercase hex, hex without `0x`, a wrong checksum, simple, `urn:uuid:` or braced UUIDs) before it compares or stores the value ([review M1-1-03](../reviews/2026-10-20-m1-1-encodings.md#m1-1-03-non-canonical-hex-and-uuid-text-is-accepted)).
@@ -159,7 +177,7 @@ Off-chain objects stay available beyond Core-API's own pinning ([BA-11](../adr/B
 
 ## 6. No-chain board entries
 
-> **Status:** 🚧 Partly implemented: the entry hash and the kind codes are in [`protocol::encoding`](../../protocol/src/encoding.rs). The `board_entry` table exists, append-only by trigger ([db/Design.md §4.16](../../db/Design.md#416-board_entry-core-owned-no-chain-mode-only), [ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md) point 4). Core-API's `DbBoard` ([Core-API §7](../../src/Design.md#7-bulletin-board-abstraction)) appends the signed, hash-chained log with receipts, appends an authority's DKG message only with its party's signature and stores it ([DF-13], DKG messages), and marks its configuration entry as a test election ([DF-15]); Core-API serves the log with every signature and `test_election: true` at `GET /v1/attempts/{attempt_id}/board` ([DF-14], [DF-15]); `protocol::board::verify_log` checks a served log. **Proposed:** a receipt's signature is the entry's own operator signature, since the new entry is the head when the receipt is issued. Remaining: partials and attestations ([DF-13], #38).
+> **Status:** 🚧 Partly implemented: the entry hash and the kind codes are in [`protocol::encoding`](../../protocol/src/encoding.rs). The `board_entry` table exists, append-only by trigger ([db/Design.md §4.16](../../db/Design.md#416-board_entry-core-owned-no-chain-mode-only), [ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md) point 4). Core-API's `DbBoard` ([Core-API §7](../../src/Design.md#7-bulletin-board-abstraction)) appends the signed, hash-chained log with receipts, stores authority signatures for DKG messages and partials, verifier signatures for tally and result attestations ([DF-13]), and voter ballot signatures ([DF-20], [DF-21]). Core-API serves the log with every signature and `test_election: true` at `GET /v1/attempts/{attempt_id}/board` ([DF-14], [DF-15]). [`protocol::board`](../../protocol/src/board.rs) checks the chain, entry formats and signatures through all nine kinds. **Proposed:** a receipt's signature is the entry's own operator signature, since the new entry is the head when the receipt is issued.
 
 In no-chain mode, which is for development and tests only ([BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)), the bulletin board is an append-only, hash-chained log in the Core DB ([BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)):
 
@@ -172,13 +190,26 @@ In no-chain mode, which is for development and tests only ([BA-10](../adr/Base_A
 | `timestamp` | `uint64`: Core's clock |
 | `entry_hash` | `keccak256(abi.encode("rayshomar/board/v1", seq, prev_hash, kind, payload, timestamp))` ([DF-17]) |
 | `signature` | Core's operator key over `entry_hash` (secp256k1, EIP-191) |
-| Submitter signature | For DKG messages and partials, the authority's SSK signature over `keccak256(payload)`, whose payload names the authority's leaf; for attestations, the verifier's account-key signature. Empty for Core's own entries |
+| Submitter signature | DKG messages and partials carry the named authority's SSK signature over `keccak256(payload)`. Attestations carry the verifier's account-key signature. Ballots carry the voter's signature as specified in the proposed payload below. Core's own entries leave it empty. |
+
+The ABI layouts of the **Proposed** payloads are in [`protocol::board`](../../protocol/src/board.rs).
+
+- Kind 2 (`Ballot`) carries the leaf, consecutive index, payload hash, role, credential kind, weight, board ID, credential, Merkle proof, BlobRef and inline bytes. Its submitter signature is the voter's signature over [DF-20], in the format of [DF-21]. The verifier checks the proof against the configuration's eligibility root. Clients with an independently known board ID use `verify_log_for_board` to bind the ballot signature checks to that board.
+- Kind 3 (`BallotVerification`) carries one batch of parallel index, status and witness lists. The witness slot carries the reason code for a rejection, the newer verified index for a skip, or zero for verification. `DbBoard` accepts verified and rejected under `single`. Core signs the entry with its operator key.
+- Kind 5 (`CipherTally`) carries the counted indices in ascending ballot-index order. The counted-list hash and BlobRef commit to `abi.encode(uint64[])` of those indices ([DF-05]). `DbBoard` checks the claimed count and compares the indices with its verified ballot set under `single` ([TD-05]). The cipher-tally BlobRef's hash is `tally_hash`. The event exposes the matching cipher-tally bytes for calldata and storage, or the IPFS reference for off-chain storage. The counted list remains inline. Ballots and the counted list use storage on storage elections and calldata otherwise, while the cipher tally and partials use the frozen election strategy (BA-11). Earlier development entries with references alone remain readable for inspection. They lack the evidence required by current log verification and leave the decryption window closed.
+- Kind 6 (`Attestation`) carries the session ID, subject (1 tally, 2 result), verifier address and attested hash. The verifier signs `keccak256(payload)` in the kind-2 encoding of [DF-21]. Log verification checks the signature against the verifier set in the configuration entry.
+- Kind 7 (`PartialDecryption`) carries the session ID, party leaf, BlobRef, and inline bytes for the inline storage strategies. Core uses leaf zero and only the operator signature. Authorities provide their party-list leaf's signature over `keccak256(payload)` ([DF-13], [DF-21]). Admission and log verification check inline bytes against the BlobRef ([DF-05]) and require off-chain references to contain a complete CID that is valid as the bare `ipfs://` authority. The verifier also applies the empty-URI rule to inline ballots. Clients with an independently known board ID can use `verify_log_for_board` to bind DKG messages, partials and attestations to its session.
+- Kind 8 (`ElectionResult`) carries the result bytes and their keccak256 hash. The entry carries the operator signature, and log verification checks the hash against the bytes.
+- Kind 9 action 1 (`PublishKeys`) carries `abi.encode(PublishedKeys)` with the EK, EvK, CRS, ordered VK references and transcript hash. EK, CRS and VK references follow the frozen strategy. EvK is an IPFS reference under every strategy. Core checks that the signed references resolve to the finalized artifacts before unlock ([KG-13], [DF-05], [DF-06], [DF-23]). Cold EvK loads verify the signed prefix in pages through the Unlock entry. The development dealer broadcast can restore the inline EK, CRS and VK mirrors against the signed references after the snapshot is gone.
+- Kind 9 action 8 (`PartialVerification`) carries `abi.encode(PartialVerification)` in its transition data. It records Core's finding on the named party's partial and carries only the operator signature.
+- Kind 9 actions 9 and 10 (`OpenDkgRound` and `CloseDkgRound`) carry `abi.encode(DkgRound)` with the session ID and zero-based round. Only the operator signs these transitions. The opening entry’s timestamp plus `dkgRoundSecs` in the signed configuration sets the admission deadline, inclusive ([KG-12]). The kind-4 message carries the ceremony payload and signature using the configured inline or off-chain storage strategy. The managed board checks the development dealer's sender and recipient routes and bounds the inline data, declared artifact size and outer signature before encoding the entry. Core verifies the committed size and hash after fetching ([KG-10], [DF-05], [DF-06]).
+- An authenticated no-chain equivocation can appear as two different, signed payloads in the same slot. The action-6 abort’s existing blame reference commits to the evidence stored in the session mirror, which identifies both entries by hash.
 
 - Core returns `(seq, entry_hash, head_hash)` as a signed receipt for every submission.
 - Anyone given the log can verify the chain of hashes and signatures.
 
 Requirements ([ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md)):
-- **[DF-13]** Core-API MUST append an authority's DKG message or partial only with a valid signature by the SSK of a party-list leaf named in its payload, and a verifier's attestation only with a valid signature by an approved verifier's account key. It MUST store that signature in the entry.
+- **[DF-13]** Core-API MUST append an authority's DKG message or partial only with a valid signature by the SSK of a party-list leaf named in its payload, and a verifier's attestation only with a valid signature by an approved verifier's account key. It MUST store that signature in the entry. ✅ Implemented on `DbBoard` for DKG messages, partials, tally attestations and result attestations.
 - **[DF-14]** Core-API MUST serve an attempt's board log, entries and signatures, so clients can verify it themselves.
 - **[DF-15]** Core-API MUST mark a no-chain election as a test election in its API and in the board's configuration entry.
 - The `board_entry` table is append-only, enforced by a trigger and by DB grants ([db/Design.md §4.16](../../db/Design.md#416-board_entry-core-owned-no-chain-mode-only)).
@@ -192,11 +223,15 @@ Decided in [ADR-0066](../adr/0066-cryptographic-building-blocks.md).
 
 - **[DF-08]** Encryption to a party's public key MUST use HPKE (RFC 9180) in base mode with DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and ChaCha20-Poly1305. Each use binds its context in the HPKE `info`; for DKG payloads, see [KG-19].
 
+🚧 [The DKG transport](../../wasm/dkg/src/hpke.rs) uses `abi.encode("rayshomar/dkg-hpke/v1", bytes32 session_id, uint16 round, uint16 recipient)` as `info` and empty associated data. One encapsulation encrypts one payload. Its wire bytes are the 32-byte encapsulated key followed by the ciphertext with its 16-byte authentication tag. The development dealer uses the same transport for shares. Organizer token delivery is separate.
+
 X25519 is not post-quantum ([security model §5.1](../security-model.md#51-post-quantum-status-of-published-data), T33).
 
 **Sealed secrets.** One versioned envelope holds every secret that a participant's device keeps at rest: the browser's `SealedSecret` ([wasm/Design.md §3](../../wasm/Design.md#3-shared-types-and-conventions)), the CLI keystore and DSK share backups ([key generation §6](key-generation.md#6-storing-dsk-shares)). Core-API's own share is envelope-encrypted under a KEK instead ([BA-07](../adr/Base_Architecture.md#ba-07-core-api-key-share)); the KEK wrap format and `kek_id` are in [Core-API §8](../../src/Design.md#8-keys-and-secrets).
 
 - **[DF-09]** The envelope MUST carry a header with its version, its kind and the Argon2id parameters, and MUST encrypt with XChaCha20-Poly1305 under a key derived from the passphrase with Argon2id.
+
+🚧 [The shared codec](../../protocol/src/sealed_secret.rs) implements the version 1 passphrase envelope. The 15-byte header contains a big-endian `uint16` version (1), a `uint8` kind (1 for a signing key, 2 for a decryption share), and three big-endian `uint32` Argon2id costs (memory in KiB, iterations, lanes). The header is the AEAD associated data. The remaining bytes are a random 16-byte salt, a random 24-byte nonce and the ciphertext ending in a 16-byte tag. The codec rejects ciphertext bodies over 1 MiB before copying them or deriving a key. Argon2id v1.3 derives a 32-byte key. The codec accepts 19–256 MiB of memory, 2–10 iterations and 1–4 lanes. The default costs are 19 MiB, 2 iterations and 1 lane. The development DSK plaintext holds the 32-byte session ID, the big-endian `uint16` party index and the 32-byte share; its reader checks the corresponding ciphertext length before deriving a key. The CLI keystore and backup integration are tracked in #43 and #63.
 
 Unlocking is by passphrase; the operating system's keychain comes later. **Proposed:** a WebAuthn PRF output as a further unlock method in browsers.
 

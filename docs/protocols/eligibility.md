@@ -1,6 +1,6 @@
 # Eligibility and Credentials
 
-> **Status:** 🚧 Partly implemented · **Scope:** who may submit to a BBSC, and how that is proven on chain · **Last updated:** 2026-10-21
+> **Status:** 🚧 Partly implemented · **Scope:** who may submit to a BBSC, and how that is proven on chain · **Last updated:** 2026-11-01
 >
 > Decisions: [BA-02 P1](../adr/Base_Architecture.md#ba-02-design-principles) (no PII), [BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent) (authorities register with tokens), [BA-12](../adr/Base_Architecture.md#ba-12-signature-schemes) (signature schemes), [BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility) (tokens, replacement, statistics, token-only, attempt-bound registration), [BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle) (authority exclusion, register early, mapping retention), [ADR-0065](../adr/0065-canonical-encodings.md) (replacement and statistics formats), [ADR-0066](../adr/0066-cryptographic-building-blocks.md) (WebAuthn assertions, token encryption), [ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md) (scheduled start), [ADR-0068](../adr/0068-v1-scope-archive-and-retention.md) (v1 deferrals), [ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md) (typed `reg_msg` and replacement encodings). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `EL-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
@@ -10,7 +10,7 @@ The Interface decides **who** is eligible, by opaque external ID. This document 
 
 ## 1. Credentials
 
-> **Status:** 🚧 Partly implemented: the credential kinds and their values ([`protocol::credential::Credential`](../../protocol/src/credential.rs)) and the WebAuthn rule [EL-15] ([`protocol::signature`](../../protocol/src/signature.rs)), tested against the vectors of `test-vectors/signatures.json` (rustdoc: `cargo doc -p protocol`). Remaining: uniqueness [EL-01] and authority registration in Core-API (#36), the SAC (#29, #30).
+> **Status:** 🚧 Partly implemented: the credential kinds and their values ([`protocol::credential::Credential`](../../protocol/src/credential.rs)) and the WebAuthn rule [EL-15] ([`protocol::signature`](../../protocol/src/signature.rs)), tested against the vectors of `test-vectors/signatures.json` (rustdoc: `cargo doc -p protocol`); in Core-API, credential uniqueness per election [EL-01] and authorities registering only a kind 1 or 2 key with a token [EL-02] ([`registration`](../../src/registration.rs), `tests/registration_conformance.rs`). Remaining: the SAC (#29, #30).
 
 | Kind | Code | Value stored | Used by | Proves control by |
 |---|---|---|---|---|
@@ -27,7 +27,10 @@ The Interface decides **who** is eligible, by opaque external ID. This document 
 
 ## 2. Registration (state `Ready`)
 
-> **Status:** 🚧 Partly implemented: `reg_msg` and PoP verification ([EL-04], [EL-05]) are in [`protocol`](../../protocol/src/signature.rs), tested against `test-vectors/signatures.json`. Remaining: registration, tokens and their storage in Core-API (#36), replacement ([EL-06], [EL-13], #59).
+> **Status:** 🚧 Partly implemented: `reg_msg` and PoP verification ([EL-04], [EL-05]) are in [`protocol`](../../protocol/src/signature.rs), tested against `test-vectors/signatures.json`. Core-API issues one-time tokens (stored as SHA-256 hashes, single use, with expiry) and registers credentials in `ready` through the Main API (voters only, [EL-03]) and with a token (voters and authorities), verifying the PoP for the current attempt before storing it, and reports the registration progress ([`registration`](../../src/registration.rs), `tests/registration_conformance.rs`). Remaining: replacement ([EL-06], [EL-13]), `token_only` ([EL-16]) and the statistics (#59).
+
+> [!NOTE]
+> **Proposed** (built by #140, not yet confirmed by the owner): the endpoints, status codes and check order of [`registration`](../../src/registration.rs) and Swagger; a token of 32 bytes from the OS RNG written `0x` and 64 lowercase hex digits, valid 7 days by default and 30 at most; one identical 401 for every bad token; a second registration of a participant refused (D-07 of #36).
 
 ```mermaid
 sequenceDiagram
@@ -80,7 +83,7 @@ The signature encodings and the exact accept rules are in [data formats §3.1](d
 - **[EL-05]** Core-API MUST verify the PoP before storing a credential.
 - A participant MAY replace their credential while the attempt is in `Ready`. **[EL-06]** Once a credential is registered, Core-API MUST accept a replacement only with either a signature by the currently registered credential over the new `reg_msg`, or a fresh one-time token. The Interface's bearer token alone can register a first credential but cannot replace one ([BA-18](../adr/Base_Architecture.md#ba-18-registration-and-eligibility)). **[EL-13]** The signature MUST be over `keccak256(abi.encode("rayshomar/replace/v1", bytes32 reg_msg_new))`, made the same way as the PoP for the old credential's kind ([ADR-0065](../adr/0065-canonical-encodings.md), encoding [ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md)). `reg_msg_new` includes the attempt number, so the authorization cannot be replayed in another attempt. The last valid registration wins.
 - Voters without a credential when Starting begins are **excluded** from the attempt.
-- Authorities without a credential are excluded only after the Interface confirms it, having been shown the resulting *n*, *t* and collusion bound. Core-API refuses a start with missing authorities until then, and refuses any configuration with *t* > *n* ([BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle)). **[EL-17]** When a scheduled start time is reached with an authority missing and no confirmation, Core-API MUST keep the attempt in `Ready` and report the missing authorities ([ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md)).
+- Authorities without a credential are excluded only after the Interface confirms it, having been shown the resulting *n*, *t* and collusion bound. Core-API refuses a start with missing authorities until then, and refuses any configuration with *t* > *n* ([BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle)). **[EL-17]** When a scheduled start time is reached with an authority missing and no confirmation, Core-API MUST keep the attempt in `Ready` and report the missing authorities ([ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md)). 🚧 Core-API's scheduler runs the guarded start at the start time; with an authority missing it writes nothing, logs their number and reports it as `missing_authorities` on the election read until they register ([`workers::scheduler`](../../src/workers/scheduler.rs), `tests/scheduler.rs`); the Interface's confirmation of an exclusion is #60.
 - Registration stays before Starting. **[EL-07]** Clients SHOULD register participants at invitation time ([BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle)).
 - **[EL-08]** Clients SHOULD remind them before the freeze ([BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle)).
 - **[EL-09]** Clients SHOULD show them their registration status ([BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle)).
@@ -89,7 +92,7 @@ The signature encodings and the exact accept rules are in [data formats §3.1](d
 
 ## 3. The eligibility tree (state `Starting`)
 
-> **Status:** 🚧 Partly implemented: the leaf ([DF-17]), the tree, proofs and `verify_proof` ([EL-10]) are in [`protocol::merkle`](../../protocol/src/merkle.rs), byte-identical to OpenZeppelin's `StandardMerkleTree` on the vectors of `test-vectors/merkle.json`. Remaining: building and publishing the tree and the statistics in Core-API (#36), the on-chain checks of §4 (#27, #29).
+> **Status:** 🚧 Partly implemented: the leaf ([DF-17]), the tree, proofs and `verify_proof` ([EL-10]) are in [`protocol::merkle`](../../protocol/src/merkle.rs), byte-identical to OpenZeppelin's `StandardMerkleTree` on the vectors of `test-vectors/merkle.json`. Core-API freezes the participants with a credential in the start's transaction, writes each leaf, `leaf_index` and proof, the root and the leaf list (the **Proposed** encoding of [data formats §4](data-formats.md#4-large-data-and-blob-references)), records them in the no-chain board's configuration and serves each participant's proof and, in no-chain mode, the leaf-list bytes ([`registry::freeze`](../../src/registry/freeze.rs), `tests/starting_conformance.rs`). Remaining: the registration statistics ([EL-14], #59), the publication on an EVM board (#52), the on-chain checks of §4 (#27, #29).
 
 At Starting step 2 Core-API freezes the participant set and builds one Merkle tree per attempt.
 

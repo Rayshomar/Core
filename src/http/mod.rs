@@ -4,13 +4,17 @@
 //! reference documentation appears in Swagger UI at `/docs` (reference lives in code, BA-01).
 
 mod board;
+mod elections;
+mod lifecycle;
 mod ops;
+mod participants;
+mod registration;
 mod trace;
 
 use std::sync::Arc;
 
 use axum::Router;
-use axum::routing::get;
+use axum::routing::{get, post};
 use sqlx::PgPool;
 use utoipa::openapi::security::{Http, HttpAuthScheme, SecurityScheme};
 use utoipa::{Modify, OpenApi};
@@ -21,7 +25,7 @@ use crate::config::Config;
 use crate::error::{ApiError, ErrorBody};
 use crate::secrets::Secrets;
 
-pub use trace::{observe, record_attempt_id};
+pub use trace::{RequestId, observe, record_attempt_id};
 
 /// State shared by every handler; later tasks add their services here.
 #[derive(Clone)]
@@ -34,6 +38,7 @@ pub struct AppState {
     pub main_api: MainApiAuth,
     /// The configured secrets, once loaded ([`AppState::with_secrets`]); `/v1/ready` checks each.
     pub secrets: Option<Secrets>,
+    pub(crate) lifecycle: Option<crate::elections::transitions::Lifecycle>,
 }
 
 impl AppState {
@@ -44,6 +49,7 @@ impl AppState {
             config,
             main_api,
             secrets: None,
+            lifecycle: None,
         }
     }
 
@@ -51,6 +57,14 @@ impl AppState {
     pub fn with_secrets(self, secrets: Secrets) -> Self {
         Self {
             secrets: Some(secrets),
+            ..self
+        }
+    }
+
+    /// Shares the scheduler's lifecycle and selected DKG backend with HTTP handlers.
+    pub fn with_lifecycle(self, lifecycle: crate::elections::transitions::Lifecycle) -> Self {
+        Self {
+            lifecycle: Some(lifecycle),
             ..self
         }
     }
@@ -73,11 +87,35 @@ impl Modify for BearerScheme {
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(ops::health, ops::ready, board::log),
+    paths(
+        ops::health,
+        ops::ready,
+        board::log,
+        elections::create_organization,
+        elections::create_election,
+        elections::get_election,
+        elections::edit_election,
+        participants::add,
+        participants::remove,
+        participants::list,
+        registration::issue_token,
+        registration::register,
+        registration::progress,
+        registration::token_context,
+        registration::register_with_token,
+        lifecycle::start,
+        lifecycle::stop,
+        lifecycle::cancel,
+        lifecycle::eligibility_proof,
+        lifecycle::leaf_list
+    ),
     components(schemas(ErrorBody)),
     modifiers(&BearerScheme),
     tags(
         (name = "Operations", description = "Health, readiness and metrics for operators"),
+        (name = "Elections", description = "Organizations and elections: create, read, and edit while the current attempt is in Ready"),
+        (name = "Life cycle", description = "Start, stop and cancel the current attempt"),
+        (name = "Participants", description = "Voters and authorities by external ID, while the current attempt is in Ready"),
         (name = "Election data", description = "Cached on-chain data and, in no-chain mode, the board log")
     ),
     info(
@@ -90,16 +128,63 @@ struct ApiDoc;
 
 /// Builds the router with every route under `/v1`, Swagger UI at `/docs`, JSON 404 and 405
 /// responses, and the request tracing of [`observe`]. The Main API routes sit on a sub-router
-/// behind the Bearer check; the operations routes and `/docs` stay open (§4).
+/// behind the Bearer check; the operations routes and `/docs` stay open (§4), and the token
+/// registration routes check the registration token in their body instead (BA-08).
 pub fn router(state: AppState) -> Router {
     // Later tasks add the Main API endpoints here.
     let main_api = state.main_api.protect(
-        Router::<AppState>::new().route("/v1/attempts/{attempt_id}/board", get(board::log)),
+        Router::<AppState>::new()
+            .route("/v1/organizations", post(elections::create_organization))
+            .route("/v1/elections", post(elections::create_election))
+            .route(
+                "/v1/elections/{election_id}",
+                get(elections::get_election).patch(elections::edit_election),
+            )
+            .route(
+                "/v1/elections/{election_id}/participants",
+                get(participants::list).post(participants::add),
+            )
+            .route(
+                "/v1/elections/{election_id}/participants/remove",
+                post(participants::remove),
+            )
+            .route(
+                "/v1/elections/{election_id}/registration-tokens",
+                post(registration::issue_token),
+            )
+            .route(
+                "/v1/elections/{election_id}/registrations",
+                post(registration::register),
+            )
+            .route(
+                "/v1/elections/{election_id}/registration-progress",
+                get(registration::progress),
+            )
+            .route("/v1/elections/{election_id}/start", post(lifecycle::start))
+            .route("/v1/elections/{election_id}/stop", post(lifecycle::stop))
+            .route(
+                "/v1/elections/{election_id}/cancel",
+                post(lifecycle::cancel),
+            )
+            .route(
+                "/v1/elections/{election_id}/eligibility-proof",
+                post(lifecycle::eligibility_proof),
+            )
+            .route("/v1/attempts/{attempt_id}/board", get(board::log))
+            .route(
+                "/v1/attempts/{attempt_id}/leaf-list",
+                get(lifecycle::leaf_list),
+            ),
     );
     let router = Router::new()
         .merge(SwaggerUi::new("/docs").url("/api-docs/openapi.json", ApiDoc::openapi()))
         .route("/v1/health", get(ops::health))
         .route("/v1/ready", get(ops::ready))
+        .route(
+            "/v1/registration/context",
+            post(registration::token_context),
+        )
+        .route("/v1/registration", post(registration::register_with_token))
         .merge(main_api)
         .fallback(|| async { ApiError::NotFound("route not found".into()) })
         .method_not_allowed_fallback(|| async { ApiError::MethodNotAllowed })

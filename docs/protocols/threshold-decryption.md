@@ -1,6 +1,6 @@
 # Threshold Decryption
 
-> **Status:** 📐 Interface designed · protocol: development backend now, production backend to be chosen ([BA-06](../adr/Base_Architecture.md#ba-06-threshold-key-backend)) · **Scope:** turning the cipher tally into a public result in state `Finishing` · **Last updated:** 2026-10-20
+> **Status:** 🚧 Native development interface implemented · production backend to be chosen ([BA-06](../adr/Base_Architecture.md#ba-06-threshold-key-backend)) · **Scope:** turning the cipher tally into a public result in state `Finishing` · **Last updated:** 2026-12-04
 >
 > Decisions: [BA-06](../adr/Base_Architecture.md#ba-06-threshold-key-backend) (interface), [BA-07](../adr/Base_Architecture.md#ba-07-core-api-key-share) (Core holds one share), [BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent) (key-holder agent), [BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust) (chain data, independent submission), [BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability) (pinning), [BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship) (partials per party), [BA-16](../adr/Base_Architecture.md#ba-16-deadline-schedule) (deadlines), [BA-21](../adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters) (verifier set), [BA-22](../adr/Base_Architecture.md#ba-22-tally-attestations) (tally attestations, re-verification, minimum counted set), [BA-23](../adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results) (Core first, attested results), [ADR-0066](../adr/0066-cryptographic-building-blocks.md) (*q* = 1 with `insecure-dev`), [ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md) (verifier attestations, `invalid_partials`), [ADR-0068](../adr/0068-v1-scope-archive-and-retention.md) (disagreement reports deferred). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `TD-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
@@ -10,6 +10,8 @@ Only the **cipher tally** is ever decrypted, never an individual ballot. Before 
 
 ## 1. Interface
 
+> **Status:** 🚧 The [shared decryption interface](../../wasm/decryption/src/lib.rs) exposes backend-neutral tally and partial data. The [development backend](../../wasm/decryption/src/insecure_dev.rs) implements all three operations and exercises them in an in-process encrypted tally conformance test ([TD-01], [TD-10], [DF-01], [DF-02]). Core Finishing (#42), the key-holder agent (#44), verifier commands (#45) and production backend evaluation (#68) are separate work.
+
 | Function | Input | Output | Who runs it |
 |---|---|---|---|
 | `partial_decrypt` | $\mathrm{DSK}_k$, cipher tally $\mathbf{c}_{\text{tally}}$, `session_id` | share $\delta_k$, proof $\pi_k^{\text{dec}}$ | Each key holder: authorities in their key-holder agent ([BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent)), Core-API natively |
@@ -17,6 +19,14 @@ Only the **cipher tally** is ever decrypted, never an individual ballot. Before 
 | `combine` | ≥ *t* valid $(k, \delta_k)$ | plaintext tally vector | Verifiers, Core-API, anyone |
 
 **[TD-01]** Any backend-specific preprocessing of $\mathbf{c}_{\text{tally}}$ (for example, preparing ciphertexts so noise flooding is possible) is part of the backend and MUST be deterministic and publicly recomputable.
+
+### 1.1 Development proof
+
+`insecure-dev/v1` uses each party's Shamir share as its partial ([ADR-0066](../adr/0066-cryptographic-building-blocks.md) point 3). The party opens its sealed share for the supplied session and checks each cipher tally entry against the recorded TFHE parameters and tally width ([data formats §2](data-formats.md#2-tfhe-objects)). It signs the partial digest defined in [data formats §3](data-formats.md#3-hashing-and-domain-separation) with its DKG credential. Computing the digest requires only the public context and the exact tally bytes in entry order. The backend performs no homomorphic preprocessing.
+
+The proof uses the DKG credential's signature encoding, including WebAuthn assertions ([data formats §3.1](data-formats.md#31-signature-encodings)). It has the same 64 KiB size limit as DKG signatures.
+
+`verify_partial` looks up the session, party, credential and share commitment from the party's approved [verification key](key-generation.md#7-backends), checks the session and party index, recomputes the commitment from the supplied share and verifies the signature. `combine` checks the EK, EvK and CRS hashes, rejects invalid or duplicate partials and interpolates the key from the approved threshold of distinct shares. It authenticates and reads the encrypted client key with a size limit and compute parameter checks, then decrypts the bounded, conformant entries. The caller supplies the approved session, threshold and outputs and checks the attestation gate before requesting a partial (§§2–3). Publishing a threshold of development shares exposes the full key ([key generation §7](key-generation.md#7-backends)).
 
 ## 2. Flow
 
@@ -45,13 +55,17 @@ sequenceDiagram
 2. **Tally attestations** (§3). Verifiers re-verify, recompute and attest. After *q* attestations for the posted `tally_hash`, and only if the counted list has at least `min_counted` entries, the BBSC opens the decryption window with a deadline.
 3. **Partials.** Core-API posts its own partial first, with its operator key. Then each authority's agent fetches $\mathbf{c}_{\text{tally}}$, checks its hash and the open window, computes `$(\delta_k, \pi_k^{\text{dec}})$` and posts them through the SAC/PSC path ([BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)), with its leaf, through a bundler its operator chooses ([BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship), [BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)).
 4. **Result** (§4). Verifiers run `verify_partial` on every posted partial, combine *t* valid ones, decode the result per ballot type and attest it. Once *q* result attestations exist, anyone may post the result, and the attempt becomes `Finished`. Core-API also verifies partials and may record its findings (`postPartialVerification`), but they are informational.
-5. **Failure.** If the tally attestations are missing at their deadline, fewer than *t* partials were posted by the decryption deadline, or no result has *q* attestations when the result window ends (`invalid_partials`, §4), Core-API marks the attempt `Failed` ([BA-15](../adr/Base_Architecture.md#ba-15-election-attempts-and-transitions), [BA-23](../adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results)). The deadlines are part of one schedule ([BA-16](../adr/Base_Architecture.md#ba-16-deadline-schedule)).
+5. **Failure.** Core-API fails the attempt after the attestation deadline if the tally falls short of *q* attestations, after the decryption deadline if fewer than *t* parties posted partials, or after the result deadline if at least *t* parties posted partials and no result hash has *q* attestations (`invalid_partials`, §4). The deadlines are part of one schedule ([BA-15](../adr/Base_Architecture.md#ba-15-election-attempts-and-transitions), [BA-16](../adr/Base_Architecture.md#ba-16-deadline-schedule), [BA-23](../adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results)).
+
+> **Proposed:** When the tally has fewer than `min_counted` ballots, the decryption window stays closed even with *q* tally attestations. `DbBoard` and the scheduler use `attestation_timeout` after the tally attestation deadline in this case (S12). The corresponding BBSC rule is tracked in #28.
 
 ## 3. Tally attestations
 
+> **Status:** 🚧 `DbBoard` authenticates tally attestations from the configured verifier set and opens the decryption window at the *q*-th distinct attestation of the posted tally if the length of the verified, committed counted list reaches `min_counted` ([TD-04], [TD-05], [TD-15]). The BBSC is #28 and verifier and agent commands are #44 and #45.
+
 A threshold decryption service can be misused as a **decryption oracle**. If the coordinator posted an individual ballot (or a "tally" of a single ballot) as $\mathbf{c}_{\text{tally}}$, honest key holders would decrypt that voter's choices ([security model T18](../security-model.md#4-threats-and-mitigations)). Core-API is the coordinator *and* holds a share, and it also posts the verification flags that decide which ballots are counted (T22). So the check is delegated to **verifiers** and enforced on chain:
 
-- **Verifier set.** The Interface proposes the verifier set (addresses), *q* and `min_counted`. They are DKG session parameters, and every authority approves them in DKG round 0 ([BA-21](../adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters), [key generation §1](key-generation.md#1-parties-and-parameters)). **[TD-02]** *q* MUST be at least 2; *q* = 1 is allowed only with the `insecure-dev` backend ([ADR-0066](../adr/0066-cryptographic-building-blocks.md)). **[TD-03]** Core-API MUST NOT be a verifier.
+- **Verifier set.** The Interface proposes the verifier set (addresses), *q* and `min_counted`. They are DKG session parameters, and every authority approves them in DKG round 0 ([BA-21](../adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters), [key generation §1](key-generation.md#1-parties-and-parameters)). **[TD-02]** *q* MUST be at least 2; *q* = 1 is allowed only with the `insecure-dev` backend ([ADR-0066](../adr/0066-cryptographic-building-blocks.md)). **[TD-03]** Core-API MUST NOT be a verifier. 🚧 Core-API checks both on every election create and edit, comparing addresses as bytes. The one-verifier exception requires explicit runtime backend selection, checked on create and edit and again before Starting freezes the configuration. The [BBSC](../../contracts/src/BulletinBoard.sol) enforces both requirements when freezing its configuration. [Configuration guards](../../src/elections/guards.rs) · [Lifecycle](../../src/elections/transitions.rs)
 - **What a verifier checks.** A verifier runs `rayshomar-cli attest-tally`, which ([BA-22](../adr/Base_Architecture.md#ba-22-tally-attestations)):
   1. fetches the attempt's ballots and re-verifies the proof of every ballot that can affect the counted list: under `single`, every ballot of each leaf; under `last_counts`, each leaf's ballots from newest to oldest until the first valid one;
   2. derives the counted list from its own results and the re-voting policy, without relying on Core's flags;
@@ -74,6 +88,8 @@ A threshold decryption service can be misused as a **decryption oracle**. If the
 - If all *q* attesting verifiers collude with Core, the protection fails ([security model T19](../security-model.md#4-threats-and-mitigations)). Anyone can recompute the tally later and detect it.
 
 ## 4. Result attestation and failure
+
+> **Status:** 🚧 `DbBoard` accepts partials within the decryption window, with Core first, and counts each configured party once ([TD-11], [TD-12], [TD-13]). Findings are informational. The board accepts signed result attestations from the opening of the decryption window through the result deadline. It accepts the result with *q* distinct attestations of one hash and enforces the failure rules ([SM-22], [SM-23]). The BBSC is #28 and Core-API's result posting is #42.
 
 Core-API holds one share and could otherwise see the result first and then turn the attempt into a failure ([security model T24](../security-model.md#4-threats-and-mitigations)). So ([BA-23](../adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results)):
 

@@ -35,9 +35,28 @@ pub enum ApiError {
     /// 409: the request conflicts with the current state.
     #[error("conflict: {0}")]
     Conflict(String),
+    /// 409 with its own code: a transition the attempt's state or a guard refuses (e.g.
+    /// `not_ready`, `authorities_missing`); the message never carries an external ID.
+    #[error("refused: {message}")]
+    Refused {
+        /// The snake_case error code.
+        code: &'static str,
+        /// Why, for the caller.
+        message: String,
+    },
     /// 413: the request body is too large.
     #[error("payload too large")]
     PayloadTooLarge,
+    /// 422: well-formed JSON with values the endpoint refuses. `code` is `validation_failed`, or
+    /// the staging code of a feature that a later issue lifts (e.g. `target_pending_52`); the
+    /// message lists every problem by field name and never echoes a value.
+    #[error("unprocessable: {message}")]
+    Unprocessable {
+        /// The snake_case error code.
+        code: &'static str,
+        /// The problems, separated by `; `.
+        message: String,
+    },
     /// 503: a dependency is not available.
     #[error("service unavailable: {0}")]
     ServiceUnavailable(String),
@@ -73,11 +92,15 @@ impl ApiError {
                 "method not allowed".into(),
             ),
             Self::Conflict(m) => (StatusCode::CONFLICT, "conflict", m.clone()),
+            Self::Refused { code, message } => (StatusCode::CONFLICT, code, message.clone()),
             Self::PayloadTooLarge => (
                 StatusCode::PAYLOAD_TOO_LARGE,
                 "payload_too_large",
                 "payload too large".into(),
             ),
+            Self::Unprocessable { code, message } => {
+                (StatusCode::UNPROCESSABLE_ENTITY, code, message.clone())
+            }
             Self::ServiceUnavailable(m) => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "service_unavailable",
@@ -189,10 +212,28 @@ mod tests {
             ),
             (ApiError::Conflict("m".into()), 409, "conflict", "m"),
             (
+                ApiError::Refused {
+                    code: "not_ready",
+                    message: "m".into(),
+                },
+                409,
+                "not_ready",
+                "m",
+            ),
+            (
                 ApiError::PayloadTooLarge,
                 413,
                 "payload_too_large",
                 "payload too large",
+            ),
+            (
+                ApiError::Unprocessable {
+                    code: "validation_failed",
+                    message: "m".into(),
+                },
+                422,
+                "validation_failed",
+                "m",
             ),
             (
                 ApiError::ServiceUnavailable("m".into()),

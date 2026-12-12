@@ -122,6 +122,63 @@ pub fn verify_proof(root: B256, leaf: B256, proof: &[B256]) -> bool {
         == root
 }
 
+#[allow(missing_docs)] // the documentation is the struct's and the field comments
+mod sol_types {
+    alloy_sol_types::sol! {
+        /// One entry of the published leaf list (eligibility §3): the fields of a [`leaf`].
+        ///
+        /// **Proposed** (#37, the owner confirms in the issue MR): the leaf list is
+        /// `abi.encode(LeafEntry[])` in `leaf_index` order, that is sorted by [`leaf`] ascending;
+        /// its BlobRef has the election's storage strategy, `hash` the keccak256 of the bytes,
+        /// their `size` and an empty `uri`.
+        #[derive(Debug, Default, PartialEq, Eq, Hash)]
+        struct LeafEntry {
+            /// A [`Role`] code.
+            uint8 role;
+            /// A credential kind code (eligibility §1).
+            uint8 kind;
+            /// The stored credential value.
+            bytes credential;
+            /// Voter weight; 0 for authorities.
+            uint64 weight;
+        }
+    }
+}
+pub use sol_types::LeafEntry;
+
+/// The leaf-list bytes `abi.encode(LeafEntry[])` of `entries`, given in `leaf_index` order
+/// (**Proposed**, [`LeafEntry`]).
+pub fn encode_leaf_list(entries: &[LeafEntry]) -> Vec<u8> {
+    <sol_data::Array<LeafEntry>>::abi_encode(entries)
+}
+
+/// The [`leaf`] of a leaf-list entry; [`Error::InvalidLeafList`] for an unknown role or kind code.
+fn entry_leaf(e: &LeafEntry) -> Result<B256, Error> {
+    let role = Role::try_from(e.role).map_err(|_| Error::InvalidLeafList)?;
+    let kind = CredentialKind::try_from(e.kind).map_err(|_| Error::InvalidLeafList)?;
+    Ok(leaf(role, kind, &e.credential, e.weight))
+}
+
+/// Reads leaf-list bytes: exactly the canonical `abi.encode(LeafEntry[])` of entries with known
+/// role and kind codes, sorted by leaf ascending ([`Error::InvalidLeafList`] otherwise). The
+/// caller checks the bytes against their BlobRef first ([DF-05]).
+pub fn decode_leaf_list(bytes: &[u8]) -> Result<Vec<LeafEntry>, Error> {
+    let entries =
+        <sol_data::Array<LeafEntry>>::abi_decode(bytes).map_err(|_| Error::InvalidLeafList)?;
+    // Re-encoding refuses trailing bytes, other offsets and non-canonical words.
+    if encode_leaf_list(&entries) != bytes {
+        return Err(Error::InvalidLeafList);
+    }
+    let leaves = entries
+        .iter()
+        .map(entry_leaf)
+        .collect::<Result<Vec<_>, _>>()?;
+    if !leaves.windows(2).all(|w| w[0] < w[1]) {
+        return Err(Error::InvalidLeafList);
+    }
+    Ok(entries)
+}
+
 /// A participant's proof of eligibility (`wasm/Design.md` §3): their leaf's fields, the leaf and
 /// its Merkle proof.
 #[derive(Clone, Debug, PartialEq, Eq)]

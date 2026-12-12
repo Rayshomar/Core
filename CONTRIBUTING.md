@@ -60,6 +60,10 @@ python3 -m unittest discover scripts/tests && python3 scripts/req-ids.py
 
 The FHE-heavy tests of `protocol` (keys, proofs, expansion) are outside `cargo test --workspace`, in the `fhe-test` job, except `ballot_tally` (the homomorphic side of `single_choice/v1` and the canonical tally), which takes about an hour and is in `fhe-test-long` (see [CI](#ci)); run them all when you change `protocol::fhe` or `protocol::ballot`: `cargo test -p protocol --release --features server,test-keys`. Dependencies are optimised in dev and test builds too (`[profile.dev.package."*"]` in `Cargo.toml`), because unoptimised TFHE-rs takes minutes for one CRS.
 
+Run the native threshold-key conformance suite with `cargo test -p decryption --release --features insecure-dev --test threshold_conformance`, as in the `fhe-test` job. The optimized profile runs key generation in the opt-in development backend. `cargo test -p dkg --test envelope_conformance` checks share storage, and the workspace tests also check the release gate.
+
+Release artifacts use the default feature graph. Check it with `scripts/release-features.sh`. To check a candidate release feature selection, pass `--features` to the script. For example, `scripts/release-features.sh --features rayshomar-core/insecure-dev` must fail because Core-API forwards the feature to the native DKG backend ([KG-14], BA-06).
+
 ## Reporting Issues
 
 Include the following when reporting a bug:
@@ -79,7 +83,7 @@ Include the following when reporting a bug:
 | `fmt` | `cargo fmt --all --check` |
 | `clippy` (with [clippy.toml](clippy.toml): `tfhe::safe_serialization` only in `protocol::fhe`) | `cargo clippy --workspace --all-targets -- -D warnings`, then `cargo clippy -p protocol --all-targets --features server,test-keys -- -D warnings` |
 | `test` (PostgreSQL service, runs #74's migration test) | `export DATABASE_URL=postgresql://parsa:parsa@127.0.0.1:5432/crypto_db` (see [db/README.md](db/README.md)), then `cargo test --workspace` |
-| `fhe-test` (every test target of `protocol` but `ballot_tally`) | `cargo test -p protocol --release --features server,test-keys --lib --test <each file of protocol/tests but ballot_tally>`, then `--doc` |
+| `fhe-test` | `cargo test -p protocol --release --features server,test-keys --lib --test <each file of protocol/tests but ballot_tally>`, then `--doc`. Run the threshold-key command above. |
 | `fhe-test-long` (about an hour, on the runner tagged `long-run`; see below) | `cargo test -p protocol --release --features server,test-keys --test ballot_tally` |
 | `deny` (raw `bincode` banned from workspace code, [DF-04], [deny.toml](deny.toml)) | `cargo install cargo-deny --version '^0.20' --locked --no-default-features`, then `cargo deny --workspace --all-features check bans` |
 | `release-features` (no release build enables `protocol/test-keys` or an `insecure-dev` backend, P3, BA-06) | `scripts/release-features.sh` |
@@ -95,6 +99,8 @@ A job that takes an hour or more (today `fhe-test-long`) starts on its own only 
 `tally-platform` is the platform check of the canonical tally `tally/v1` ([ADR-0071](docs/adr/0071-canonical-tally-computation.md) point 9, [ballot types §1.6](docs/protocols/ballot-types.md#16-tally-platforms)). It recomputes the reference digests of [`test-vectors/tally-v1.json`](test-vectors/tally-v1.json) on the default runner, a VM with the x86-64-v2-AES CPU model (the job checks the CPU flags) and fails on any difference: `cargo test -p protocol --release --features server,test-keys --test ballot_tally tally_v1_stages_match_the_reference_digests`. It is FHE-heavy, so it runs only when `Cargo.lock`, `rust-toolchain.toml`, `vendor/` (the patched pulp, [vendor/README.md](vendor/README.md)), the tally's code in `protocol` or the vectors change, and by hand; run it by hand before each release. On a difference the test prints the digests it computed in the file's layout. The digests in the file come only from this job's log, never from a developer machine; a new TFHE-rs version or parameter set is a new computation version, not a refresh of the digests.
 
 Jobs without a database run with `SQLX_OFFLINE=true`. Debug builds carry line tables only (`CARGO_PROFILE_DEV_DEBUG=line-tables-only`). Caches: Cargo registry (keyed on `Cargo.lock`), `target/` per job (keyed on `rust-toolchain.toml` only, so each job has one entry that every run overwrites; the job ends with `cargo clean --workspace`, so it keeps dependencies only), `sqlx-cli`, `cargo-deny`. A change to a variable that rebuilds every artifact (a `CARGO_PROFILE_*`, `RUSTFLAGS`) bumps the `-vN` of the `target/` cache keys, so the old artifacts are not carried along. Builds of replaced dependency versions stay in a `target/` entry until the toolchain or the `-vN` changes; bump the `-vN` when the entries have grown large. The runner host deletes cache entries that no job has read for 7 days, and the least recently read ones when its disk passes 80%.
+
+Every job logs `CI resources: cpu_time_seconds=… peak_memory_mib=…` after its script, including on failure. These are cgroup counters for the job container: CPU time summed over its processes and peak memory including page cache. PostgreSQL and other service containers are separate and are not included. If the runner does not expose cgroup counters, the log says `unavailable`. Compare these measurements across several pipelines before changing job concurrency or test coverage.
 
 CI/CD variables the owner may set (Settings → CI/CD → Variables), none is required:
 
