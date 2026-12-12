@@ -261,6 +261,66 @@ async fn intake_wakes_the_background_verifier_before_the_next_scheduler_tick(db:
     scheduler.await.unwrap();
 }
 
+/// [BS-19] [BS-24] A cold key fetch in an earlier Open attempt does not delay a
+/// later Closed attempt past its short cutoff. The Open ballot remains retryable.
+#[sqlx::test(migrations = "db/migrations")]
+async fn worker_verifies_a_closed_attempt_while_an_open_attempt_loads_keys(db: PgPool) {
+    const WINDOW: i64 = 11;
+    let open = ElectionFixture::open(&db, 2).await;
+    let closed = ElectionFixture::open_with_verification_window(&db, 2, WINDOW as i32).await;
+    assert!(Uuid::from(open.ceremony.attempt) < Uuid::from(closed.ceremony.attempt));
+    assert_eq!(open.ceremony.board.phase().await.unwrap(), Phase::Open);
+    seed(&open, VOTER, &open.ciphertext(VOTER)).await;
+    let open_pending = open.snapshot().await;
+    let closed_ciphertext = closed.ciphertext(VOTER);
+
+    let (entered, release) = open.ceremony.artifacts.hold(&keys().publication.evk.uri);
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let worker = tokio::spawn(open.worker().run(Duration::from_millis(100), stopped));
+    tokio::time::timeout(Duration::from_secs(30), entered.notified())
+        .await
+        .expect("the Open attempt did not start its cold EvK fetch");
+    // Both fixtures publish the same EvK. Only the fetch already in progress stays held.
+    open.ceremony.artifacts.hold.lock().unwrap().take();
+
+    seed(&closed, VOTER, &closed_ciphertext).await;
+    let cutoff = closed.end + WINDOW;
+    open.at(cutoff - 1);
+    closed.at(cutoff - 1);
+    closed
+        .lifecycle
+        .run(closed.ceremony.attempt, Edge::Close, Actor::Core)
+        .await
+        .unwrap();
+    assert_eq!(closed.ceremony.board.phase().await.unwrap(), Phase::Closed);
+    tokio::time::timeout(Duration::from_secs(WINDOW as u64), async {
+        while closed.mirror().await[0].3 != "verified" {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the Closed attempt did not verify while the Open attempt's EvK fetch was held");
+
+    open.at(cutoff + 1);
+    assert_eq!(open.snapshot().await, open_pending);
+    assert_eq!(
+        final_records(&closed).await,
+        [(0, BallotStatus::Verified, 0)]
+    );
+    assert!(closed.ceremony.log().await.pop().unwrap().timestamp <= cutoff as u64);
+
+    release.notify_one();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while open.mirror().await[0].3 != "verified" {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the Open ballot did not verify after its EvK became available");
+    stop.send(true).unwrap();
+    worker.await.unwrap();
+}
+
 /// [BS-19] [BS-25] [BT-09] [DF-03] [SM-03] [SM-04] [SM-36] The worker verifies a
 /// valid ballot in Open and rejects a proof for the wrong leaf and a nonconformant list.
 /// The status route agrees with the signed log and is scoped to both attempt and leaf.
