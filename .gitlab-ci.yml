@@ -208,6 +208,7 @@ foundry:
     - forge build
     # With no tests `forge test` prints "Nothing to compile" and exits 0 (Foundry 1.8.5, #75), so no guard is needed.
     - forge test
+    - forge doc
 
 # Research (#81): the tally-determinism quick matrix on the runner's CPU, with the FFT plan pinned
 # (force-fft-dif4) because a measured plan changes the bytes from one process to the next. Never

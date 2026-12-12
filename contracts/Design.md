@@ -87,6 +87,9 @@ The BBSC mirrors the attempt's state ([overview §8](../docs/overview.md#8-elect
 **Proposed (#28):** `attestation_timeout` also covers a tally below `min_counted` after the tally attestation deadline. Even with *q* attestations, that tally leaves the decryption window closed. The no-chain board and scheduler exercise this outcome (S12).
 
 ### 2.3 Functions (conceptual)
+
+The BBSC configuration, DKG and early lifecycle interface is documented in [`IBulletinBoard` NatSpec](src/interfaces/IBulletinBoard.sol).
+
 | Function | Caller | Phase | Effect |
 |---|---|---|---|
 | `initialize(config)` | DSC | — | Sets configuration, eligibility and key holders; phase `Locked`. The configuration has no setter |
@@ -204,18 +207,17 @@ The public L2 provider and EntryPoint combinations remain unmeasured; see the [p
 - The [prototype's local v0.8 direct `handleOps` measurements](../research/erc4337/results/local/handleops-gas.md) were 197,249 gas for native raw P-256 and 542,272 for forced Solidity, and 805,407/1,215,491 gas for 18,674/28,890-byte nonzero payloads. These exclude provider acceptance, production verification, L1 data fees and public-chain receipts ([assessment](../docs/reviews/2026-12-12-erc4337-feasibility.md)).
 - Verification flags are posted in **batches**.
 
-## 9. Repository layout and conventions (Proposed)
+## 9. Repository layout and conventions
 ```
 contracts/
   src/BulletinBoard.sol      BBSC
-  src/SmartAccount.sol       SAC
-  src/Paymaster.sol          PSC
-  src/Deployer.sol           DSC
-  src/interfaces/  src/libraries/
+  src/interfaces/           public interfaces and shared ABI types
   test/                      forge tests (incl. the cross-implementation vectors of ../test-vectors/)
   script/                    deployment scripts; encoding-vectors.sh and ballot-type-vectors.sh generate ../test-vectors/
 ```
 - Toolchain and dependencies ([ADR-0064](../docs/adr/0064-development-conventions-and-toolchain.md)): the newest stable Solidity 0.8.x, pinned to one exact version; OpenZeppelin Contracts 5.x (`MerkleProof`, `P256`, `WebAuthn`, `Create2`); Safe for the DSC ([BA-14](../docs/adr/Base_Architecture.md#ba-14-deployer-contract)). The ERC-4337 base contracts follow the EntryPoint version (§10).
+- Future contract paths (**Proposed**): `src/SmartAccount.sol`, `src/Paymaster.sol`, `src/Deployer.sol`, with shared libraries under `src/libraries/` as needed.
+- EVM target (**Proposed**): `osaka`, the Solidity 0.8.37 default. Verify support on each deployment chain (§7).
 - Every external function, event and error carries **NatSpec** (`@notice`, `@dev`, `@param`, `@return`); `forge doc` generates the reference.
 
 ## 10. Open questions

@@ -4,6 +4,7 @@ out = "out"
 libs = ["lib"]
 remappings = ["@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/"]
 solc_version = "0.8.37"
+evm_version = "osaka"
 # OpenZeppelin's P256 verifier does not compile without the optimizer (stack too deep).
 optimizer = true
 # The encoding vectors shared with the Rust tests (script/encoding-vectors.sh).

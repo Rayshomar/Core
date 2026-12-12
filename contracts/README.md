@@ -2,7 +2,7 @@
 
 How to build and test the contracts. **Design:** [Design.md](Design.md). **Function reference:** NatSpec in the sources (`forge doc`).
 
-> No contracts exist yet. The BBSC, SAC, PSC and DSC are described in [Design.md](Design.md). `src/interfaces/ElectionConfig.sol` holds the shared configuration types.
+The BBSC interface lives in [`src/interfaces/IBulletinBoard.sol`](src/interfaces/IBulletinBoard.sol). The shared configuration and party types live in [`src/interfaces/ElectionConfig.sol`](src/interfaces/ElectionConfig.sol).
 
 ## Requirements
 - [Foundry](https://book.getfoundry.sh/) (`forge`, `cast`, `anvil`)
@@ -15,7 +15,7 @@ forge build                 # compile
 forge test                  # run tests (add -vvv for traces)
 forge fmt                   # format
 forge snapshot              # gas snapshots
-forge doc                   # generate reference docs from NatSpec
+forge doc           # generate the NatSpec reference
 anvil                       # local chain for development and end-to-end tests
 script/encoding-vectors.sh ../test-vectors/encodings.json   # regenerate the encoding vectors (needs cast, jq)
 script/ballot-type-vectors.sh ../test-vectors/ballot-types.json   # regenerate the ballot parameter vectors (needs cast, jq)
@@ -26,6 +26,7 @@ script/signature-vectors.sh   # regenerate ../test-vectors/signatures.json (need
 ## Layout
 ```
 src/       contracts
+src/interfaces/  public contract interfaces and shared ABI types
 test/      forge tests
 script/    deployment scripts, encoding-vector generator
 lib/       dependencies (forge-std, openzeppelin-contracts, vendored)
