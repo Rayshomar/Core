@@ -2,6 +2,7 @@
 pragma solidity 0.8.37;
 
 import {
+    BallotRecord,
     BlobRef,
     ConfigurationPayloads,
     DkgRecord,
@@ -340,5 +341,71 @@ contract BulletinBoard is IBulletinBoard {
 
     function _eventPayload(BlobRef calldata data, bytes calldata payload) private pure returns (bytes calldata) {
         return data.strategy == CALLDATA ? payload : payload[:0];
+    }
+
+    /// @notice This function awaits ballot implementation.
+    error NotImplemented();
+
+    /// @inheritdoc IBulletinBoard
+    uint256 public constant override MAX_BALLOT_BYTES = 36_864;
+
+    /// @inheritdoc IBulletinBoard
+    function submitBallot(bytes32, bytes calldata) external pure override {
+        revert NotImplemented();
+    }
+
+    /// @inheritdoc IBulletinBoard
+    function submitBallotDirect(uint64, bytes32[] calldata, bytes calldata) external pure override {
+        revert NotImplemented();
+    }
+
+    /// @inheritdoc IBulletinBoard
+    function postVerification(uint64[] calldata, uint8[] calldata, uint64[] calldata) external pure override {
+        revert NotImplemented();
+    }
+
+    /// @inheritdoc IBulletinBoard
+    function stop() external pure override {
+        revert NotImplemented();
+    }
+
+    /// @inheritdoc IBulletinBoard
+    function close() external pure override {
+        revert NotImplemented();
+    }
+
+    /// @inheritdoc IBulletinBoard
+    function ballot(uint64) external pure override returns (BallotRecord memory) {
+        revert NotImplemented();
+    }
+
+    /// @inheritdoc IBulletinBoard
+    function storedBallot(uint64) external pure override returns (bytes memory) {
+        revert NotImplemented();
+    }
+
+    /// @inheritdoc IBulletinBoard
+    function ballotIndices(bytes32) external pure override returns (uint64[] memory) {
+        revert NotImplemented();
+    }
+
+    /// @inheritdoc IBulletinBoard
+    function leafBallotCount(bytes32) external pure override returns (uint256) {
+        revert NotImplemented();
+    }
+
+    /// @inheritdoc IBulletinBoard
+    function latestBallotIndex(bytes32) external pure override returns (uint64) {
+        revert NotImplemented();
+    }
+
+    /// @inheritdoc IBulletinBoard
+    function ballotCount() external pure override returns (uint64) {
+        revert NotImplemented();
+    }
+
+    /// @inheritdoc IBulletinBoard
+    function ballotStatusCount(BallotStatus) external pure override returns (uint64) {
+        revert NotImplemented();
     }
 }

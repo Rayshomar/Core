@@ -66,6 +66,22 @@ struct DkgRecord {
     BlobRef data;
 }
 
+/// @notice An on-chain ballot and its verification status.
+struct BallotRecord {
+    /// @dev Eligibility leaf that submitted the ballot.
+    bytes32 leaf;
+    /// @dev Keccak-256 of the entire serialized ballot payload.
+    bytes32 payloadHash;
+    /// @dev Submission block number.
+    uint64 blockNumber;
+    /// @dev Length of the submitted bytes.
+    uint32 size;
+    /// @dev Write-once final status. Initially Pending.
+    IBulletinBoard.BallotStatus status;
+    /// @dev Proposed rejection reason code. Zero for all other statuses.
+    uint64 reason;
+}
+
 /// @title Bulletin Board for a single election attempt
 /// @notice Freezes election parameters and records the attempt's DKG and lifecycle on chain.
 /// @dev **Proposed** ABI, event layouts, and error selectors. The shared ElectionConfig encoding
@@ -253,4 +269,118 @@ interface IBulletinBoard {
     /// @notice Cancels a Locked or Open attempt before the voting window expires.
     /// @dev Only the operator may cancel.
     function cancel() external;
+
+    /// @notice Proposed status codes shared with the no-chain board.
+    enum BallotStatus {
+        Pending,
+        Verified,
+        Rejected,
+        Skipped
+    }
+
+    /// @notice The voter leaf belongs to a key holder.
+    error PartyLeaf();
+    /// @notice The sender, weight and proof do not identify an eligible self-pay voter.
+    error InvalidVoterProof();
+    /// @notice The chain timestamp is before the start of voting.
+    error VotingNotStarted();
+    /// @notice The chain timestamp is before the end of voting.
+    error VotingNotEnded();
+    /// @notice This leaf has reached the configured submission cap.
+    error BallotCapReached();
+    /// @notice The leaf's latest ballot is pending or verified under the single policy.
+    error RevoteNotAllowed();
+    /// @notice The ballot payload is empty or over MAX_BALLOT_BYTES.
+    error InvalidBallotSize();
+    /// @notice No ballot exists at that index or for that leaf.
+    error UnknownBallot();
+    /// @notice The verification arrays have different lengths.
+    error InvalidVerificationBatch();
+    /// @notice The ballot already has a final status.
+    error FinalBallotStatus();
+    /// @notice The status or its witness is invalid.
+    error InvalidBallotStatus();
+
+    /// @notice Records the ballot at a zero-based index (board entry kind 2).
+    /// @param leaf The submitting voter leaf.
+    /// @param index The position of the ballot in submission order.
+    /// @param payloadHash Keccak-256 of the submitted bytes.
+    /// @param data Ballot bytes for calldata and offchain modes, empty in storage mode.
+    event BallotSubmitted(bytes32 indexed leaf, uint64 indexed index, bytes32 indexed payloadHash, bytes data);
+
+    /// @notice Records one final ballot status (board entry kind 3).
+    /// @param index The ballot index.
+    /// @param status The new final status.
+    /// @param witness Zero for verification, a reason code for rejection, or a newer ballot index for a skip.
+    event BallotVerified(uint64 indexed index, BallotStatus status, uint64 witness);
+
+    /// @notice [BS-22] Provisional maximum in bytes, shared by every storage strategy.
+    /// @return limit The largest accepted payload.
+    function MAX_BALLOT_BYTES() external view returns (uint256 limit);
+
+    /// @notice Records a pending ballot submitted by a registered SAC.
+    /// @dev [BS-12] [BS-13] [BS-14] [BS-15] [BS-16] [BS-22] [BS-23] [SM-09] [SM-35]
+    /// The SAC authenticates the voter leaf. The board refuses party leaves and applies the
+    /// Open phase, half-open voting window, per-leaf cap, re-voting policy and payload limit.
+    /// @param leaf The authenticated eligibility leaf.
+    /// @param data The entire nonempty serialized ballot payload.
+    function submitBallot(bytes32 leaf, bytes calldata data) external;
+
+    /// @notice Records a pending ballot submitted by the wallet committed in a voter leaf.
+    /// @dev [BS-14] [BS-15] [BS-16] [BS-22] [BS-23] [SM-09] The same rules as submitBallot
+    /// apply after checking the StandardMerkleTree proof of the caller's kind-3 voter leaf.
+    /// @param weight The voter weight committed in that leaf.
+    /// @param proof The sorted-pair Merkle proof against the frozen eligibility root.
+    /// @param data The entire nonempty serialized ballot payload.
+    function submitBallotDirect(uint64 weight, bytes32[] calldata proof, bytes calldata data) external;
+
+    /// @notice Posts final ballot statuses in array order, atomically, in Open or Closed.
+    /// @dev [SM-36] Only the operator can change an existing Pending status. Skipped requires
+    /// last_counts and a newer, already Verified ballot of the same leaf, including one set earlier in this call.
+    /// @param indices The zero-based ballot indices.
+    /// @param statuses The final status codes (1 Verified, 2 Rejected, 3 Skipped).
+    /// @param witnesses Zero for Verified, a reason code for Rejected, or a verified index for Skipped.
+    /// Proposed reason codes 1–10 follow protocol::fhe::Error's variant order, with zero unspecified.
+    function postVerification(uint64[] calldata indices, uint8[] calldata statuses, uint64[] calldata witnesses)
+        external;
+
+    /// @notice The operator closes Open voting early, strictly before endTime (BA-15).
+    function stop() external;
+
+    /// @notice The operator closes Open voting at or after endTime (BA-15).
+    function close() external;
+
+    /// @notice Returns an existing ballot's record.
+    /// @param index The zero-based ballot index.
+    /// @return record The ballot and its current status.
+    function ballot(uint64 index) external view returns (BallotRecord memory record);
+
+    /// @notice Returns an existing ballot's bytes in storage mode.
+    /// @param index The zero-based ballot index.
+    /// @return data The stored payload, empty in calldata and offchain modes.
+    function storedBallot(uint64 index) external view returns (bytes memory data);
+
+    /// @notice Returns one leaf's ballot indices in submission order.
+    /// @param leaf The ballot's eligibility leaf.
+    /// @return indices The zero-based indices.
+    function ballotIndices(bytes32 leaf) external view returns (uint64[] memory indices);
+
+    /// @notice Returns the total submitted by a leaf, including rejected ballots.
+    /// @param leaf The ballot's eligibility leaf.
+    /// @return count The leaf's submissions so far.
+    function leafBallotCount(bytes32 leaf) external view returns (uint256 count);
+
+    /// @notice Returns the most recent ballot index of a leaf. Reverts if the leaf has no ballots.
+    /// @param leaf The ballot's eligibility leaf.
+    /// @return index The zero-based index of its latest ballot.
+    function latestBallotIndex(bytes32 leaf) external view returns (uint64 index);
+
+    /// @notice Returns the total ballots submitted, including all statuses.
+    /// @return count The number of ballots.
+    function ballotCount() external view returns (uint64 count);
+
+    /// @notice Returns the number of submitted ballots with a particular status.
+    /// @param status The status to count.
+    /// @return count The number of ballots currently at that status.
+    function ballotStatusCount(BallotStatus status) external view returns (uint64 count);
 }
