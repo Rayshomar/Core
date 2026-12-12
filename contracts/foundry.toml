@@ -4,8 +4,12 @@ out = "out"
 libs = ["lib"]
 remappings = ["@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/"]
 solc_version = "0.8.37"
+evm_version = "osaka"
 # OpenZeppelin's P256 verifier does not compile without the optimizer (stack too deep).
 optimizer = true
+# Favor smaller runtime bytecode for the BBSC and the sources that deploy it.
+additional_compiler_profiles = [{ name = "bbsc", via_ir = true, optimizer_runs = 1 }]
+compilation_restrictions = [{ paths = "src/BulletinBoard.sol", via_ir = true, optimizer_runs = 1 }]
 # The encoding vectors shared with the Rust tests (script/encoding-vectors.sh).
 fs_permissions = [{ access = "read", path = "../test-vectors" }]
 

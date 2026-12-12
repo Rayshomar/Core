@@ -1,6 +1,6 @@
 # Ballot Submission
 
-> **Status:** 🚧 Partly implemented · **Scope:** from an encrypted ballot on the voter's device to a verified ballot on the bulletin board · **Last updated:** 2026-10-22
+> **Status:** 🚧 Partly implemented · **Scope:** from an encrypted ballot on the voter's device to a verified ballot on the bulletin board · **Last updated:** 2026-12-12
 >
 > Decisions: [BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability) (storage, ballots on chain), [BA-12](../adr/Base_Architecture.md#ba-12-signature-schemes) (signatures), [BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship) (sponsorship), [BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap) (re-voting and its limits, rejections, ballot cap, verification order, write-once statuses), [BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability) (bundlers, [client obligations](client-obligations.md)), [BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations) (stated limits), [ADR-0066](../adr/0066-cryptographic-building-blocks.md) (WebAuthn assertions), [ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md) (no-chain board, `verification_timeout`), [ADR-0068](../adr/0068-v1-scope-archive-and-retention.md) (v1 deferrals), [ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md) (typed metadata, board ID, no-chain signature). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `BS-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
@@ -77,6 +77,9 @@ sequenceDiagram
 `ballot_data` is always the full serialized `ct`: in calldata (also when the election's strategy is `offchain`) or in contract storage. Ballots never go to IPFS, so every party sees the same ballots ([BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability)).
 
 ### 2.2 What each contract MUST check
+
+> **Status:** 🚧 Partly implemented. The [BBSC](../../contracts/src/BulletinBoard.sol) enforces the aided submission checks, including the cap and re-voting policy. The SAC and PSC checks are planned in #29 and #31.
+
 - **SAC:**
   - **[BS-03]** the Merkle proof of the leaf against the root it holds for the target BBSC;
   - **[BS-04]** the signature by the credential; a WebAuthn assertion only as [EL-15] allows;
@@ -106,6 +109,9 @@ sequenceDiagram
 
 ## 3. Self-pay path
 
+> **Status:** 🚧 Partly implemented. The [BBSC](../../contracts/src/BulletinBoard.sol) checks the wallet's Merkle proof and applies the same submission rules as on the aided path. Verification and client inclusion are covered in §5.
+
+
 ```mermaid
 sequenceDiagram
     autonumber
@@ -125,7 +131,7 @@ The voter pays gas. Everything after submission is the same as on the aided path
 
 ## 4. Re-voting and rejections
 
-> **Status:** 🚧 The no-chain worker posts write-once verdicts under `single`. Voters can read the recorded status and rejection reason by attempt and leaf. EVM and `last_counts` support follow. [Voting support](../../src/http/ballots.rs)
+> **Status:** 🚧 Partly implemented. The [BBSC](../../contracts/src/BulletinBoard.sol) enforces the cap and re-voting policies, including retries after rejection and write-once statuses with a witness for `skipped`. The no-chain worker posts write-once verdicts under `single`, with [status and rejection reason available by attempt and leaf](../../src/http/ballots.rs). The tally and counted-list publication are #28. No-chain `last_counts` is #61.
 
 The BBSC keeps, per leaf, the list of that credential's ballot indices and the index of the latest one.
 
@@ -142,7 +148,7 @@ Re-votes are visible per credential on chain. A coercer who learns the credentia
 
 ## 5. Verification and inclusion
 
-> **Status:** 🚧 The [no-chain worker](../../src/workers/verifier.rs) wakes on committed intake and polls independently of the scheduler. It reads pending indices from the mirror, verifies the committed bytes using [`protocol::fhe::verify_ballot`](../../protocol/src/fhe.rs), and flushes ready batches of final statuses under `single`. The worker documents the no-chain rejection codes. [`encryption::check_inclusion`](../../wasm/encryption/src/lib.rs) reports included, mismatch or missing for the saved hash and requested leaf. Browser, EVM and CLI integration follow.
+> **Status:** 🚧 The [no-chain worker](../../src/workers/verifier.rs) wakes on committed intake and polls independently of the scheduler. It reads pending indices from the mirror, verifies the committed bytes using [`protocol::fhe::verify_ballot`](../../protocol/src/fhe.rs), and flushes ready batches of final statuses under `single`. The worker documents the no-chain rejection codes. The [BBSC](../../contracts/src/BulletinBoard.sol) accepts operator verification batches in step 4. The on-chain verification timeout is #28. [`encryption::check_inclusion`](../../wasm/encryption/src/lib.rs) reports included, mismatch or missing for the saved hash and requested leaf. Browser, EVM worker and CLI integration follow.
 
 **Core-API verification** (state `InProgress`, continuing in `Stopped`):
 1. The chain indexer sees `BallotSubmitted(leaf, index, payload_hash, …)`.
@@ -181,7 +187,7 @@ For development and tests only ([BA-10](../adr/Base_Architecture.md#ba-10-deploy
 
 ## 8. Limits
 
-> **Status:** 🚧 The no-chain voter route bounds the HTTP body and the decoded ciphertext before TFHE verification. The background worker applies the same shape-specific limit through the [TFHE ballot reader](../../protocol/src/fhe.rs). Swagger marks the limit provisional pending #66. EVM integration follows.
+> **Status:** 🚧 The no-chain voter route bounds the HTTP body and the decoded ciphertext before TFHE verification. The worker applies the same shape-specific limit through [`read_ballot`](../../protocol/src/fhe.rs). Swagger marks the limit provisional pending #66. The BBSC enforces [BS-22] and the BBSC part of [BS-23], with a **Proposed** 36,864-byte limit at the upper bound of the shape-based limit. The contract also refuses empty payloads. [Contract storage gas measurements](../../contracts/Design.md#81-bbsc-ballot-submission-measurements) show where the target chain's transaction limit can bind first. The PSC's allowance is #31.
 
 - **[BS-21]** Core-API MUST enforce a maximum payload size per ballot type and parameter set.
 - **[BS-22]** The BBSC SHOULD enforce the same limit for `calldata` and `storage`.
