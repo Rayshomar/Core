@@ -255,6 +255,49 @@ async fn intake_accepts_the_serialized_client_request(db: PgPool) {
     );
 }
 
+/// [DF-19] Equivalent hex spellings are rejected before the canonical signed request is admitted.
+#[sqlx::test(migrations = "db/migrations")]
+async fn intake_refuses_noncanonical_hex_in_the_signed_client_request(db: PgPool) {
+    let e = ElectionFixture::open(&db, 2).await;
+    let ct = e.ciphertext(VOTER);
+    let unsigned = rules::draft(
+        &e.ceremony.cast,
+        rules::Actor::Voter(VOTER),
+        e.proofs[VOTER].clone(),
+        &ct,
+    );
+    let signed = encryption::no_chain_submission(e.ceremony.attempt, unsigned, |digest| {
+        e.ceremony.cast.voters[VOTER]
+            .sign_hash(digest)
+            .unwrap()
+            .to_vec()
+            .into()
+    });
+    let canonical = serde_json::to_value(&signed).unwrap();
+    let app = e.app().await;
+    let uri = e.uri();
+    let before = e.snapshot().await;
+    for path in ["/ct", "/credential", "/signature", "/merkle_proof/0"] {
+        let hex = canonical.pointer(path).unwrap().as_str().unwrap();
+        let digits = hex.strip_prefix("0x").unwrap();
+        let uppercase = format!("0x{}", digits.to_ascii_uppercase());
+        assert_ne!(uppercase, hex, "{path} lacks lowercase hex letters");
+        for alternate in [uppercase.as_str(), digits] {
+            let mut request = canonical.clone();
+            *request.pointer_mut(path).unwrap() = json!(alternate);
+            let (status, response) = common::call(&app, "POST", &uri, None, Some(&request)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {response}");
+            assert_eq!(e.snapshot().await, before, "{path}");
+        }
+    }
+
+    let (status, receipt) = common::call(&app, "POST", &uri, None, Some(&canonical)).await;
+    assert_eq!(status, StatusCode::CREATED, "{receipt}");
+    let after = e.snapshot().await;
+    assert_eq!(after.0.len(), before.0.len() + 1);
+    assert_eq!(after.1.len(), before.1.len() + 1);
+}
+
 /// [BS-14] [SM-03] The attempt can stop during cold verification and the successful proof
 /// cannot append after the stop.
 #[sqlx::test(migrations = "db/migrations")]
