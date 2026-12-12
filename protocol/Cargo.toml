@@ -21,6 +21,7 @@ k256 = { version = "0.13.4", default-features = false, features = ["ecdsa"] }
 p256 = { version = "0.13.2", default-features = false, features = ["ecdsa"] }
 serde = { version = "1.0.229", features = ["derive"] }
 sha2 = "0.10.9"
+utoipa = { version = "6.0.0", optional = true }
 zeroize = "1.8.2"
 # Exact pin: the tally must be bit-identical across builds (ADR-0071 point 2).
 tfhe = { version = "=1.8.1", default-features = false, features = ["boolean", "shortint", "integer", "zk-pok"], optional = true }
@@ -43,6 +44,8 @@ server = ["client", "dep:rayon", "dep:pulp", "tfhe/experimental-force_fft_algo_d
 test-keys = ["client"]
 # Reading the authenticated client key recovered by the native development backend.
 insecure-dev = ["client"]
+# OpenAPI schema for the no-chain ballot request used by Core-API.
+openapi = ["dep:utoipa"]
 
 [dev-dependencies]
 # The raw format refused by every reader ([DF-04]); the version TFHE-rs 1.8.1 uses.

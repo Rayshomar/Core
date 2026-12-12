@@ -142,7 +142,7 @@ Re-votes are visible per credential on chain. A coercer who learns the credentia
 
 ## 5. Verification and inclusion
 
-> **Status:** 🚧 The [no-chain worker](../../src/workers/verifier.rs) reads pending indices from the mirror, verifies the committed bytes using [`protocol::fhe::verify_ballot`](../../protocol/src/fhe.rs), and posts batches of final statuses under `single`. The worker documents the no-chain rejection codes. [`encryption::check_inclusion`](../../wasm/encryption/src/lib.rs) reports included, mismatch or missing for the saved hash and requested leaf. Browser, EVM and CLI integration follow.
+> **Status:** 🚧 The [no-chain worker](../../src/workers/verifier.rs) wakes on committed intake and polls independently of the scheduler. It reads pending indices from the mirror, verifies the committed bytes using [`protocol::fhe::verify_ballot`](../../protocol/src/fhe.rs), and flushes ready batches of final statuses under `single`. The worker documents the no-chain rejection codes. [`encryption::check_inclusion`](../../wasm/encryption/src/lib.rs) reports included, mismatch or missing for the saved hash and requested leaf. Browser, EVM and CLI integration follow.
 
 **Core-API verification** (state `InProgress`, continuing in `Stopped`):
 1. The chain indexer sees `BallotSubmitted(leaf, index, payload_hash, …)`.
@@ -174,7 +174,7 @@ When the ballot came through Core-API's bundler endpoint, step 3 already ran bef
 > **Status:** 🚧 [`encryption::no_chain_submission`](../../wasm/encryption/src/lib.rs) builds the signed request using a client-provided signer. The [voter route](../../src/http/ballots.rs) checks eligibility, the signature and the ciphertext proof before submitting to [`DbBoard`](../../src/Design.md#7-bulletin-board-abstraction). The board rechecks authorization, phase, voting window, cap and `single` at append and returns the operator-signed receipt. Background verification and the status read are implemented for `single`. `last_counts` is #61.
 
 For development and tests only ([BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)).
-- The voter's client sends `ct` with an SSK signature over `keccak256(abi.encode(bytes metadata, bytes32 payload_hash))` ([ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md); untagged by exception, [data formats §3](data-formats.md#3-hashing-and-domain-separation), [DF-20]) and their Merkle proof to Core-API.
+- The voter's client serializes the [signed request](../../wasm/encryption/src/lib.rs) as JSON for Core-API. It contains `ct`, the voter's Merkle proof and their SSK signature over `keccak256(abi.encode(bytes metadata, bytes32 payload_hash))` ([ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md), untagged by exception in [data formats §3](data-formats.md#3-hashing-and-domain-separation), [DF-20]).
 - Core-API performs the SAC + BBSC checks itself, verifies the proof, and appends an entry to the DB board ([data formats §6](data-formats.md#6-no-chain-board-entries)).
 - Authorities' DKG messages and partials, and verifiers' attestations, carry their own signatures, which Core-API checks and stores ([DF-13]). Core-API serves the whole log, so clients verify it themselves ([DF-14]), and marks the election as a test election ([DF-15]).
 - Core-API returns a signed receipt: entry sequence number, entry hash and board head hash.

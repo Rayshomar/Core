@@ -1465,8 +1465,10 @@ name = "encryption"
 version = "0.0.0"
 dependencies = [
  "alloy-primitives",
+ "getrandom 0.4.1",
  "protocol",
  "tfhe",
+ "zeroize",
 ]
 
 [[package]]
@@ -2901,6 +2903,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tfhe",
+ "utoipa",
  "uuid",
  "zeroize",
 ]

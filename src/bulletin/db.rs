@@ -520,6 +520,13 @@ impl DbBoard {
         let ballot = ballots::authenticate(self.address(), &config, submission)?;
         let timestamp = u64::try_from((self.clock)()).map_err(internal)?;
         Self::check_ballot_window(&config.config, timestamp)?;
+        ballots::preflight(
+            &self.pool,
+            self.id(),
+            ballot.leaf,
+            config.config.maxBallotsPerLeaf,
+        )
+        .await?;
         Ok((config, ballot))
     }
 
@@ -535,12 +542,11 @@ impl DbBoard {
         Configuration::abi_decode_validate(&entry.payload).map_err(internal)
     }
 
-    /// Preflight for the worker [BS-19]. The append checks the phase and deadline again.
+    /// The signed cutoff for the worker [BS-19]. The append checks phase and time again.
     #[cfg(feature = "insecure-dev")]
-    pub(crate) async fn verification_open(&self) -> BoardResult<bool> {
+    pub(crate) async fn verification_cutoff(&self) -> BoardResult<Option<u64>> {
         let config = self.signed_configuration().await?.config;
-        let now = u64::try_from((self.clock)()).map_err(internal)?;
-        Ok(config.revotePolicy == SINGLE && now <= verification_deadline(&config))
+        Ok((config.revotePolicy == SINGLE).then(|| verification_deadline(&config)))
     }
 
     /// Gets a bounded page of pending indices from the application mirror [SM-36].

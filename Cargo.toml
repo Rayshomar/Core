@@ -50,8 +50,8 @@ chacha20poly1305 = "0.10.1"
 dotenvy = "0.15.7"
 futures-util = { version = "0.3.32", default-features = false, features = ["alloc"] }
 k256 = { version = "0.13.4", default-features = false, features = ["ecdsa"] }
-# The board's payloads and the signature checks (no TFHE: default features off).
-protocol = { path = "protocol", default-features = false, features = ["client"] }
+# Shared board payloads, signature checks, and ballot request schema.
+protocol = { path = "protocol", default-features = false, features = ["client", "openapi"] }
 serde ={ version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.10.9"

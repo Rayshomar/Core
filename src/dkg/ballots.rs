@@ -3,24 +3,26 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
-use alloy_primitives::{B256, Bytes};
-use protocol::board::BallotSubmission;
+use alloy_primitives::B256;
+use protocol::board::{Ballot, BallotSubmission};
 use protocol::encoding::ElectionConfig;
 use protocol::fhe::{self, BallotShape, ElectionKeys, TfheParams};
 use protocol::ids::AttemptId;
 use serde_json::Value;
 use tfhe::CompactPublicKey;
 use tfhe::zk::CompactPkeCrs;
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, SemaphorePermit};
 use uuid::Uuid;
 
 use super::{Coordinator, TFHE_VERSION, artifacts::invalid, frozen_ballot_shape};
 use crate::bulletin::{BulletinBoard, DbBoard, Receipt};
 use crate::error::ApiError;
 
-// One verification at a time across intake and worker calls. TFHE-rs already parallelizes
-// proof verification internally, and cold keys are large.
+// TFHE-rs already parallelizes proof verification internally, and cold keys are large.
+// The worker queues for the shared slot, which intake can take only when immediately available.
 static VERIFY_SLOTS: Semaphore = Semaphore::const_new(1);
+
+pub(crate) type BallotProbe = Arc<dyn Fn(B256) + Send + Sync>;
 
 pub(super) struct BallotKeys {
     pub(super) shape: BallotShape,
@@ -39,6 +41,7 @@ pub(crate) enum VerifyError {
     Setup(ApiError),
     Invalid(fhe::Error),
     Panicked,
+    DeadlinePassed,
 }
 
 impl FrozenBallot {
@@ -51,6 +54,20 @@ impl FrozenBallot {
 }
 
 impl Coordinator {
+    /// Supplies a controlled proof probe for the intake conformance cases.
+    #[doc(hidden)]
+    pub fn set_ballot_intake_probe(&self, probe: impl Fn(B256) + Send + Sync + 'static) {
+        *self.ballot_intake_probe.lock().unwrap() = Some(Arc::new(probe));
+    }
+
+    pub(crate) async fn wait_for_committed_ballot(&self) {
+        self.ballot_committed.notified().await;
+    }
+
+    pub(crate) fn verification_remaining(&self, cutoff: u64) -> Option<u64> {
+        cutoff.checked_sub(u64::try_from((self.clock)()).ok()?)
+    }
+
     pub(crate) fn ballot_board(&self, attempt: AttemptId) -> DbBoard {
         DbBoard::with_clock(
             self.db.clone(),
@@ -94,22 +111,44 @@ impl Coordinator {
         if ballot.payload.len() as u64 > limit {
             return Err(ApiError::PayloadTooLarge);
         }
-        self.verify_ballot(
-            attempt,
-            ballot.leaf,
-            ballot.payloadHash,
-            ballot.payload,
-            || (),
-        )
-        .await
-        .map_err(|error| match error {
-            VerifyError::Setup(error) => error,
-            VerifyError::Invalid(fhe::Error::TooLarge) => ApiError::PayloadTooLarge,
-            VerifyError::Invalid(_) | VerifyError::Panicked => {
-                ApiError::BadRequest("invalid ballot ciphertext or proof".into())
-            }
-        })?;
-        Ok(board.submit_ballot(submission).await?)
+        let slot = VERIFY_SLOTS
+            .try_acquire()
+            .map_err(|_| ApiError::ServiceUnavailable("ballot verification is busy".into()))?;
+        let probe = self.ballot_intake_probe.lock().unwrap().clone();
+        self.verify_ballot(slot, attempt, ballot, None, probe)
+            .await
+            .map_err(|error| match error {
+                VerifyError::Setup(error) => error,
+                VerifyError::Invalid(fhe::Error::TooLarge) => ApiError::PayloadTooLarge,
+                VerifyError::Invalid(_) | VerifyError::Panicked => {
+                    ApiError::BadRequest("invalid ballot ciphertext or proof".into())
+                }
+                VerifyError::DeadlinePassed => {
+                    ApiError::Conflict("ballot verification deadline passed".into())
+                }
+            })?;
+        let receipt = board.submit_ballot(submission).await?;
+        self.ballot_committed.notify_one();
+        Ok(receipt)
+    }
+
+    /// Queues committed ballots for the shared slot ahead of new intake work [BS-19].
+    pub(crate) async fn verify_committed_ballot(
+        self: &Arc<Self>,
+        attempt: AttemptId,
+        ballot: Ballot,
+        cutoff: u64,
+        probe: Option<BallotProbe>,
+    ) -> Result<(), VerifyError> {
+        if self.verification_remaining(cutoff).is_none() {
+            return Err(VerifyError::DeadlinePassed);
+        }
+        let slot = VERIFY_SLOTS
+            .acquire()
+            .await
+            .expect("proof permits stay open");
+        self.verify_ballot(slot, attempt, ballot, Some(cutoff), probe)
+            .await
     }
 
     /// Uses the keys and shape committed by the signed board [DF-05] [DF-23]. Verifies and
@@ -118,19 +157,21 @@ impl Coordinator {
     /// proof setting and canonical encoding [DF-02] [DF-03] [DF-24] [BS-25] [SM-04].
     ///
     /// Setup failures can be retried. A ballot-level failure or unwind is a rejection.
-    pub(crate) async fn verify_ballot(
+    async fn verify_ballot(
         self: &Arc<Self>,
+        slot: SemaphorePermit<'static>,
         attempt: AttemptId,
-        leaf: B256,
-        hash: B256,
-        ct: Bytes,
-        before_verify: impl FnOnce() + Send + 'static,
+        ballot: Ballot,
+        cutoff: Option<u64>,
+        probe: Option<BallotProbe>,
     ) -> Result<(), VerifyError> {
-        let slot = VERIFY_SLOTS.try_acquire().map_err(|_| {
-            VerifyError::Setup(ApiError::ServiceUnavailable(
-                "ballot verification is busy".into(),
-            ))
-        })?;
+        let check_cutoff = move |coordinator: &Self| {
+            if cutoff.is_some_and(|cutoff| coordinator.verification_remaining(cutoff).is_none()) {
+                return Err(VerifyError::DeadlinePassed);
+            }
+            Ok(())
+        };
+        check_cutoff(self)?;
         let coordinator = Arc::clone(self);
         // Keep the permit until work ends even if the caller stops awaiting the result.
         tokio::spawn(async move {
@@ -145,14 +186,17 @@ impl Coordinator {
                 .map_err(VerifyError::Setup)?;
             tokio::task::spawn_blocking(move || {
                 let _slot = slot;
+                check_cutoff(&coordinator)?;
                 let keys = material.ballot_keys.get().expect("ballot keys initialized");
                 let result = catch_unwind(AssertUnwindSafe(|| {
-                    before_verify();
+                    if let Some(probe) = probe {
+                        probe(ballot.leaf);
+                    }
                     fhe::verify_ballot(
                         &material.context,
-                        leaf,
-                        hash,
-                        &ct,
+                        ballot.leaf,
+                        ballot.payloadHash,
+                        &ballot.payload,
                         &keys.shape,
                         &ElectionKeys {
                             ek: &keys.ek,

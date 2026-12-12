@@ -53,6 +53,10 @@ pub struct Coordinator {
     evaluation_keys: Mutex<HashMap<AttemptId, EvaluationKeySlot>>,
     #[cfg(feature = "insecure-dev")]
     custody_read_probe: std::sync::Mutex<Option<(Arc<Notify>, Arc<Notify>)>>,
+    #[cfg(feature = "insecure-dev")]
+    ballot_committed: Notify,
+    #[cfg(feature = "insecure-dev")]
+    ballot_intake_probe: std::sync::Mutex<Option<ballots::BallotProbe>>,
 }
 
 impl fmt::Debug for Coordinator {
@@ -84,6 +88,10 @@ impl Coordinator {
             evaluation_keys: Mutex::default(),
             #[cfg(feature = "insecure-dev")]
             custody_read_probe: std::sync::Mutex::new(None),
+            #[cfg(feature = "insecure-dev")]
+            ballot_committed: Notify::new(),
+            #[cfg(feature = "insecure-dev")]
+            ballot_intake_probe: std::sync::Mutex::new(None),
         }
     }
 

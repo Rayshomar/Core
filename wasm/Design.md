@@ -143,12 +143,12 @@ The native `insecure-dev` backend is opt-in. The [release feature gate](../scrip
 | `validate_choices` | ballot type, parameters, `weight`, choices | OK, or `INVALID_CHOICES` with the reason |
 | `encrypt_ballot` | EK, CRS, ballot type, parameters, `weight`, choices, `chain_id`, `bbsc_address`, `leaf` | `{ ct, payload_hash }`: a proven compact ciphertext list bound to the metadata, safe-serialized |
 | `payload_hash` | Serialized ciphertext | Keccak-256 commitment |
-| `no_chain_submission` | Attempt ID, request fields, client signing operation | Signed no-chain ballot request |
+| `no_chain_submission` | Attempt ID, request fields, client signing operation | JSON-serializable signed no-chain ballot request |
 | `ballot_call` | `ElectionContext`, `leaf`, `ct` | BBSC call data: `submitBallot` for aided, `submitBallotDirect` (+ Merkle proof) for self-pay |
 | `build_user_op` | SAC, nonce, call data, PSC data, gas fields | unsigned UserOp (signed with the [signing module](#4-module-signing)) |
 | `check_inclusion` | BBSC ballot record(s) for `leaf`, `payload_hash` | `included` / `mismatch` / `missing` |
 
-`encrypt_ballot` checks the frozen election inputs and validates choices through the registry's encoder. Invalid ballots would otherwise be silently zeroed at tally time ([BA-04](../docs/adr/Base_Architecture.md#ba-04-homomorphic-sanitization)). Proofs use `ZkComputeLoad::Verify`, which keeps proving light on the device ([BA-09](../docs/adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets)).
+`encrypt_ballot` checks the frozen election inputs and validates choices through the registry's encoder. Invalid ballots would otherwise be silently zeroed at tally time ([BA-04](../docs/adr/Base_Architecture.md#ba-04-homomorphic-sanitization)). Proofs use `ZkComputeLoad::Verify`, which keeps proving light on the device ([BA-09](../docs/adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets)). On `wasm32-unknown-unknown`, each ballot gets fresh randomness from the host's Web Crypto API.
 
 **Benaloh hook.** A cast-as-intended "audit this encryption" mode is planned after v1 ([BA-05](../docs/adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width)). The module keeps encoding, encryption and proving as separate internal steps so that mode can be added without changing the external API. TFHE-rs supports the deterministic, seeded encryption of a proven list that the mode needs (`build_with_proof_packed_seeded`, in Rust and JS; [BA-05](../docs/adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width)).
 
@@ -163,7 +163,7 @@ The native `insecure-dev` backend is opt-in. The [release feature gate](../scrip
 
 For **self-pay**, step 4 builds a transaction from `ballot_call` and step 5 sends it through the voter's wallet (EIP-1193).
 
-In **no-chain mode**, the host uses chain zero and the attempt's board ID. It builds the request with `no_chain_submission` and signs the supplied digest on the voter's device. See [ballot submission §7](../docs/protocols/ballot-submission.md#7-no-chain-mode).
+In **no-chain mode**, the host uses chain zero and the attempt's board ID. It builds the request with `no_chain_submission`, signs the supplied digest on the voter's device, and serializes the returned request as JSON for Core-API. See [ballot submission §7](../docs/protocols/ballot-submission.md#7-no-chain-mode).
 
 **Performance.** Building the ZK proof is the most expensive client-side step. TFHE-rs offers two browser parallelism modes:
 - *cross-origin isolated*: `SharedArrayBuffer` + `initThreadPool`; needs COOP/COEP headers;

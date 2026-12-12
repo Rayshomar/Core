@@ -106,9 +106,10 @@ pub async fn run(
         if let Some(coordinator) = coordinator {
             let verifier =
                 workers::verifier::Verifier::new(db.clone(), lifecycle.clone(), coordinator);
-            workers.push(tokio::spawn(verifier.run(every, stopped.clone())));
+            let recovery = workers::verifier::RECOVERY_INTERVAL;
+            workers.push(tokio::spawn(verifier.run(recovery, stopped.clone())));
             tracing::info!(
-                tick_secs = config.scheduler_tick_secs,
+                recovery_secs = recovery.as_secs(),
                 "ballot verifier started"
             );
         }

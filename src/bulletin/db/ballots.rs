@@ -164,6 +164,55 @@ pub(super) async fn checkpoint(
     Ok(())
 }
 
+/// Checks the current guard projection without taking the append lock. A stale or absent
+/// projection is repaired by the final append, which checks the guards again [BS-15] [BS-16] [BS-23].
+#[cfg(feature = "insecure-dev")]
+pub(super) async fn preflight(
+    pool: &sqlx::PgPool,
+    attempt: Uuid,
+    voter: B256,
+    cap: u16,
+) -> BoardResult<()> {
+    if let Some(state) = leaf_state(pool, attempt, voter, true).await? {
+        check_leaf_guards(state, cap)?;
+    }
+    Ok(())
+}
+
+async fn leaf_state<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    attempt: Uuid,
+    voter: B256,
+    require_current: bool,
+) -> BoardResult<Option<(i64, bool)>> {
+    sqlx::query_as(
+        "SELECT count(*), coalesce(bool_and(status = $3), true)
+         FROM db_board_ballot_state WHERE attempt_id = $1 AND leaf = $2
+         HAVING NOT $4 OR
+             (SELECT log_seq FROM db_board_ballot_checkpoint WHERE attempt_id = $1)
+             IS NOT DISTINCT FROM
+             (SELECT seq FROM board_entry WHERE attempt_id = $1
+              AND kind IN ('ballot', 'ballot_verification') ORDER BY seq DESC LIMIT 1)",
+    )
+    .bind(attempt)
+    .bind(voter.as_slice())
+    .bind(code(BallotStatus::Rejected))
+    .bind(require_current)
+    .fetch_optional(db)
+    .await
+    .map_err(internal)
+}
+
+fn check_leaf_guards((count, all_rejected): (i64, bool), cap: u16) -> BoardResult<()> {
+    if count >= i64::from(cap) {
+        return Err(BoardError::CapReached);
+    }
+    if !all_rejected {
+        return Err(BoardError::RevotePolicy);
+    }
+    Ok(())
+}
+
 /// Checks the single-policy cap and re-voting for this leaf, and reads the next index
 /// ([BS-15], [BS-16], [BS-23]). The attempt lock serializes the following append.
 pub(super) async fn admit(
@@ -172,22 +221,10 @@ pub(super) async fn admit(
     voter: B256,
     cap: u16,
 ) -> BoardResult<u64> {
-    let (count, all_rejected): (i64, bool) = sqlx::query_as(
-        "SELECT count(*), coalesce(bool_and(status = $3), true)
-         FROM db_board_ballot_state WHERE attempt_id = $1 AND leaf = $2",
-    )
-    .bind(attempt)
-    .bind(voter.as_slice())
-    .bind(code(BallotStatus::Rejected))
-    .fetch_one(&mut *conn)
-    .await
-    .map_err(internal)?;
-    if count >= i64::from(cap) {
-        return Err(BoardError::CapReached);
-    }
-    if !all_rejected {
-        return Err(BoardError::RevotePolicy);
-    }
+    let state = leaf_state(&mut *conn, attempt, voter, false)
+        .await?
+        .ok_or_else(|| internal("missing ballot guard state"))?;
+    check_leaf_guards(state, cap)?;
 
     let last: Option<i64> = sqlx::query_scalar(
         "SELECT ballot_index FROM db_board_ballot_state WHERE attempt_id = $1

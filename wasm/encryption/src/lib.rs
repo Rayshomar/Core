@@ -79,9 +79,22 @@ pub fn encrypt_ballot(
         }
     }
     let metadata = ballot_metadata(context.chain_id, context.bbsc_address, leaf);
-    let list = builder
-        .build_with_proof_packed(&crs, &metadata, ZkComputeLoad::Verify)
-        .map_err(|_| Error::Fhe(fhe::Error::ProofGeneration))?;
+    // TFHE's default seeder has no browser backend without its JS API. Use the host's
+    // Web Crypto CSPRNG and keep the seed local to each ballot.
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    let list = {
+        let mut seed = zeroize::Zeroizing::new([0u8; 16]);
+        getrandom::fill(seed.as_mut()).map_err(|_| Error::Fhe(fhe::Error::ProofGeneration))?;
+        builder.build_with_proof_packed_seeded(
+            &crs,
+            &metadata,
+            ZkComputeLoad::Verify,
+            seed.as_ref(),
+        )
+    };
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    let list = builder.build_with_proof_packed(&crs, &metadata, ZkComputeLoad::Verify);
+    let list = list.map_err(|_| Error::Fhe(fhe::Error::ProofGeneration))?;
     let ct = fhe::safe_serialize(&list).map_err(Error::Fhe)?;
     Ok(EncryptedBallot {
         payload_hash: payload_hash(&ct),
@@ -94,8 +107,8 @@ pub fn payload_hash(ct: &[u8]) -> B256 {
     keccak256(ct)
 }
 
-/// Signs a no-chain ballot request [DF-20]. Derives the leaf from the request's credential
-/// fields and binds the signature to chain zero, the attempt's board ID and the ciphertext.
+/// Signs a JSON-serializable no-chain ballot request [DF-19] [DF-20]. Derives the leaf from the
+/// request's credential fields and binds the signature to chain zero, the board ID and the ciphertext.
 /// The caller supplies the signing operation on the voter's device and retains their SSK.
 pub fn no_chain_submission(
     attempt: AttemptId,

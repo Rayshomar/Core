@@ -10,7 +10,8 @@ use protocol::board::{Ballot, BallotStatus, BallotVerification};
 use protocol::fhe::Error as ProofError;
 use protocol::ids::AttemptId;
 use sqlx::PgPool;
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::bulletin::{BoardError, BoardResult, BulletinBoard};
@@ -19,6 +20,9 @@ use crate::elections::transitions::Lifecycle;
 use crate::error::ApiError;
 
 const BATCH_SIZE: i64 = 16;
+const FLUSH_DELAY: Duration = Duration::from_millis(100);
+const EAGER_FLUSH_SECONDS: u64 = 1;
+pub(crate) const RECOVERY_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Fetches the bytes of a committed ballot.
 pub type FetchBallot =
@@ -40,6 +44,7 @@ pub struct Verifier {
     keys: Arc<Coordinator>,
     fetch: Option<FetchBallot>,
     probe: Option<VerifyProbe>,
+    completed_pass: Option<Arc<Notify>>,
 }
 
 struct Verdict {
@@ -80,6 +85,7 @@ impl Verifier {
             keys,
             fetch: None,
             probe: None,
+            completed_pass: None,
         }
     }
 
@@ -97,18 +103,30 @@ impl Verifier {
         self
     }
 
-    /// Runs independently of the scheduler so a proof or artifact read cannot hold up deadlines.
-    pub(crate) async fn run(self, every: Duration, mut shutdown: watch::Receiver<bool>) {
+    /// Observes completed background passes in conformance cases.
+    #[doc(hidden)]
+    pub fn with_completed_pass(mut self, completed: Arc<Notify>) -> Self {
+        self.completed_pass = Some(completed);
+        self
+    }
+
+    /// Wakes when intake commits a ballot [BS-19] and polls for missed or external appends.
+    #[doc(hidden)]
+    pub async fn run(self, every: Duration, mut shutdown: watch::Receiver<bool>) {
         let mut interval = tokio::time::interval(every);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 biased;
                 _ = shutdown.changed() => break,
+                _ = self.keys.wait_for_committed_ballot() => {}
                 _ = interval.tick() => {}
             }
             if let Err(error) = self.tick().await {
                 tracing::warn!(%error, "ballot verifier tick failed");
+            }
+            if let Some(completed) = &self.completed_pass {
+                completed.notify_one();
             }
         }
     }
@@ -142,9 +160,9 @@ impl Verifier {
 
     async fn verify_page(&self, attempt: AttemptId, after: i64) -> Result<Option<i64>, ApiError> {
         let source = self.keys.ballot_board(attempt);
-        if !source.verification_open().await? {
+        let Some(cutoff) = source.verification_cutoff().await? else {
             return Ok(None);
-        }
+        };
         let indices = source.pending_indices(after, BATCH_SIZE).await?;
         let next = indices
             .last()
@@ -152,17 +170,48 @@ impl Verifier {
             .filter(|_| indices.len() == BATCH_SIZE as usize);
         let mut verdicts = Vec::with_capacity(indices.len());
         let mut setup_error = None;
+        let mut flush_at = Instant::now();
+        let board = self.lifecycle.ballot_board(attempt);
         for index in indices {
+            let Some(remaining) = self.keys.verification_remaining(cutoff) else {
+                return Ok(None);
+            };
+            if remaining <= EAGER_FLUSH_SECONDS && !flush(board.as_ref(), &mut verdicts).await? {
+                return Ok(None);
+            }
+
             let index = u64::try_from(index).map_err(ApiError::internal)?;
-            let ballot = match source.recorded_ballot(index).await {
-                Ok(ballot) => ballot,
-                Err(error) => {
-                    tracing::warn!(attempt_id = %attempt, index, %error, "could not read committed ballot");
-                    continue;
+            let work = async {
+                if self.keys.verification_remaining(cutoff).is_none() {
+                    return Ok(None);
+                }
+                match source.recorded_ballot(index).await {
+                    Ok(ballot) => self.verify_committed(attempt, ballot, cutoff).await,
+                    Err(error) => {
+                        tracing::warn!(attempt_id = %attempt, index, %error, "could not read committed ballot");
+                        Ok(None)
+                    }
                 }
             };
-            match self.verify_committed(attempt, ballot).await {
-                Ok(Some(verdict)) => verdicts.push(verdict),
+            tokio::pin!(work);
+            // A slow read, slot wait or proof must not hold completed verdicts until page end.
+            let result = tokio::select! {
+                biased;
+                _ = tokio::time::sleep_until(flush_at), if !verdicts.is_empty() => {
+                    if !flush(board.as_ref(), &mut verdicts).await? {
+                        return Ok(None);
+                    }
+                    work.await
+                }
+                result = &mut work => result,
+            };
+            match result {
+                Ok(Some(verdict)) => {
+                    if verdicts.is_empty() {
+                        flush_at = Instant::now() + FLUSH_DELAY;
+                    }
+                    verdicts.push(verdict);
+                }
                 Ok(None) => {}
                 Err(error) => {
                     setup_error = Some(error);
@@ -171,42 +220,36 @@ impl Verifier {
             }
         }
 
-        let board = self.lifecycle.ballot_board(attempt);
-        match post_batch(board.as_ref(), &verdicts).await {
-            Ok(()) => setup_error.map_or(Ok(next), Err),
-            Err(BoardError::DeadlinePassed | BoardError::WrongPhase(_)) => Ok(None),
-            Err(error) => Err(error.into()),
+        if !flush(board.as_ref(), &mut verdicts).await? {
+            return Ok(None);
         }
+        setup_error.map_or(Ok(next), Err)
     }
 
     async fn verify_committed(
         &self,
         attempt: AttemptId,
-        ballot: Ballot,
+        mut ballot: Ballot,
+        cutoff: u64,
     ) -> Result<Option<Verdict>, ApiError> {
-        let (index, leaf, hash) = (ballot.index, ballot.leaf, ballot.payloadHash);
-        let bytes = match self.committed_bytes(ballot).await {
+        let index = ballot.index;
+        ballot.payload = match self.committed_bytes(&ballot).await {
             Ok(bytes) => bytes,
             Err(error) => {
                 tracing::warn!(attempt_id = %attempt, index, %error, "could not fetch committed ballot");
                 return Ok(None);
             }
         };
-        let probe = self.probe.clone();
         let verified = self
             .keys
-            .verify_ballot(attempt, leaf, hash, bytes, move || {
-                if let Some(probe) = probe {
-                    probe(leaf);
-                }
-            })
+            .verify_committed_ballot(attempt, ballot, cutoff, self.probe.clone())
             .await;
-        verdict(index, verified).map(Some)
+        verdict(index, verified)
     }
 
     /// Checks size and Keccak against the signed inline reference before invoking TFHE [DF-05].
-    async fn committed_bytes(&self, ballot: Ballot) -> Result<Bytes, ApiError> {
-        let reference = ballot.data.clone();
+    async fn committed_bytes(&self, ballot: &Ballot) -> Result<Bytes, ApiError> {
+        let reference = &ballot.data;
         if !matches!(reference.strategy, 1 | 2)
             || !reference.uri.is_empty()
             || ballot.payloadHash != reference.hash
@@ -216,8 +259,8 @@ impl Verifier {
             )));
         }
         let bytes = match &self.fetch {
-            Some(fetch) => fetch(ballot).await?,
-            None => ballot.payload,
+            Some(fetch) => fetch(ballot.clone()).await?,
+            None => ballot.payload.clone(),
         };
         if !reference.matches(&bytes) {
             return Err(ApiError::internal(std::io::Error::other(
@@ -228,24 +271,36 @@ impl Verifier {
     }
 }
 
-fn verdict(index: u64, result: Result<(), VerifyError>) -> Result<Verdict, ApiError> {
+fn verdict(index: u64, result: Result<(), VerifyError>) -> Result<Option<Verdict>, ApiError> {
     let reason = match result {
         Ok(()) => {
-            return Ok(Verdict {
+            return Ok(Some(Verdict {
                 index,
                 status: BallotStatus::Verified,
                 witness: 0,
-            });
+            }));
         }
+        Err(VerifyError::DeadlinePassed) => return Ok(None),
         Err(VerifyError::Setup(error)) => return Err(error),
         Err(VerifyError::Invalid(error)) => Rejection::try_from(error)?,
         Err(VerifyError::Panicked) => Rejection::Unwind,
     };
-    Ok(Verdict {
+    Ok(Some(Verdict {
         index,
         status: BallotStatus::Rejected,
         witness: reason as u64,
-    })
+    }))
+}
+
+async fn flush(board: &dyn BulletinBoard, verdicts: &mut Vec<Verdict>) -> Result<bool, ApiError> {
+    match post_batch(board, verdicts).await {
+        Ok(()) => {
+            verdicts.clear();
+            Ok(true)
+        }
+        Err(BoardError::DeadlinePassed | BoardError::WrongPhase(_)) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
 }
 
 async fn post_batch(board: &dyn BulletinBoard, verdicts: &[Verdict]) -> BoardResult<()> {
