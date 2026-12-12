@@ -45,39 +45,76 @@ impl Backend for BatchRound {
     }
     fn recipients(&self, round: u16, party: u16, params: &Params) -> Vec<u16> {
         if round == 1 && usize::from(party) == params.parties.len() {
-            vec![1, 2]
+            (1..party).collect()
         } else {
             ShortDkg.recipients(round, party, params)
         }
     }
     fn advance(&self, state: &State, inbox: &[Received<'_>]) -> Result<Vec<Outgoing>, dkg::Error> {
-        if state.current_round() == Some(0) && state.party() == 3 {
-            return Ok(vec![
-                Outgoing::Private {
-                    recipient: 1,
-                    payload: Zeroizing::new(b"first dealer slot".to_vec()),
-                },
-                Outgoing::Private {
-                    recipient: 2,
-                    payload: Zeroizing::new(b"second dealer slot".to_vec()),
-                },
-            ]);
+        if state.current_round() == Some(0)
+            && usize::from(state.party()) == state.params().parties.len()
+        {
+            return Ok((1..state.party())
+                .map(|recipient| Outgoing::Private {
+                    recipient,
+                    payload: Zeroizing::new(format!("dealer slot {recipient}").into_bytes()),
+                })
+                .collect());
         }
         ShortDkg.advance(state, inbox)
     }
 }
 
-/// #155. [KG-10] [KG-12], T4. A dealer batch retains signed append order and
-/// does not reuse a prior slot's head or admit the same slot twice.
+/// #155. [KG-10] [KG-12], T4. A dealer batch with many frozen parties retains signed
+/// append order and does not reuse a prior slot's head or admit the same slot twice.
 #[sqlx::test(migrations = "db/migrations")]
 async fn dealer_batch_posts_each_core_slot_in_order(db: PgPool) {
     let c = Ceremony::new(&db).await;
+    let election = election_of(&db, c.attempt.into()).await;
+    let mut extra = Vec::new();
+    for index in 0..12u16 {
+        let signer =
+            crate::board_suite::k1_signer(format!("0x{:064x}", u64::from(index) + 100)).await;
+        common::try_participant(
+            &db,
+            election,
+            &format!("extra-{index}"),
+            "authority",
+            Some(("secp256k1", signer.address().as_slice())),
+        )
+        .await
+        .unwrap();
+        extra.push(signer);
+    }
     let (_, _, tick) = c.process(Arc::new(BatchRound));
     tick.tick().await.unwrap();
     let params = c.params().await;
     for who in [Who::P256, Who::K1] {
         let (_, approval) = c.approval(&params, &BatchRound, who);
         c.post(&params, who, &approval).await;
+    }
+    for signer in extra {
+        let party = params
+            .parties
+            .iter()
+            .position(|p| p.credential.as_ref() == signer.address().as_slice())
+            .unwrap()
+            + 1;
+        let (_, approval) = dkg_init(&params, &BatchRound, party as u16, &|digest| {
+            signer.sign_hash(digest).unwrap().to_vec()
+        })
+        .unwrap();
+        let entry = c.entry(&params, &approval, false);
+        let signature = signer.sign_hash(keccak256(entry.abi_encode())).unwrap();
+        c.board
+            .post_dkg_message(
+                entry,
+                Submitter::Party {
+                    signature: signature.to_vec().into(),
+                },
+            )
+            .await
+            .unwrap();
     }
     tick.tick().await.unwrap();
     let log = c.log().await;
@@ -91,10 +128,14 @@ async fn dealer_batch_posts_each_core_slot_in_order(db: PgPool) {
         })
         .filter(|(_, message)| message.round == 1 && message.leaf.is_zero())
         .collect();
-    assert_eq!(core.len(), 2);
-    assert_eq!((core[0].1.to, core[1].1.to), (1, 2));
-    assert_eq!(core[1].0.seq, core[0].0.seq + 1);
-    assert_eq!(core[1].0.prev_hash, core[0].0.entry_hash);
+    assert_eq!(core.len(), params.parties.len() - 1);
+    for (index, (entry, message)) in core.iter().enumerate() {
+        assert_eq!(usize::from(message.to), index + 1);
+        if index > 0 {
+            assert_eq!(entry.seq, core[index - 1].0.seq + 1);
+            assert_eq!(entry.prev_hash, core[index - 1].0.entry_hash);
+        }
+    }
 }
 
 /// #155. [KG-12] [DF-06] [SM-08], BA-15. A dealer upload cannot hold the attempt lock
