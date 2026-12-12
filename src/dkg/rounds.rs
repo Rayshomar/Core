@@ -9,7 +9,8 @@ use alloy_primitives::{B256, Bytes, keccak256};
 use alloy_sol_types::SolValue;
 use dkg::{Backend, BoardMessages, Message, Params, State};
 use futures_util::{StreamExt, stream};
-use protocol::ballot::{Params as BallotParams, SingleChoice};
+#[cfg(feature = "insecure-dev")]
+use protocol::board::BallotSubmission;
 use protocol::board::{
     BROADCAST, BoardEntry, Configuration, DkgMessage, Transition, TransitionAction, inline_strategy,
 };
@@ -23,7 +24,9 @@ use tokio::time::{Instant, timeout_at};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use super::{Binding, Coordinator, TFHE_VERSION, artifacts};
+use super::{Binding, Coordinator, TFHE_VERSION, artifacts, frozen_ballot_shape};
+#[cfg(feature = "insecure-dev")]
+use crate::bulletin::Receipt;
 use crate::bulletin::{BulletinBoard, DbBoard, RoundState, RoundWindow};
 use crate::elections::transitions::{self, Actor, AttemptState, DKG_ABORTED, DkgHook};
 use crate::error::ApiError;
@@ -90,6 +93,15 @@ fn internal(message: &'static str) -> ApiError {
 impl DkgHook for Coordinator {
     fn backend_id(&self) -> Option<&str> {
         Some(self.backend.backend_id())
+    }
+
+    #[cfg(feature = "insecure-dev")]
+    fn submit_no_chain_ballot(
+        self: Arc<Self>,
+        attempt: AttemptId,
+        ballot: BallotSubmission,
+    ) -> BoxFuture<'static, Result<Receipt, ApiError>> {
+        Box::pin(async move { self.admit_ballot(attempt, ballot).await })
     }
 
     fn started(&self, attempt: AttemptId) -> BoxFuture<'_, ()> {
@@ -901,21 +913,12 @@ impl Session {
         config: &Configuration,
         ballot: Value,
     ) -> Result<Self, ApiError> {
-        let ballot: SingleChoice = serde_json::from_value(ballot).map_err(ApiError::internal)?;
         let tfhe = TfheParams::from_id(&config.config.tfheParams).map_err(ApiError::internal)?;
         if config.config.tfheVersion != TFHE_VERSION {
             return Err(internal("the attempt's frozen TFHE version is unavailable"));
         }
-        let shape = ballot.shape();
+        let shape = frozen_ballot_shape(&config.config, ballot)?;
         let capacity = crs_max_bits(tfhe, &shape).map_err(ApiError::internal)?;
-        let ballot = BallotParams::SingleChoice(ballot);
-        if config.config.ballotTypeId != ballot.id()
-            || !config.config.ballotParams.matches(&ballot.param_bytes())
-        {
-            return Err(internal(
-                "frozen ballot parameters do not match the signed configuration",
-            ));
-        }
         let session = session_id(board.chain_id(), board.address());
         let party = u16::try_from(config.parties.len()).map_err(ApiError::internal)?;
         let params = Params::from_config(

@@ -21,6 +21,8 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use super::artifacts::{self, invalid};
+#[cfg(feature = "insecure-dev")]
+use super::ballots::BallotKeys;
 use super::rounds::{Session, Step};
 use super::{Coordinator, TFHE_VERSION};
 use crate::bulletin::{BoardError, BulletinBoard, DbBoard, RoundState};
@@ -35,6 +37,18 @@ struct PublicKey<'a> {
     party: Option<i16>,
     reference: &'a BlobRef,
     limit: u64,
+}
+
+pub(super) struct EvaluationMaterial {
+    pub(super) key: Arc<tfhe::ServerKey>,
+    #[cfg(feature = "insecure-dev")]
+    pub(super) context: ElectionContext,
+    #[cfg(feature = "insecure-dev")]
+    configuration: Configuration,
+    #[cfg(feature = "insecure-dev")]
+    keys: PublishedKeys,
+    #[cfg(feature = "insecure-dev")]
+    pub(super) ballot_keys: tokio::sync::OnceCell<BallotKeys>,
 }
 
 pub(super) enum FinishError {
@@ -159,7 +173,7 @@ impl Coordinator {
             let restored = false;
             for key in &entries {
                 if key.reference.strategy != 3 && !restored {
-                    self.published_bytes(&mut tx, attempt, key).await?;
+                    self.published_bytes(&mut *tx, attempt, key).await?;
                 }
             }
             let updated = sqlx::query(
@@ -472,9 +486,9 @@ impl Coordinator {
         Ok(reference)
     }
 
-    async fn published_bytes(
+    async fn published_bytes<'e>(
         &self,
-        tx: &mut PgConnection,
+        executor: impl sqlx::PgExecutor<'e>,
         attempt: Uuid,
         key: &PublicKey<'_>,
     ) -> Result<Bytes, ApiError> {
@@ -491,7 +505,7 @@ impl Coordinator {
         .bind(key.kind)
         .bind(key.party)
         .bind(i64::try_from(reference.size).map_err(ApiError::internal)?)
-        .fetch_optional(tx)
+        .fetch_optional(executor)
         .await
         .map_err(ApiError::internal)?
         .ok_or_else(|| invalid("inline DKG key bytes are unavailable"))?;
@@ -506,7 +520,7 @@ impl Coordinator {
     pub(super) async fn read_evaluation_key(
         &self,
         attempt: AttemptId,
-    ) -> Result<Arc<tfhe::ServerKey>, ApiError> {
+    ) -> Result<Arc<EvaluationMaterial>, ApiError> {
         let board = DbBoard::with_clock(
             self.db.clone(),
             self.signer.clone(),
@@ -546,10 +560,9 @@ impl Coordinator {
         let context = context(&board, &configuration.config, keys)?;
         let bytes =
             artifacts::fetch(&*self.artifacts, &keys.evk, ObjectKind::Evk.size_limit()).await?;
-        let evk = tokio::task::spawn_blocking(move || {
-            fhe::read_evk(&context, &bytes)
-                .map(Arc::new)
-                .map_err(ApiError::internal)
+        let evk = tokio::task::spawn_blocking({
+            let context = context.clone();
+            move || fhe::read_evk(&context, &bytes).map_err(ApiError::internal)
         })
         .await
         .map_err(ApiError::internal)??;
@@ -567,7 +580,49 @@ impl Coordinator {
                 .await?;
             tx.commit().await.map_err(ApiError::internal)?;
         }
-        Ok(evk)
+        Ok(Arc::new(EvaluationMaterial {
+            key: Arc::new(evk),
+            #[cfg(feature = "insecure-dev")]
+            context,
+            #[cfg(feature = "insecure-dev")]
+            configuration: configuration.clone(),
+            #[cfg(feature = "insecure-dev")]
+            keys: keys.clone(),
+            #[cfg(feature = "insecure-dev")]
+            ballot_keys: Default::default(),
+        }))
+    }
+
+    #[cfg(feature = "insecure-dev")]
+    pub(super) async fn read_ballot_keys(
+        &self,
+        attempt: AttemptId,
+        material: &EvaluationMaterial,
+    ) -> Result<BallotKeys, ApiError> {
+        let configuration = &material.configuration;
+        let config = &configuration.config;
+        let frozen = self.frozen_ballot(attempt).await?;
+        let shape = frozen.shape(config)?;
+        let entries = key_entries(
+            &material.keys,
+            config.storageStrategy,
+            configuration.parties.len(),
+        )
+        .map_err(invalid)?;
+        let [ek, _, crs, ..] = entries.as_slice() else {
+            return Err(invalid("missing signed ballot keys"));
+        };
+        let attempt = Uuid::from(attempt);
+        let ek = self.published_bytes(&self.db, attempt, ek).await?;
+        let crs = self.published_bytes(&self.db, attempt, crs).await?;
+        let context = material.context.clone();
+        tokio::task::spawn_blocking(move || {
+            let ek = fhe::read_ek(&context, &ek).map_err(ApiError::internal)?;
+            let crs = fhe::read_crs(&context, &shape, &crs).map_err(ApiError::internal)?;
+            Ok(BallotKeys { shape, ek, crs })
+        })
+        .await
+        .map_err(ApiError::internal)?
     }
 }
 

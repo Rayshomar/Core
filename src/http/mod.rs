@@ -3,6 +3,7 @@
 //! Every handler carries a `#[utoipa::path]` annotation and is listed in [`ApiDoc`], so its
 //! reference documentation appears in Swagger UI at `/docs` (reference lives in code, BA-01).
 
+mod ballots;
 mod board;
 mod elections;
 mod lifecycle;
@@ -14,6 +15,7 @@ mod trace;
 use std::sync::Arc;
 
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::routing::{get, post};
 use sqlx::PgPool;
 use utoipa::openapi::security::{Http, HttpAuthScheme, SecurityScheme};
@@ -91,6 +93,7 @@ impl Modify for BearerScheme {
         ops::health,
         ops::ready,
         board::log,
+        ballots::submit,
         elections::create_organization,
         elections::create_election,
         elections::get_election,
@@ -115,6 +118,7 @@ impl Modify for BearerScheme {
         (name = "Operations", description = "Health, readiness and metrics for operators"),
         (name = "Elections", description = "Organizations and elections: create, read, and edit while the current attempt is in Ready"),
         (name = "Life cycle", description = "Start, stop and cancel the current attempt"),
+        (name = "Voting support", description = "Ballot submission by voters"),
         (name = "Participants", description = "Voters and authorities by external ID, while the current attempt is in Ready"),
         (name = "Election data", description = "Cached on-chain data and, in no-chain mode, the board log")
     ),
@@ -185,6 +189,10 @@ pub fn router(state: AppState) -> Router {
             post(registration::token_context),
         )
         .route("/v1/registration", post(registration::register_with_token))
+        .route(
+            "/v1/attempts/{attempt_id}/ballots",
+            post(ballots::submit).layer(DefaultBodyLimit::max(ballots::MAX_BODY)),
+        )
         .merge(main_api)
         .fallback(|| async { ApiError::NotFound("route not found".into()) })
         .method_not_allowed_fallback(|| async { ApiError::MethodNotAllowed })

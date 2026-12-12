@@ -169,7 +169,7 @@ When the ballot came through Core-API's bundler endpoint, step 3 already ran bef
 
 ## 7. No-chain mode
 
-> **Status:** 🚧 [`encryption::no_chain_submission`](../../wasm/encryption/src/lib.rs) builds the signed request using a client-provided signer. [`DbBoard`](../../src/Design.md#7-bulletin-board-abstraction) checks voter role, party-list exclusion, Merkle proof, signature, voting window, cap and the `single` policy before appending. It appends write-once verification batches. The intake endpoint, ciphertext proof check and size limit are #161. `last_counts` is #61.
+> **Status:** 🚧 [`encryption::no_chain_submission`](../../wasm/encryption/src/lib.rs) builds the signed request using a client-provided signer. The [voter route](../../src/http/ballots.rs) checks eligibility, the signature and the ciphertext proof before submitting to [`DbBoard`](../../src/Design.md#7-bulletin-board-abstraction). The board rechecks authorization, phase, voting window, cap and `single` at append and returns the operator-signed receipt. The verification worker is #162 and `last_counts` is #61.
 
 For development and tests only ([BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)).
 - The voter's client sends `ct` with an SSK signature over `keccak256(abi.encode(bytes metadata, bytes32 payload_hash))` ([ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md); untagged by exception, [data formats §3](data-formats.md#3-hashing-and-domain-separation), [DF-20]) and their Merkle proof to Core-API.
@@ -178,6 +178,9 @@ For development and tests only ([BA-10](../adr/Base_Architecture.md#ba-10-deploy
 - Core-API returns a signed receipt: entry sequence number, entry hash and board head hash.
 
 ## 8. Limits
+
+> **Status:** 🚧 The no-chain voter route bounds the HTTP body and the decoded ciphertext before TFHE verification. It shares the measured limit with the [TFHE ballot reader](../../protocol/src/fhe.rs). Swagger marks the limit provisional pending #66.
+
 - **[BS-21]** Core-API MUST enforce a maximum payload size per ballot type and parameter set.
 - **[BS-22]** The BBSC SHOULD enforce the same limit for `calldata` and `storage`.
 - **[BS-23]** The BBSC MUST enforce `max_ballots_per_leaf` on every submission path: aided, self-pay and third-party bundlers ([BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)). The PSC sponsors voter leaves up to the same cap; authority leaves have their own allowance ([BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)).

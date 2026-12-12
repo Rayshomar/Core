@@ -1,13 +1,18 @@
 //! No-chain ballot guards and the application ballot mirror, both derived from the signed log.
 
-use alloy_primitives::B256;
+use alloy_primitives::{Address, B256};
 use alloy_sol_types::{SolType, sol_data};
-use protocol::board::{Ballot, BallotStatus, BallotVerification, BoardEntry};
+use protocol::board::{
+    Ballot, BallotStatus, BallotSubmission, BallotVerification, BoardEntry, Configuration,
+    inline_strategy,
+};
+use protocol::merkle::{Role, leaf};
 use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::{BoardError, BoardResult, internal, mirror_id};
+use crate::registry::freeze::blob;
 
 #[cfg(test)]
 mod tests;
@@ -16,6 +21,52 @@ mod tests;
 /// remaining fields, including the credential, proof and ballot bytes.
 const BALLOT_KEY: std::ops::Range<usize> = 32..96;
 type BallotKey = (sol_data::FixedBytes<32>, sol_data::Uint<64>);
+
+/// Builds and authenticates the candidate record for both intake and the final append
+/// ([BS-03], [BS-04], [BS-13], [DF-20], [DF-21], [SM-35]).
+pub(super) fn authenticate(
+    board_id: Address,
+    config: &Configuration,
+    submission: &BallotSubmission,
+) -> BoardResult<Ballot> {
+    let voter = leaf(
+        submission.role,
+        submission.kind,
+        &submission.credential,
+        submission.weight,
+    );
+    if submission.role != Role::Voter
+        || voter.is_zero()
+        || config.parties.iter().any(|party| party.leaf == voter)
+    {
+        return Err(BoardError::PartyLeaf);
+    }
+    // BA-11 keeps ballots inline even for an off-chain election.
+    let data = blob(
+        inline_strategy(config.config.storageStrategy),
+        &submission.bytes,
+    );
+    let ballot = Ballot {
+        leaf: voter,
+        index: 0,
+        payloadHash: data.hash,
+        role: submission.role.into(),
+        kind: submission.kind.into(),
+        weight: submission.weight,
+        boardId: board_id,
+        credential: submission.credential.clone(),
+        merkleProof: submission.proof.clone(),
+        data,
+        payload: submission.bytes.clone(),
+    };
+    if !ballot.has_valid_proof(config.eligibility.root) {
+        return Err(BoardError::NotEligible);
+    }
+    if !ballot.has_valid_signature(&submission.signature) {
+        return Err(BoardError::InvalidSignature);
+    }
+    Ok(ballot)
+}
 
 struct BallotRecord {
     leaf: B256,

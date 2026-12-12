@@ -24,7 +24,6 @@ fn assert_refusal(status: StatusCode, response: &Value) {
 /// [DF-05] [DF-13] [DF-20] [BS-03] [BS-04] A signed, eligible ballot returns the
 /// operator-signed receipt from the committed entry and leaves the mirror pending.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #41"]
 async fn intake_receipt_matches_the_signed_entry(db: PgPool) {
     let e = ElectionFixture::open(&db, 2).await;
     let ct = e.ciphertext(VOTER);
@@ -68,7 +67,6 @@ async fn intake_receipt_matches_the_signed_entry(db: PgPool) {
 /// [BS-03] [BS-04] [DF-20] [SM-03] Signature, membership, board and proof-domain refusals
 /// cause no append or mirror write.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #41"]
 async fn intake_refuses_invalid_authentication_and_cross_attempt_replay(db: PgPool) {
     let e = ElectionFixture::open(&db, 2).await;
     let other = ElectionFixture::open(&db, 2).await;
@@ -101,7 +99,6 @@ async fn intake_refuses_invalid_authentication_and_cross_attempt_replay(db: PgPo
 /// [BS-25] [BT-09] [DF-02] [DF-03] [DF-24] [SM-04] Sign each invalid encoding as an
 /// eligible voter so admission reaches the ciphertext checks.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #41"]
 async fn intake_refuses_invalid_ciphertext_encodings_and_proof_setting(db: PgPool) {
     let e = ElectionFixture::open(&db, 2).await;
     let app = e.app().await;
@@ -135,7 +132,6 @@ async fn intake_refuses_invalid_ciphertext_encodings_and_proof_setting(db: PgPoo
 /// [BS-21] [DF-02] [SM-04] Exercise the inclusive decoded limit for the frozen shape and
 /// a separate, much larger HTTP body. The bytes at the decoded limit still fail parsing.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #41"]
 async fn intake_enforces_decoded_and_http_limits(db: PgPool) {
     let e = ElectionFixture::open(&db, 2).await;
     let app = e.app().await;
@@ -176,7 +172,6 @@ async fn intake_enforces_decoded_and_http_limits(db: PgPool) {
 /// [BS-14] [BS-15] [BS-16] [BS-23] Valid proofs do not bypass pending or verified
 /// single-policy guards, the cap after rejection, or the half-open voting window.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #41"]
 async fn intake_applies_board_guards_to_valid_proofs(db: PgPool) {
     let e = ElectionFixture::open(&db, 2).await;
     let app = e.app().await;
@@ -222,7 +217,6 @@ async fn assert_conflict(e: &ElectionFixture, app: &Router, uri: &str, ballot: &
 /// [BS-14] [SM-03] The attempt can stop during cold verification and the successful proof
 /// cannot append after the stop.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #41"]
 async fn intake_rechecks_phase_after_preverification(db: PgPool) {
     let e = ElectionFixture::open(&db, 2).await;
     let app = e.app().await;

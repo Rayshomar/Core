@@ -52,6 +52,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use alloy_primitives::{Address, B256};
+use protocol::board::BallotSubmission;
 use protocol::encoding::BlobRef;
 use protocol::ids::AttemptId;
 use serde::Serialize;
@@ -60,7 +61,7 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::bulletin::{BoardResult, BulletinBoard, DbBoard, Phase};
+use crate::bulletin::{BoardResult, BulletinBoard, DbBoard, Phase, Receipt};
 use crate::clock::{Clock, system_clock};
 use crate::dkg::Custody;
 use crate::elections::configuration;
@@ -300,6 +301,19 @@ pub trait DkgHook: Send + Sync + fmt::Debug {
         None
     }
 
+    /// Admits a signed voter submission using the coordinator's published key material.
+    fn submit_no_chain_ballot(
+        self: Arc<Self>,
+        _: AttemptId,
+        _: BallotSubmission,
+    ) -> BoxFuture<'static, Result<Receipt, ApiError>> {
+        Box::pin(async {
+            Err(ApiError::ServiceUnavailable(
+                "ballot intake is unavailable".into(),
+            ))
+        })
+    }
+
     /// The attempt is in `starting` and its board initialized; called again for an attempt whose
     /// `initialize` was resumed.
     fn started(&self, attempt: AttemptId) -> BoxFuture<'_, ()>;
@@ -420,6 +434,17 @@ impl Lifecycle {
     /// The one-verifier exception requires the selected development backend ([TD-02], [SM-19]).
     pub fn allows_single_attestation(&self) -> bool {
         INSECURE_DEV && self.dkg.backend_id() == Some(dkg::INSECURE_DEV_BACKEND_ID)
+    }
+
+    pub(crate) async fn submit_no_chain_ballot(
+        &self,
+        attempt: AttemptId,
+        ballot: BallotSubmission,
+    ) -> Result<Receipt, ApiError> {
+        self.dkg
+            .clone()
+            .submit_no_chain_ballot(attempt, ballot)
+            .await
     }
 
     /// Runs `edge` on `attempt` for `actor` (module docs): 404 for no such attempt, a 409 with

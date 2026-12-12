@@ -36,7 +36,6 @@ use protocol::encoding::{
     BlobRef, BoardEntryKind, ElectionConfig, Party, board_entry_hash, session_id,
 };
 use protocol::ids::AttemptId;
-use protocol::merkle::{Role, leaf};
 use sqlx::{PgConnection, PgPool};
 use tokio::sync::watch;
 use uuid::{Builder, Uuid};
@@ -511,6 +510,37 @@ impl DbBoard {
         self.attempt.into()
     }
 
+    /// Reads and authenticates the ballot against the genesis entry without taking the append
+    /// lock. The append rechecks the guards against the board's state and clock.
+    #[cfg(feature = "insecure-dev")]
+    pub(crate) async fn precheck_ballot(
+        &self,
+        submission: &BallotSubmission,
+    ) -> BoardResult<(Configuration, Ballot)> {
+        let mut genesis = entries_through(&self.pool, self.id(), 0, 0, 1).await?;
+        let entry = genesis
+            .pop()
+            .ok_or_else(|| internal("board configuration missing"))?;
+        protocol::board::BoardLogVerifier::new(self.signer.address(), Some(self.address()))
+            .verify_entry(&entry)
+            .map_err(|_| internal("invalid signed ballot configuration"))?;
+        let config = Configuration::abi_decode_validate(&entry.payload).map_err(internal)?;
+        let ballot = ballots::authenticate(self.address(), &config, submission)?;
+        let timestamp = u64::try_from((self.clock)()).map_err(internal)?;
+        Self::check_ballot_window(&config.config, timestamp)?;
+        Ok((config, ballot))
+    }
+
+    fn check_ballot_window(config: &ElectionConfig, timestamp: u64) -> BoardResult<()> {
+        if !(config.startTime..config.endTime).contains(&timestamp) {
+            return Err(BoardError::OutsideWindow);
+        }
+        if config.revotePolicy != SINGLE {
+            return Err(BoardError::RevotePolicy);
+        }
+        Ok(())
+    }
+
     /// Locks out appends until the custody transaction has validated and stored its secret.
     pub(crate) async fn custody_state(
         tx: &mut PgConnection,
@@ -966,53 +996,13 @@ impl BulletinBoard for DbBoard {
                 Box::pin(async move {
                     s.expect(&[Phase::Open])?;
                     let c = s.configuration()?;
-                    let voter = leaf(
-                        submission.role,
-                        submission.kind,
-                        &submission.credential,
-                        submission.weight,
-                    );
-                    if submission.role != Role::Voter
-                        || voter.is_zero()
-                        || c.parties.iter().any(|party| party.leaf == voter)
-                    {
-                        return Err(BoardError::PartyLeaf);
-                    }
-                    // BA-11 keeps ballots inline even for an off-chain election.
-                    let data = crate::registry::freeze::blob(
-                        inline_strategy(c.config.storageStrategy),
-                        &submission.bytes,
-                    );
-                    let mut ballot = Ballot {
-                        leaf: voter,
-                        index: 0,
-                        payloadHash: data.hash,
-                        role: submission.role.into(),
-                        kind: submission.kind.into(),
-                        weight: submission.weight,
-                        boardId: board_id,
-                        credential: submission.credential,
-                        merkleProof: submission.proof,
-                        data,
-                        payload: submission.bytes,
-                    };
-                    if !ballot.has_valid_proof(c.eligibility.root) {
-                        return Err(BoardError::NotEligible);
-                    }
-                    if !ballot.has_valid_signature(&submission.signature) {
-                        return Err(BoardError::InvalidSignature);
-                    }
-                    let config = &c.config;
-                    if !(config.startTime..config.endTime).contains(&timestamp) {
-                        return Err(BoardError::OutsideWindow);
-                    }
-                    if config.revotePolicy != SINGLE {
-                        return Err(BoardError::RevotePolicy);
-                    }
+                    let mut ballot = ballots::authenticate(board_id, c, &submission)?;
+                    Self::check_ballot_window(&c.config, timestamp)?;
 
                     ballots::refresh(conn, attempt).await?;
                     ballot.index =
-                        ballots::admit(conn, attempt, voter, config.maxBallotsPerLeaf).await?;
+                        ballots::admit(conn, attempt, ballot.leaf, c.config.maxBallotsPerLeaf)
+                            .await?;
                     Ok(ballot.abi_encode())
                 })
             },

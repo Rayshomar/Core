@@ -254,7 +254,7 @@ impl BallotShape {
 
 /// Largest number of blocks of a ballot shape; it bounds the CRS and ballot size limits
 /// ([DF-02]). **Proposed:** the ballot-size limits of BA-09 point 2 and [BS-21] come from
-/// benchmarks (#41); until then this cap admits, e.g., 64 candidates with 16-bit entries.
+/// benchmarks (#66); until then this cap admits, e.g., 64 candidates with 16-bit entries.
 pub const MAX_BALLOT_BLOCKS: usize = 512;
 
 /// `crs_max_bits` for ballots of `shape` (key generation §1): enough plaintext bits for every
@@ -321,8 +321,13 @@ impl ObjectKind {
     }
 }
 
-/// Size limit of a ballot of `blocks` blocks (see [`ObjectKind::size_limit`]).
-fn ballot_size_limit(blocks: usize) -> u64 {
+/// Provisional decoded byte limit for this parameter set and ballot shape, shared by intake
+/// and [`read_ballot`] ([BS-21], [DF-02]). See [`ObjectKind::size_limit`] for measurements.
+pub fn ballot_size_limit(params: TfheParams, shape: &BallotShape) -> Result<u64, Error> {
+    Ok(ballot_limit_for_blocks(shape.blocks(params)?))
+}
+
+fn ballot_limit_for_blocks(blocks: usize) -> u64 {
     (20 << 10) + 32 * blocks as u64
 }
 
@@ -514,7 +519,7 @@ pub fn read_ballot(
     bytes: &[u8],
 ) -> Result<ProvenCompactCiphertextList, Error> {
     let blocks = shape.blocks(params)?;
-    let list: ProvenCompactCiphertextList = read(bytes, ballot_size_limit(blocks))?;
+    let list: ProvenCompactCiphertextList = read(bytes, ballot_limit_for_blocks(blocks))?;
     // Packed lists carry two blocks per LWE ciphertext, in its message and carry bits. A shape
     // the CRS cannot prove in one list is refused, as conformance alone admits several lists.
     let one_list = blocks.div_ceil(2) <= crs.max_num_messages().0;
