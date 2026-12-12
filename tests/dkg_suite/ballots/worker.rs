@@ -41,6 +41,137 @@ async fn final_records(e: &ElectionFixture) -> Vec<(u64, BallotStatus, u64)> {
     records
 }
 
+fn proof_gate() -> (
+    Arc<Notify>,
+    std::sync::mpsc::Sender<()>,
+    impl Fn() + Send + Sync + 'static,
+) {
+    let entered = Arc::new(Notify::new());
+    let (release, held) = std::sync::mpsc::channel();
+    let held = std::sync::Mutex::new(held);
+    let gate = {
+        let entered = entered.clone();
+        move || {
+            entered.notify_one();
+            held.lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(30))
+                .unwrap();
+        }
+    };
+    (entered, release, gate)
+}
+
+/// [BS-19] A Closed attempt's queued proof gets the slot ahead of more intake for an Open attempt.
+#[sqlx::test(migrations = "db/migrations")]
+async fn worker_gets_the_next_proof_slot_ahead_of_intake(db: PgPool) {
+    let open = ElectionFixture::open(&db, 2).await;
+    let closed = ElectionFixture::open(&db, 2).await;
+    seed(&closed, VOTER, &closed.ciphertext(VOTER)).await;
+    closed.at(closed.end + VERIFY_WINDOW - 1);
+    closed
+        .lifecycle
+        .run(closed.ceremony.attempt, Edge::Close, Actor::Core)
+        .await
+        .unwrap();
+    assert_eq!(closed.ceremony.board.phase().await.unwrap(), Phase::Closed);
+
+    let (intake_entered, release_intake, hold_intake) = proof_gate();
+    let worker_started = Arc::new(AtomicBool::new(false));
+    open.coordinator.set_ballot_intake_probe({
+        let first_leaf = open.voter(VOTER);
+        let worker_started = worker_started.clone();
+        move |leaf| {
+            if leaf == first_leaf {
+                hold_intake();
+            } else {
+                assert!(
+                    worker_started.load(Ordering::SeqCst),
+                    "later intake took the worker's turn"
+                );
+            }
+        }
+    });
+    let app = open.app().await;
+    let first_ballot = open.submission(VOTER, &open.ciphertext(VOTER));
+    let first = tokio::spawn(post_signed(app.clone(), open.uri(), first_ballot));
+    tokio::time::timeout(Duration::from_secs(30), intake_entered.notified())
+        .await
+        .unwrap();
+
+    let seen = Arc::new(Notify::new());
+    let worker = closed
+        .worker()
+        .with_fetch({
+            let seen = seen.clone();
+            Arc::new(move |ballot| {
+                seen.notify_one();
+                Box::pin(async move { Ok(ballot.payload) })
+            })
+        })
+        .with_probe(Arc::new(move |_| {
+            worker_started.store(true, Ordering::SeqCst)
+        }));
+    let pass = tokio::spawn(async move { worker.tick().await.unwrap() });
+    tokio::time::timeout(Duration::from_secs(30), seen.notified())
+        .await
+        .unwrap();
+
+    let waiting = Arc::new(tokio::sync::Semaphore::new(0));
+    let (retry, _) = tokio::sync::watch::channel(false);
+    let mut later = Vec::new();
+    for voter in [1, 2] {
+        let mut released = retry.subscribe();
+        let waiting = waiting.clone();
+        let app = app.clone();
+        let uri = open.uri();
+        let ballot = open.submission(voter, &open.ciphertext(voter));
+        later.push(tokio::spawn(async move {
+            let (code, body) = post_signed(app.clone(), uri.clone(), ballot.clone()).await;
+            assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+            waiting.add_permits(1);
+            released.changed().await.unwrap();
+            loop {
+                let (code, body) = post_signed(app.clone(), uri.clone(), ballot.clone()).await;
+                if code != StatusCode::SERVICE_UNAVAILABLE {
+                    assert_eq!(code, StatusCode::CREATED, "{body}");
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }));
+    }
+    let _waiting = tokio::time::timeout(Duration::from_secs(20), waiting.acquire_many(2))
+        .await
+        .unwrap()
+        .unwrap();
+    retry.send(true).unwrap();
+    release_intake.send(()).unwrap();
+
+    tokio::time::timeout(Duration::from_secs(30), pass)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        final_records(&closed).await,
+        [(0, BallotStatus::Verified, 0)]
+    );
+    let entry = closed.ceremony.log().await.pop().unwrap();
+    assert!(entry.timestamp <= (closed.end + VERIFY_WINDOW) as u64);
+    assert_eq!(first.await.unwrap().0, StatusCode::CREATED);
+    for request in later {
+        tokio::time::timeout(Duration::from_secs(30), request)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+}
+
+async fn post_signed(app: Router, uri: String, ballot: BallotSubmission) -> (StatusCode, Value) {
+    let body = serde_json::to_value(ballot).unwrap();
+    common::call(&app, "POST", &uri, None, Some(&body)).await
+}
+
 /// [BS-19] [BS-25] [BT-09] [DF-03] [SM-03] [SM-04] [SM-36] The worker verifies a
 /// valid ballot in Open and rejects a proof for the wrong leaf and a nonconformant list.
 /// The status route agrees with the signed log and is scoped to both attempt and leaf.
