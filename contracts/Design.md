@@ -193,10 +193,13 @@ sequenceDiagram
 | Permissioned EVM | Operator deploys the EntryPoint and runs a bundler; P-256 may need the Solidity fallback; check EVM version compatibility. Elections are labelled as giving no privacy or integrity guarantee against the chain operator ([BA-10](../docs/adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)) |
 | No-chain | No contracts; Core-API's DB board takes the BBSC's role ([data formats §6](../docs/protocols/data-formats.md#6-no-chain-board-entries)) |
 
+The public L2 provider and EntryPoint combinations remain unmeasured; see the [provisional FEAS-05 assessment](../docs/reviews/2026-12-12-erc4337-feasibility.md) and [deferred matrix](../research/erc4337/results/SUMMARY.md). Canonical code and hosted bundler support require live checks before deployment.
+
 ## 8. Gas and storage
 - Storage strategy dominates cost ([BA-11](../docs/adr/Base_Architecture.md#ba-11-data-storage-and-availability)). Ballots always use `calldata` or `storage` ([BA-11](../docs/adr/Base_Architecture.md#ba-11-data-storage-and-availability)). `calldata` pays for the bytes once and keeps only 32-byte hashes in storage; `storage` pays for every 32-byte word; `offchain` pays only for the reference.
 - Merkle verification costs about `log₂(N)` hashes. An eligibility cache, deferred after v1, would make re-votes cheaper.
 - P-256 verification costs a few thousand gas with a precompile but hundreds of thousands with the Solidity fallback, and WebAuthn adds parsing on top. Fee estimation must use the target chain's real numbers.
+- The [prototype's local v0.8 direct `handleOps` measurements](../research/erc4337/results/local/handleops-gas.md) were 197,249 gas for native raw P-256 and 542,272 for forced Solidity, and 805,407/1,215,491 gas for 18,674/28,890-byte nonzero payloads. These exclude provider acceptance, production verification, L1 data fees and public-chain receipts ([assessment](../docs/reviews/2026-12-12-erc4337-feasibility.md)).
 - Verification flags are posted in **batches**.
 
 ## 9. Repository layout and conventions (Proposed)
@@ -216,12 +219,12 @@ contracts/
 ## 10. Open questions
 Deferred to implementation:
 - ❓ SAC batch size (benchmark).
-- ❓ The EntryPoint version: the newest one the target chains' bundlers support, chosen from the ERC-4337 feasibility research ([ADR-0064](../docs/adr/0064-development-conventions-and-toolchain.md)).
+- ❓ The EntryPoint version: [ADR-0074 proposes v0.8](../docs/adr/0074-select-entrypoint-v08-provisionally.md) from current provider documentation under [ADR-0064](../docs/adr/0064-development-conventions-and-toolchain.md); actual target-chain and hosted-bundler support remains to be measured ([assessment](../docs/reviews/2026-12-12-erc4337-feasibility.md)).
 - ❓ The default deadline values ([BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule)). Verifiers attest from their own accounts ([ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)).
 - ❓ The `min_counted` floor and the `max_ballots_per_leaf` default ([BA-22](../docs/adr/Base_Architecture.md#ba-22-tally-attestations), [BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)).
 - ❓ The authority allowance per DKG backend and its retry margin ([BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)).
 - ❓ The forced-inclusion delay and timestamp drift of each supported public chain ([BA-10](../docs/adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)).
-- ❓ ERC-4337 compatibility, checked per target chain and bundler before v1 ([review FEAS-05](../docs/reviews/2026-10-11-security-ux-review.md#feas-05-erc-4337-validation-constraints)):
+- ❓ ERC-4337 compatibility, checked per target chain and bundler before v1 ([review FEAS-05](../docs/reviews/2026-10-11-security-ux-review.md#feas-05-erc-4337-validation-constraints), [provisional assessment](../docs/reviews/2026-12-12-erc4337-feasibility.md), [deferred matrix](../research/erc4337/results/SUMMARY.md)):
   - availability of the P-256 precompile, and whether bundlers allow it;
   - limits for heavily shared staked senders (the SAC);
   - staked-paymaster reads of BBSC storage during validation (STO-033, [BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship));
