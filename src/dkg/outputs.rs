@@ -94,6 +94,14 @@ impl Coordinator {
             .await
             .map_err(ApiError::internal)?;
         let share = self.secrets.read_share(&mut read_tx, binding).await?;
+        #[cfg(feature = "insecure-dev")]
+        if share.is_none() {
+            let probe = self.custody_read_probe.lock().unwrap().take();
+            if let Some((entered, release)) = probe {
+                entered.notify_one();
+                release.notified().await;
+            }
+        }
         let snapshot = if share.is_none() {
             self.secrets.read_snapshot(&mut read_tx, binding).await?
         } else {

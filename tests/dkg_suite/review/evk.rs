@@ -62,7 +62,7 @@ async fn cold_evk_load_stops_at_the_signed_unlock(db: PgPool) {
     .await
     .unwrap();
     assert!(c.board.log(0).await.is_err());
-    let (worker, lifecycle, _) = c.process(Arc::new(ShortDkg));
+    let (worker, _, scheduler) = c.process(Arc::new(ShortDkg));
     let key = worker.evaluation_key(c.attempt).await.unwrap();
     // #155. [DF-23], T4. Model an interrupted post-commit callback: the signed board and DB
     // are terminal before this worker observes them, with its old strong EvK slot still live.
@@ -82,10 +82,12 @@ async fn cold_evk_load_stops_at_the_signed_unlock(db: PgPool) {
         .execute(&db)
         .await
         .unwrap();
-    lifecycle.reconcile(c.attempt).await.unwrap();
+    // The normal scheduler does not reconcile an already terminal attempt. It must still
+    // retire the worker's cached key when the post-commit callback was missed.
+    scheduler.tick().await.unwrap();
     assert!(
         weak.upgrade().is_none(),
-        "terminal reconciliation retained the EvK"
+        "normal scheduler tick retained a terminal EvK"
     );
     assert!(worker.evaluation_key(c.attempt).await.is_err());
 }

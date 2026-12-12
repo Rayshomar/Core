@@ -127,11 +127,6 @@ impl Store {
         (entered, release)
     }
 
-    #[cfg(feature = "insecure-dev")]
-    fn clear_hold(&self) {
-        self.hold.lock().unwrap().take();
-    }
-
     fn hold_upload(&self) -> (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>) {
         let entered = Arc::new(tokio::sync::Notify::new());
         let release = Arc::new(tokio::sync::Notify::new());

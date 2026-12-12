@@ -6,11 +6,13 @@ use tokio::sync::Notify;
 struct StalledStore {
     store: Store,
     stalled: Notify,
+    stalled_fetches: AtomicUsize,
 }
 
 impl Artifacts for StalledStore {
     fn fetch(&self, reference: &BlobRef) -> BoxStream<'_, Result<Bytes, ApiError>> {
         if reference.uri == URI {
+            self.stalled_fetches.fetch_add(1, Ordering::SeqCst);
             self.stalled.notify_one();
             return stream::pending().boxed();
         }
@@ -20,6 +22,83 @@ impl Artifacts for StalledStore {
     fn upload(&self, bytes: Arc<[u8]>) -> BoxFuture<'_, Result<String, ApiError>> {
         self.store.upload(bytes)
     }
+}
+
+/// #155. [KG-12] [DF-06], BA-16. Two pending remote transfers cannot consume the
+/// scheduler's capacity for signing a third attempt's incomplete-round Abort.
+#[sqlx::test(migrations = "db/migrations")]
+async fn expired_third_round_aborts_while_two_fetches_are_stalled(db: PgPool) {
+    let first = Ceremony::new(&db).await;
+    let second = Ceremony::new(&db).await;
+    let third = Ceremony::new(&db).await;
+    for c in [&first, &second, &third] {
+        use_off_chain_storage(c).await;
+    }
+    let store = Arc::new(StalledStore::default());
+    let signer = first.cast.f.operator.clone();
+    let coordinator = Arc::new(Coordinator::new(
+        db.clone(),
+        signer.clone(),
+        first.clock.clone(),
+        first.custody(),
+        Arc::new(ShortDkg),
+        store.clone(),
+    ));
+    let lifecycle = Lifecycle::no_chain_with_dkg(
+        db.clone(),
+        signer,
+        B256::ZERO,
+        first.clock.clone(),
+        coordinator,
+    );
+    for c in [&first, &second, &third] {
+        lifecycle
+            .run(c.attempt, Edge::Start, Actor::Core)
+            .await
+            .unwrap();
+    }
+    for c in [&first, &second] {
+        let params = c.params().await;
+        let (_, approval) = c.approval(&params, &ShortDkg, Who::K1);
+        let entry = c.entry(&params, &approval, true);
+        c.board
+            .post_dkg_message(entry.clone(), c.cast.f.by(Who::K1, &entry))
+            .await
+            .unwrap();
+    }
+    let scheduler = Scheduler::new(
+        db.clone(),
+        lifecycle,
+        first.clock.clone(),
+        Arc::new(NoTally),
+    );
+    let (shutdown, shutdown_rx) = watch::channel(false);
+    let running = tokio::spawn(scheduler.run(Duration::from_millis(25), shutdown_rx));
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while store.stalled_fetches.load(Ordering::SeqCst) < 2 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("both Starting workers did not reach artifact I/O");
+    first
+        .now
+        .store(first.start + ROUND_SECS + 1, Ordering::SeqCst);
+    wait_for_state(
+        &db,
+        third.attempt,
+        AttemptState::Failed,
+        Duration::from_secs(3),
+    )
+    .await;
+    assert_eq!(third.board.phase().await.unwrap(), Phase::Failed);
+    assert!(
+        transitions(&third.log().await).any(|(_, t)| t.action == u8::from(TransitionAction::Abort))
+    );
+    assert_eq!(store.stalled_fetches.load(Ordering::SeqCst), 2);
+    shutdown.send(true).unwrap();
+    running.abort();
+    assert!(running.await.unwrap_err().is_cancelled());
 }
 
 /// [KG-12] [DF-06] An election closes on schedule while another attempt waits for an

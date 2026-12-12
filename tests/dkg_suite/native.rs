@@ -229,7 +229,7 @@ async fn check_overlapping_finalizers(
         transcript: valid.transcript_hash,
         ready: AtomicBool::new(false),
     });
-    let (_, _, first) = c.process(local.clone());
+    let (first_worker, _, first) = c.process(local.clone());
     first.tick().await.unwrap();
     let params = c.params().await;
     for who in [Who::P256, Who::K1] {
@@ -240,24 +240,24 @@ async fn check_overlapping_finalizers(
     let closed = c.log().await;
     append_publication_fixture(&c, keys, closed.last().unwrap()).await;
     c.artifacts.set(&keys.evk.uri, vec![evk.clone()]);
-    let (_, release) = c.artifacts.hold(&keys.evk.uri);
     local.ready.store(true, Ordering::SeqCst);
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    first_worker.set_custody_read_probe(entered.clone(), release.clone());
     let (_, _, second) = c.process(local);
-    let baseline = c.artifacts.fetches.load(Ordering::SeqCst);
     let first = tokio::spawn(async move { first.tick().await });
-    let second = tokio::spawn(async move { second.tick().await });
-    tokio::time::timeout(Duration::from_secs(90), async {
-        while c.artifacts.fetches.load(Ordering::SeqCst) < baseline + 2 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("two finalizers did not overlap at the published fetch");
-    c.artifacts.clear_hold();
-    release.notify_waiters();
+    tokio::time::timeout(Duration::from_secs(30), entered.notified())
+        .await
+        .expect("first finalizer did not read an absent share");
+    // The first reader holds a REPEATABLE READ snapshot before the writer replaces the
+    // restart snapshot with a durable share. Its second custody read must remain consistent.
+    tokio::time::timeout(Duration::from_secs(90), second.tick())
+        .await
+        .expect("second finalizer did not replace the snapshot")
+        .unwrap();
+    release.notify_one();
     tokio::time::timeout(Duration::from_secs(120), async {
         first.await.unwrap().unwrap();
-        second.await.unwrap().unwrap();
     })
     .await
     .expect("concurrent finalization did not converge");

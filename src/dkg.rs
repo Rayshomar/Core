@@ -7,6 +7,8 @@ use futures_util::stream::BoxStream;
 use protocol::encoding::BlobRef;
 use protocol::ids::AttemptId;
 use sqlx::PgPool;
+#[cfg(feature = "insecure-dev")]
+use tokio::sync::Notify;
 use tokio::sync::{Mutex, OnceCell};
 
 use crate::clock::Clock;
@@ -45,6 +47,8 @@ pub struct Coordinator {
     artifacts: Arc<dyn Artifacts>,
     round_fetches: Mutex<HashMap<AttemptId, rounds::RoundFetches>>,
     evaluation_keys: Mutex<HashMap<AttemptId, EvaluationKeySlot>>,
+    #[cfg(feature = "insecure-dev")]
+    custody_read_probe: std::sync::Mutex<Option<(Arc<Notify>, Arc<Notify>)>>,
 }
 
 impl fmt::Debug for Coordinator {
@@ -74,7 +78,16 @@ impl Coordinator {
             artifacts,
             round_fetches: Mutex::default(),
             evaluation_keys: Mutex::default(),
+            #[cfg(feature = "insecure-dev")]
+            custody_read_probe: std::sync::Mutex::new(None),
         }
+    }
+
+    /// Conformance synchronization after a missing-share read and before the snapshot read.
+    #[cfg(feature = "insecure-dev")]
+    #[doc(hidden)]
+    pub fn set_custody_read_probe(&self, entered: Arc<Notify>, release: Arc<Notify>) {
+        *self.custody_read_probe.lock().unwrap() = Some((entered, release));
     }
 
     /// Loads the checked public evaluation key from the signed board ([DF-05], [DF-06],

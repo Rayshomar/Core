@@ -33,6 +33,70 @@ impl Backend for PublishingRound {
     }
 }
 
+#[derive(Debug)]
+struct BatchRound;
+
+impl Backend for BatchRound {
+    fn backend_id(&self) -> &str {
+        ShortDkg.backend_id()
+    }
+    fn rounds(&self) -> u16 {
+        ShortDkg.rounds()
+    }
+    fn recipients(&self, round: u16, party: u16, params: &Params) -> Vec<u16> {
+        if round == 1 && usize::from(party) == params.parties.len() {
+            vec![1, 2]
+        } else {
+            ShortDkg.recipients(round, party, params)
+        }
+    }
+    fn advance(&self, state: &State, inbox: &[Received<'_>]) -> Result<Vec<Outgoing>, dkg::Error> {
+        if state.current_round() == Some(0) && state.party() == 3 {
+            return Ok(vec![
+                Outgoing::Private {
+                    recipient: 1,
+                    payload: Zeroizing::new(b"first dealer slot".to_vec()),
+                },
+                Outgoing::Private {
+                    recipient: 2,
+                    payload: Zeroizing::new(b"second dealer slot".to_vec()),
+                },
+            ]);
+        }
+        ShortDkg.advance(state, inbox)
+    }
+}
+
+/// #155. [KG-10] [KG-12], T4. A dealer batch retains signed append order and
+/// does not reuse a prior slot's head or admit the same slot twice.
+#[sqlx::test(migrations = "db/migrations")]
+async fn dealer_batch_posts_each_core_slot_in_order(db: PgPool) {
+    let c = Ceremony::new(&db).await;
+    let (_, _, tick) = c.process(Arc::new(BatchRound));
+    tick.tick().await.unwrap();
+    let params = c.params().await;
+    for who in [Who::P256, Who::K1] {
+        let (_, approval) = c.approval(&params, &BatchRound, who);
+        c.post(&params, who, &approval).await;
+    }
+    tick.tick().await.unwrap();
+    let log = c.log().await;
+    let core: Vec<_> = log
+        .iter()
+        .filter(|entry| entry.kind == u8::from(BoardEntryKind::DkgMessage))
+        .filter_map(|entry| {
+            DkgMessage::abi_decode(&entry.payload)
+                .ok()
+                .map(|message| (entry, message))
+        })
+        .filter(|(_, message)| message.round == 1 && message.leaf.is_zero())
+        .collect();
+    assert_eq!(core.len(), 2);
+    assert_eq!((core[0].1.to, core[1].1.to), (1, 2));
+    assert_eq!(core[1].0.seq, core[0].0.seq + 1);
+    assert_eq!(core[1].0.prev_hash, core[0].0.entry_hash);
+}
+
 /// #155. [KG-12] [DF-06] [SM-08], BA-15. A dealer upload cannot hold the attempt lock
 /// across a timely cancellation, and its late completion cannot close or unlock the round.
 #[sqlx::test(migrations = "db/migrations")]
