@@ -116,6 +116,10 @@ struct ElectionFixture {
 
 impl ElectionFixture {
     async fn open(db: &PgPool, cap: i16) -> Self {
+        Self::open_with_verification_window(db, cap, VERIFY_WINDOW as i32).await
+    }
+
+    async fn open_with_verification_window(db: &PgPool, cap: i16, window: i32) -> Self {
         let c = Ceremony::new(db).await;
         let election = election_of(db, c.attempt.into()).await;
         let mut voters = vec![
@@ -140,9 +144,12 @@ impl ElectionFixture {
                 .unwrap(),
             );
         }
-        sqlx::query("UPDATE election SET max_ballots_per_leaf = $2 WHERE id = $1")
+        sqlx::query(
+            "UPDATE election SET max_ballots_per_leaf = $2, verification_window_secs = $3 WHERE id = $1",
+        )
             .bind(election)
             .bind(cap)
+            .bind(window)
             .execute(db)
             .await
             .unwrap();

@@ -221,6 +221,46 @@ async fn worker_flushes_the_first_verdict_while_the_second_proof_is_held(db: PgP
     assert_eq!(e.mirror().await[1].3, "on_chain");
 }
 
+/// [BS-19] The committed ballot wakes the worker after an empty pass even when a scheduler
+/// interval would span the entire verification window.
+#[sqlx::test(migrations = "db/migrations")]
+async fn intake_wakes_the_background_verifier_before_the_next_scheduler_tick(db: PgPool) {
+    const WINDOW: u64 = 11;
+    let e = ElectionFixture::open_with_verification_window(&db, 2, WINDOW as i32).await;
+    let scheduler_every = Duration::from_secs(3600);
+    let scheduler = Scheduler::new(
+        db.clone(),
+        e.lifecycle.clone(),
+        e.ceremony.clock.clone(),
+        Arc::new(NoTally),
+    );
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let scheduler = tokio::spawn(scheduler.run(scheduler_every, stopped.clone()));
+    let completed = Arc::new(Notify::new());
+    let worker = e.worker().with_completed_pass(completed.clone());
+    // Hold the recovery poll until after the assertion to exercise the commit wakeup itself.
+    e.at(e.end - 1);
+    let ballot = e.submission(VOTER, &e.ciphertext(VOTER));
+    let app = e.app().await;
+    let worker = tokio::spawn(worker.run(scheduler_every, stopped));
+    tokio::time::timeout(Duration::from_secs(5), completed.notified())
+        .await
+        .unwrap();
+    assert!(e.mirror().await.is_empty());
+    let (code, body) = post_signed(app, e.uri(), ballot).await;
+    assert_eq!(code, StatusCode::CREATED, "{body}");
+    e.at(e.end);
+
+    tokio::time::timeout(Duration::from_secs(WINDOW), completed.notified())
+        .await
+        .expect("commit did not wake the verifier within the window");
+    assert_eq!(final_records(&e).await, [(0, BallotStatus::Verified, 0)]);
+    assert!(e.ceremony.log().await.pop().unwrap().timestamp <= e.end as u64 + WINDOW);
+    stop.send(true).unwrap();
+    worker.await.unwrap();
+    scheduler.await.unwrap();
+}
+
 /// [BS-19] [BS-25] [BT-09] [DF-03] [SM-03] [SM-04] [SM-36] The worker verifies a
 /// valid ballot in Open and rejects a proof for the wrong leaf and a nonconformant list.
 /// The status route agrees with the signed log and is scoped to both attempt and leaf.
