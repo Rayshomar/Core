@@ -141,8 +141,8 @@ interface IBulletinBoard {
 
     /// @notice Initializes the board exactly once and enters Locked.
     /// @dev [SM-01] [SM-16] [TD-02] [TD-03] The deploying DSC alone can initialize. It must
-    /// match config.dsc. The operator is excluded from the verifier set. The development
-    /// backend insecure-dev/v1 alone permits a single verifier attestation.
+    /// match config.dsc. The operator address is excluded from the verifier set and from authority
+    /// credentials. The development backend insecure-dev/v1 alone permits a single verifier attestation.
     /// @param config The election configuration.
     /// @param parties The one-based ordered party list, with Core-API last.
     /// @param t The decryption threshold, at least two and at most the party count.

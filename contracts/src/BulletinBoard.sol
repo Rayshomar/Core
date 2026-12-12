@@ -94,13 +94,19 @@ contract BulletinBoard is IBulletinBoard {
         uint256 count = parties.length;
         if (t < 2 || t > count || count >= BROADCAST || operator == address(0)) revert InvalidParties();
 
+        bytes32 operatorCredential = keccak256(abi.encodePacked(operator));
         for (uint256 i; i < count - 1; ++i) {
             Party calldata party = parties[i];
-            if (party.leaf == 0 || _partyIndices[party.leaf] != 0) revert InvalidParties();
-            if (!((party.kind == 1 && party.credential.length == 64)
-                        || (party.kind == 2 && party.credential.length == 20))) {
+            bool p256 = party.kind == 1 && party.credential.length == 64;
+            bool independentAddress =
+                party.kind == 2 && party.credential.length == 20 && keccak256(party.credential) != operatorCredential;
+            // Reject an invalid member or an operator credential presented through a SAC.
+            // forge-lint: disable-next-item(require-revert-in-loop)
+            if (party.leaf == 0 || _partyIndices[party.leaf] != 0 || !(p256 || independentAddress)) {
                 revert InvalidParties();
             }
+            // The count above is below the uint16 broadcast sentinel.
+            // forge-lint: disable-next-line(unsafe-typecast)
             _partyIndices[party.leaf] = uint16(i + 1);
             _parties.push(party);
         }
@@ -108,10 +114,12 @@ contract BulletinBoard is IBulletinBoard {
         Party calldata core = parties[count - 1];
         if (
             core.leaf != 0 || core.kind != 2 || core.credential.length != 20
-                || address(bytes20(core.credential)) != operator
+                || keccak256(core.credential) != operatorCredential
         ) {
             revert InvalidParties();
         }
+        // The count above is below the uint16 broadcast sentinel.
+        // forge-lint: disable-next-line(unsafe-typecast)
         _partyIndices[0] = uint16(count);
         _parties.push(core);
         _threshold = t;
@@ -125,6 +133,8 @@ contract BulletinBoard is IBulletinBoard {
 
         for (uint256 i; i < verifiers.length; ++i) {
             address verifier = verifiers[i];
+            // The quorum counts distinct, usable verifier addresses.
+            // forge-lint: disable-next-item(require-revert-in-loop)
             if (verifier == address(0) || verifier == config.coreOperator || _verifiers[verifier]) {
                 revert InvalidVerifiers();
             }
