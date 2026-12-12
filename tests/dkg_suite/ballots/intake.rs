@@ -214,6 +214,47 @@ async fn assert_conflict(e: &ElectionFixture, app: &Router, uri: &str, ballot: &
     assert_eq!(e.snapshot().await, before);
 }
 
+/// [DF-19] [DF-20] The signing helper's JSON is accepted as-is and gets a signed receipt.
+#[sqlx::test(migrations = "db/migrations")]
+async fn intake_accepts_the_serialized_client_request(db: PgPool) {
+    let e = ElectionFixture::open(&db, 2).await;
+    let ballot = encryption::encrypt_ballot(
+        &e.context,
+        &BallotParams::SingleChoice(choices()),
+        &keys().ek,
+        &keys().crs,
+        e.voter(VOTER),
+        1,
+        &[1],
+    )
+    .unwrap();
+    let actor = rules::Actor::Voter(VOTER);
+    let unsigned = rules::draft(&e.ceremony.cast, actor, e.proofs[VOTER].clone(), &ballot.ct);
+    let signed = encryption::no_chain_submission(e.ceremony.attempt, unsigned, |digest| {
+        e.ceremony.cast.voters[VOTER]
+            .sign_hash(digest)
+            .unwrap()
+            .to_vec()
+            .into()
+    });
+    let request = serde_json::to_value(&signed).unwrap();
+    let (status, receipt) =
+        common::call(&e.app().await, "POST", &e.uri(), None, Some(&request)).await;
+    assert_eq!(status, StatusCode::CREATED, "{receipt}");
+
+    let entry = e.ceremony.log().await.pop().unwrap();
+    let signature: Bytes = serde_json::from_value(receipt["signature"].clone()).unwrap();
+    assert_eq!(entry.submitter_signature, Some(signed.signature));
+    assert_eq!(receipt["seq"], entry.seq);
+    assert_eq!(receipt["entry_hash"], json!(entry.entry_hash));
+    assert_eq!(receipt["head_hash"], json!(entry.entry_hash));
+    assert_eq!(signature, entry.signature);
+    assert_eq!(
+        recover(eth_signed_message_hash(entry.entry_hash), &signature),
+        Some(e.ceremony.cast.f.operator.address()),
+    );
+}
+
 /// [BS-14] [SM-03] The attempt can stop during cold verification and the successful proof
 /// cannot append after the stop.
 #[sqlx::test(migrations = "db/migrations")]
