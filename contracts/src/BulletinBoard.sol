@@ -41,8 +41,7 @@ contract BulletinBoard is IBulletinBoard {
     bytes32 private _paramsHash;
     string private _ballotTypeId;
     bytes32 private _configHash;
-    bytes32 private _eligibilityRoot;
-    bytes private _encodedEligibility;
+    Eligibility private _eligibility;
     ConfigurationPayloads private _storedConfiguration;
     Party[] private _parties;
     uint8 private _threshold;
@@ -50,8 +49,9 @@ contract BulletinBoard is IBulletinBoard {
     mapping(address account => bool registered) private _sacs;
     mapping(address account => bool registered) private _verifiers;
 
-    bytes[] private _transcript;
+    DkgRecord[] private _transcript;
     mapping(uint256 index => bytes payload) private _storedMessages;
+    // Published references use the same ABI encoding as their getter.
     bytes private _encodedKeys;
     KeyPayloads private _storedKeys;
     bool private _keysPublished;
@@ -104,8 +104,7 @@ contract BulletinBoard is IBulletinBoard {
         _endTime = config.endTime;
         _paramsHash = config.ballotParams.hash;
         _ballotTypeId = config.ballotTypeId;
-        _eligibilityRoot = eligibilityData.root;
-        _encodedEligibility = abi.encode(eligibilityData);
+        _eligibility = eligibilityData;
         _configHash = keccak256(abi.encode("rayshomar/config/v1", config, parties, t));
         emit ConfigurationInitialized(
             config,
@@ -203,8 +202,7 @@ contract BulletinBoard is IBulletinBoard {
 
     /// @inheritdoc IBulletinBoard
     function eligibility() external view override returns (Eligibility memory data) {
-        if (_phase == Phase.Uninitialized) return data;
-        return abi.decode(_encodedEligibility, (Eligibility));
+        return _eligibility;
     }
 
     /// @inheritdoc IBulletinBoard
@@ -244,7 +242,7 @@ contract BulletinBoard is IBulletinBoard {
 
         uint256 index = _transcript.length;
         DkgRecord memory message = DkgRecord(round, sender, to, data);
-        _transcript.push(abi.encode(message));
+        _transcript.push(message);
         if (data.strategy == STORAGE) _storedMessages[index] = payload;
         emit DkgMessagePosted(index, leaf, message, _eventPayload(data, payload));
     }
@@ -256,7 +254,7 @@ contract BulletinBoard is IBulletinBoard {
 
     /// @inheritdoc IBulletinBoard
     function dkgMessage(uint256 index) external view override returns (DkgRecord memory message, bytes memory payload) {
-        return (abi.decode(_transcript[index], (DkgRecord)), _storedMessages[index]);
+        return (_transcript[index], _storedMessages[index]);
     }
 
     /// @inheritdoc IBulletinBoard
@@ -372,9 +370,6 @@ contract BulletinBoard is IBulletinBoard {
         return data.strategy == CALLDATA ? payload : payload[:0];
     }
 
-    /// @notice This function awaits ballot implementation.
-    error NotImplemented();
-
     /// @inheritdoc IBulletinBoard
     uint256 public constant override MAX_BALLOT_BYTES = 36_864;
 
@@ -388,7 +383,7 @@ contract BulletinBoard is IBulletinBoard {
     function submitBallotDirect(uint64 weight, bytes32[] calldata proof, bytes calldata data) external override {
         bytes32 leaf =
             keccak256(bytes.concat(keccak256(abi.encode(uint8(1), uint8(3), abi.encodePacked(msg.sender), weight))));
-        if (!MerkleProof.verifyCalldata(proof, _eligibilityRoot, leaf)) revert InvalidVoterProof();
+        if (!MerkleProof.verifyCalldata(proof, _eligibility.root, leaf)) revert InvalidVoterProof();
         _submitBallot(leaf, data);
     }
 
@@ -429,8 +424,45 @@ contract BulletinBoard is IBulletinBoard {
     }
 
     /// @inheritdoc IBulletinBoard
-    function postVerification(uint64[] calldata, uint8[] calldata, uint64[] calldata) external pure override {
-        revert NotImplemented();
+    /// @dev [SM-36] Finalize in order so an earlier entry can witness a later skip.
+    function postVerification(uint64[] calldata indices, uint8[] calldata statuses, uint64[] calldata witnesses)
+        external
+        override
+    {
+        _requireOperator();
+        if (_phase != Phase.Open && _phase != Phase.Closed) revert InvalidPhase();
+        uint256 count = indices.length;
+        if (count != statuses.length || count != witnesses.length) revert InvalidVerificationBatch();
+        for (uint256 i; i < count; ++i) {
+            _finalizeBallot(indices[i], statuses[i], witnesses[i]);
+        }
+    }
+
+    function _finalizeBallot(uint64 index, uint8 statusCode, uint64 witness) private {
+        if (index >= _ballotCount) revert UnknownBallot();
+        BallotRecord storage record = _ballots[index];
+        if (record.status != BallotStatus.Pending) revert FinalBallotStatus();
+        if (statusCode == uint8(BallotStatus.Pending) || statusCode > uint8(BallotStatus.Skipped)) {
+            revert InvalidBallotStatus();
+        }
+
+        BallotStatus status = BallotStatus(statusCode);
+        if (status == BallotStatus.Skipped) {
+            if (_revotePolicy != LAST_COUNTS || witness <= index || witness >= _ballotCount) {
+                revert InvalidBallotStatus();
+            }
+            BallotRecord storage newer = _ballots[witness];
+            if (newer.leaf != record.leaf || newer.status != BallotStatus.Verified) revert InvalidBallotStatus();
+        } else if (status == BallotStatus.Rejected) {
+            record.reason = witness;
+        } else if (witness != 0) {
+            revert InvalidBallotStatus();
+        }
+
+        record.status = status;
+        --_statusCounts[BallotStatus.Pending];
+        ++_statusCounts[status];
+        emit BallotVerified(index, status, witness);
     }
 
     /// @inheritdoc IBulletinBoard

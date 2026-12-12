@@ -342,7 +342,9 @@ interface IBulletinBoard {
     /// @param indices The zero-based ballot indices.
     /// @param statuses The final status codes (1 Verified, 2 Rejected, 3 Skipped).
     /// @param witnesses Zero for Verified, a reason code for Rejected, or a verified index for Skipped.
-    /// Proposed reason codes 1–10 follow protocol::fhe::Error's variant order, with zero unspecified.
+    /// Proposed reason codes 1 through 10 correspond to protocol::fhe::Error names UnknownParams,
+    /// InvalidShape, TooLarge, Malformed, NotConformant, PayloadHashMismatch, HashMismatch,
+    /// ProofRejected, NoCastingKey and Serialization. Zero is unspecified.
     function postVerification(uint64[] calldata indices, uint8[] calldata statuses, uint64[] calldata witnesses)
         external;
 

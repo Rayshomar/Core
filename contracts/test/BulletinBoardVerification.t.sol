@@ -12,7 +12,6 @@ contract BulletinBoardVerificationTest is BallotFixture {
 
     /// @notice [SM-36] Only the operator can verify, and only in Open or Closed.
     function test_verificationCallerAndPhase() public {
-        vm.skip(true); // pending #27
         BulletinBoard lockedBoard = ballotBoard(1, LAST_COUNTS, 2, false);
         vm.expectRevert(IBulletinBoard.InvalidPhase.selector);
         finalize(lockedBoard, 0, IBulletinBoard.BallotStatus.Verified, 0);
@@ -33,7 +32,6 @@ contract BulletinBoardVerificationTest is BallotFixture {
 
     /// @notice [SM-36] Stopping or closing voting still allows pending ballots to receive a final status.
     function test_verificationAfterStopAndClose() public {
-        vm.skip(true); // pending #27
         BulletinBoard stopped = ballotBoard(1, SINGLE, 2, true);
         BulletinBoard closed = ballotBoard(1, SINGLE, 2, true);
         submit(stopped, false, false);
@@ -51,7 +49,6 @@ contract BulletinBoardVerificationTest is BallotFixture {
 
     /// @notice [SM-36] Every final status is write-once, even when re-posting the same status.
     function test_finalStatusesAreImmutable() public {
-        vm.skip(true); // pending #27
         BulletinBoard board = ballotBoard(1, LAST_COUNTS, 3, true);
         for (uint256 i; i < 3; ++i) {
             submit(board, false, false);
@@ -72,7 +69,6 @@ contract BulletinBoardVerificationTest is BallotFixture {
 
     /// @notice [SM-36] Mismatched lanes, unknown indices, pending and undefined targets are refused.
     function test_verificationRejectsInvalidInputs() public {
-        vm.skip(true); // pending #27
         BulletinBoard board = ballotBoard(1, LAST_COUNTS, 2, true);
         submit(board, false, false);
         uint64[] memory indices = new uint64[](1);
@@ -99,7 +95,6 @@ contract BulletinBoardVerificationTest is BallotFixture {
 
     /// @notice [SM-36] A failed update rolls back earlier updates in the same batch, including duplicates.
     function test_verificationBatchIsAtomic() public {
-        vm.skip(true); // pending #27
         BulletinBoard board = ballotBoard(1, LAST_COUNTS, 2, true);
         submit(board, false, false);
         uint64[] memory indices = new uint64[](2);
@@ -124,7 +119,6 @@ contract BulletinBoardVerificationTest is BallotFixture {
 
     /// @notice [SM-36] A skip requires last_counts and a newer verified witness of the same leaf.
     function test_skippedRejectsInvalidWitnesses() public {
-        vm.skip(true); // pending #27
         BulletinBoard single = ballotBoard(1, SINGLE, 2, true);
         submit(single, false, false);
         vm.expectRevert(IBulletinBoard.InvalidBallotStatus.selector);
@@ -149,7 +143,6 @@ contract BulletinBoardVerificationTest is BallotFixture {
 
     /// @notice [SM-36] Batch order determines witness availability, and each entry emits its result.
     function test_verificationBatchCountsReasonsAndEvents() public {
-        vm.skip(true); // pending #27
         BulletinBoard board = ballotBoard(1, LAST_COUNTS, 3, true);
         submit(board, false, false); // 0, will be skipped
         submit(board, false, false); // 1, witness for 0

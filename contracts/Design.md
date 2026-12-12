@@ -1,6 +1,6 @@
 # Smart Contracts — Design
 
-> **Status:** 🚧 BBSC configuration, DKG, ballot submission and voting closure implemented · **Scope:** BBSC, SAC, PSC, DSC and their use of ERC-4337 · **Last updated:** 2026-12-12
+> **Status:** 🚧 BBSC configuration, DKG, ballot submission, verification statuses and voting closure implemented · **Scope:** BBSC, SAC, PSC, DSC and their use of ERC-4337 · **Last updated:** 2026-12-12
 >
 > Read [docs/overview.md](../docs/overview.md) first. Protocols used here: [eligibility](../docs/protocols/eligibility.md), [ballot submission](../docs/protocols/ballot-submission.md), [key generation](../docs/protocols/key-generation.md), [threshold decryption](../docs/protocols/threshold-decryption.md), [data formats](../docs/protocols/data-formats.md). The function reference lives in NatSpec (`forge doc`).
 
@@ -52,7 +52,7 @@ flowchart TB
 
 ## 2. BBSC: Bulletin Board Smart Contract
 
-> **Status:** 🚧 The board freezes configuration, eligibility and parties, records DKG messages and key references, and supports opening, aborting and cancelling an attempt. Ballots and closing are #27. Tally and decryption are #28.
+> **Status:** 🚧 The board freezes configuration, eligibility and parties, records DKG messages and key references, accepts ballots, records their final statuses and closes voting. Tally and decryption are #28.
 
 **Role.** The authoritative, public record of one election attempt ([P2](../docs/overview.md#10-design-principles)). Everything needed to verify the election is stored here or referenced from here by hash.
 
@@ -90,7 +90,7 @@ The BBSC mirrors the attempt's state ([overview §8](../docs/overview.md#8-elect
 
 ### 2.3 Functions
 
-See [`IBulletinBoard` NatSpec](src/interfaces/IBulletinBoard.sol) for implemented signatures, events, getters and errors. The planned verification and tally functions are listed by their conceptual signatures.
+See [`IBulletinBoard` NatSpec](src/interfaces/IBulletinBoard.sol) for implemented signatures, events, getters and errors. The planned tally and decryption functions are listed by their conceptual signatures.
 
 | Function | Caller | Phase | Effect |
 |---|---|---|---|
@@ -102,8 +102,8 @@ See [`IBulletinBoard` NatSpec](src/interfaces/IBulletinBoard.sol) for implemente
 | [`unlock`](src/interfaces/IBulletinBoard.sol#L254) | Operator | `Locked → Open` | Requires keys published |
 | [`submitBallot`](src/interfaces/IBulletinBoard.sol#L329) | Registered SAC | `Open`, inside window | Records a `pending` ballot per the re-voting policy, if the leaf is not in the party list ([BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)) and is below `max_ballots_per_leaf` ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)); under `single` a new ballot is accepted only if all earlier ones of the leaf were rejected ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)) |
 | [`submitBallotDirect`](src/interfaces/IBulletinBoard.sol#L337) | EOA voter | `Open`, inside window | Verifies `leaf(voter, EOA, msg.sender, weight)`, then the same as above |
-| `postVerification(indices, statuses, witnesses)` | Operator | `Open`, `Closed` | Sets each `pending` ballot's final status: `verified`, `rejected(reason)`, or `skipped` with the index of a newer `verified` ballot of the same leaf as witness (`last_counts` only). A final status never changes ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)) |
-| [`stop`](src/interfaces/IBulletinBoard.sol#L350) / [`close`](src/interfaces/IBulletinBoard.sol#L353) | Operator | `Open → Closed` | Stops accepting ballots |
+| [`postVerification`](src/interfaces/IBulletinBoard.sol#L348) | Operator | `Open`, `Closed` | Sets each `pending` ballot's final status: `verified`, `rejected(reason)`, or `skipped` with the index of a newer `verified` ballot of the same leaf as witness (`last_counts` only). A final status never changes ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)) |
+| [`stop`](src/interfaces/IBulletinBoard.sol#L352) / [`close`](src/interfaces/IBulletinBoard.sol#L355) | Operator | `Open → Closed` | Stops accepting ballots |
 | `postTally(countedList, cipherTally)` | Operator | `Closed → Tallying` | Requires no pending ballot |
 | `attestTally(tallyHash)` | Verifier of the approved set (never the operator), as `msg.sender` in a plain transaction ([ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)) | `Tallying` | Records an attestation for the posted counted list and tally, made after re-verifying the ballots ([BA-22](../docs/adr/Base_Architecture.md#ba-22-tally-attestations)); *q* distinct ones open the decryption window if the counted list has at least `min_counted` entries |
 | `postPartialDecryption(leaf, data)` | Key holders: the operator first, then authorities via SAC with their leaf | `Tallying`, window open | Records the party's partial, at most one per party; authority partials are accepted only after the operator's ([BA-23](../docs/adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results), [BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)) |
@@ -206,7 +206,7 @@ sequenceDiagram
 The public L2 provider and EntryPoint combinations remain unmeasured; see the [provisional FEAS-05 assessment](../docs/reviews/2026-12-12-erc4337-feasibility.md) and [deferred matrix](../research/erc4337/results/SUMMARY.md). Canonical code and hosted bundler support require live checks before deployment.
 
 ## 8. Gas and storage
-- Storage strategy dominates cost ([BA-11](../docs/adr/Base_Architecture.md#ba-11-data-storage-and-availability)). Ballots always use `calldata` or `storage` ([BA-11](../docs/adr/Base_Architecture.md#ba-11-data-storage-and-availability)). `calldata` pays for the bytes once and keeps only 32-byte hashes in storage; `storage` pays for every 32-byte word; `offchain` pays only for the reference.
+- Storage strategy dominates cost ([BA-11](../docs/adr/Base_Architecture.md#ba-11-data-storage-and-availability)). For ballots, `calldata` and `offchain` emit the payload and keep its hash in the ballot record. The `storage` strategy also writes the payload to contract storage, with a cost for every 32-byte word. Off-chain references apply to other public objects under BA-11.
 - Merkle verification costs about `log₂(N)` hashes. An eligibility cache, deferred after v1, would make re-votes cheaper.
 - P-256 verification costs a few thousand gas with a precompile but hundreds of thousands with the Solidity fallback, and WebAuthn adds parsing on top. Fee estimation must use the target chain's real numbers.
 - The [prototype's local v0.8 direct `handleOps` measurements](../research/erc4337/results/local/handleops-gas.md) were 197,249 gas for native raw P-256 and 542,272 for forced Solidity, and 805,407/1,215,491 gas for 18,674/28,890-byte nonzero payloads. These exclude provider acceptance, production verification, L1 data fees and public-chain receipts ([assessment](../docs/reviews/2026-12-12-erc4337-feasibility.md)).
@@ -218,12 +218,21 @@ The [Foundry gas snapshot](.gas-snapshot) measures the first ballot for a leaf w
 
 | Storage strategy | Entry point | 18,674 bytes (one block) | 36,864 bytes (provisional limit) |
 |---|---|---:|---:|
-| Calldata | `submitBallot` | 784,237 | 1,520,889 |
-| Calldata | `submitBallotDirect` | 785,582 | 1,522,269 |
-| Contract storage | `submitBallot` | 13,470,698 | 26,380,746 |
-| Contract storage | `submitBallotDirect` | 13,472,744 | 26,382,870 |
+| Calldata | `submitBallot` | 784,434 | 1,521,207 |
+| Calldata | `submitBallotDirect` | 786,088 | 1,522,463 |
+| Contract storage | `submitBallot` | 13,469,616 | 26,378,315 |
+| Contract storage | `submitBallotDirect` | 13,471,871 | 26,380,769 |
 
 A dense ballot at the provisional limit in contract storage exceeds Ethereum's 16,777,216 gas per-transaction limit. The `calldata` and `offchain` strategies emit the ballot bytes. Benchmark #66 will use these measurements to set storage and payload limits for target chains. [EIP-7825](https://eips.ethereum.org/EIPS/eip-7825)
+
+### 8.2 BBSC verification measurements
+
+The [Foundry gas snapshot](.gas-snapshot) also measures batches of pending ballots finalized as `verified`.
+
+| Entries | Gas |
+|---|---:|
+| 1 | 72,436 |
+| 100 | 1,023,485 |
 
 ## 9. Repository layout and conventions
 ```
@@ -236,6 +245,7 @@ contracts/
 - Toolchain and dependencies ([ADR-0064](../docs/adr/0064-development-conventions-and-toolchain.md)): the newest stable Solidity 0.8.x, pinned to one exact version; OpenZeppelin Contracts 5.x (`MerkleProof`, `P256`, `WebAuthn`, `Create2`); Safe for the DSC ([BA-14](../docs/adr/Base_Architecture.md#ba-14-deployer-contract)). The ERC-4337 base contracts follow the EntryPoint version (§10).
 - Future contract paths (**Proposed**): `src/SmartAccount.sol`, `src/Paymaster.sol`, `src/Deployer.sol`, with shared libraries under `src/libraries/` as needed.
 - EVM target (**Proposed**): `osaka`, the Solidity 0.8.37 default. Verify support on each deployment chain (§7).
+- The BBSC uses a size-optimized IR compiler profile. Its deployed runtime is 24,021 bytes, 555 bytes below the [EIP-170 limit](https://eips.ethereum.org/EIPS/eip-170).
 - Every external function, event and error carries **NatSpec** (`@notice`, `@dev`, `@param`, `@return`); `forge doc` generates the reference.
 
 ## 10. Open questions

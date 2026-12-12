@@ -1,6 +1,6 @@
 # Ballot Submission
 
-> **Status:** 🚧 Partly implemented · **Scope:** from an encrypted ballot on the voter's device to a verified ballot on the bulletin board · **Last updated:** 2026-10-22
+> **Status:** 🚧 Partly implemented · **Scope:** from an encrypted ballot on the voter's device to a verified ballot on the bulletin board · **Last updated:** 2026-12-12
 >
 > Decisions: [BA-11](../adr/Base_Architecture.md#ba-11-data-storage-and-availability) (storage, ballots on chain), [BA-12](../adr/Base_Architecture.md#ba-12-signature-schemes) (signatures), [BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship) (sponsorship), [BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap) (re-voting and its limits, rejections, ballot cap, verification order, write-once statuses), [BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability) (bundlers, [client obligations](client-obligations.md)), [BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations) (stated limits), [ADR-0066](../adr/0066-cryptographic-building-blocks.md) (WebAuthn assertions), [ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md) (no-chain board, `verification_timeout`), [ADR-0068](../adr/0068-v1-scope-archive-and-retention.md) (v1 deferrals), [ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md) (typed metadata, board ID, no-chain signature). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `BS-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
@@ -78,7 +78,7 @@ sequenceDiagram
 
 ### 2.2 What each contract MUST check
 
-> **Status:** 🚧 Partly implemented. The [BBSC](../../contracts/src/BulletinBoard.sol) enforces the aided submission checks, including the cap and the `single` policy's pending-ballot check. The SAC and PSC checks are planned in #29 and #31.
+> **Status:** 🚧 Partly implemented. The [BBSC](../../contracts/src/BulletinBoard.sol) enforces the aided submission checks, including the cap and re-voting policy. The SAC and PSC checks are planned in #29 and #31.
 
 - **SAC:**
   - **[BS-03]** the Merkle proof of the leaf against the root it holds for the target BBSC;
@@ -131,6 +131,8 @@ The voter pays gas. Everything after submission is the same as on the aided path
 
 ## 4. Re-voting and rejections
 
+> **Status:** 🚧 Partly implemented. The [BBSC](../../contracts/src/BulletinBoard.sol) enforces the cap and re-voting policies, including retries after rejection and write-once statuses with a witness for `skipped`. The tally and counted-list publication are #28.
+
 The BBSC keeps, per leaf, the list of that credential's ballot indices and the index of the latest one.
 
 **Statuses are write-once** ([BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)). A ballot is `pending` from submission. Core-API then posts exactly one final status: `verified`, `rejected(reason)`, or, under `last_counts` only, `skipped` (not verified because a newer ballot of the same leaf is already verified). The BBSC refuses any change to a final status. Which ballot counts is derived from the final statuses with the rule below. "Counted" and "superseded" are never stored.
@@ -146,7 +148,7 @@ Re-votes are visible per credential on chain. A coercer who learns the credentia
 
 ## 5. Verification and inclusion
 
-> **Status:** 🚧 Partly implemented: steps 2–3 are [`protocol::fhe::verify_ballot`](../../protocol/src/fhe.rs), shared by Core-API, the CLI and verifiers; its error variants are the **Proposed** `rejected(reason)` names. Remaining: Core-API's verifier, its blocking pool and `postVerification` (#41).
+> **Status:** 🚧 Partly implemented: steps 2–3 are [`protocol::fhe::verify_ballot`](../../protocol/src/fhe.rs), shared by Core-API, the CLI and verifiers; its error variants are the **Proposed** `rejected(reason)` names. The BBSC accepts operator verification batches in step 4. Core-API's verifier, blocking pool and posting worker are #41. The on-chain verification timeout is #28.
 
 **Core-API verification** (state `InProgress`, continuing in `Stopped`):
 1. The chain indexer sees `BallotSubmitted(leaf, index, payload_hash, …)`.
@@ -184,6 +186,9 @@ For development and tests only ([BA-10](../adr/Base_Architecture.md#ba-10-deploy
 - Core-API returns a signed receipt: entry sequence number, entry hash and board head hash.
 
 ## 8. Limits
+
+> **Status:** 🚧 Partly implemented. The BBSC enforces [BS-22] and the BBSC part of [BS-23]. The **Proposed** 36,864-byte limit is the upper bound of the shape-based limit in [`read_ballot`](../../protocol/src/fhe.rs). The contract also refuses empty payloads. [Contract storage gas measurements](../../contracts/Design.md#81-bbsc-ballot-submission-measurements) show where the target chain's transaction limit can bind first. The PSC's allowance is #31 and the Core-API checks are #41.
+
 - **[BS-21]** Core-API MUST enforce a maximum payload size per ballot type and parameter set.
 - **[BS-22]** The BBSC SHOULD enforce the same limit for `calldata` and `storage`.
 - **[BS-23]** The BBSC MUST enforce `max_ballots_per_leaf` on every submission path: aided, self-pay and third-party bundlers ([BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)). The PSC sponsors voter leaves up to the same cap; authority leaves have their own allowance ([BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)).

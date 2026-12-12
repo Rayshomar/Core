@@ -226,7 +226,6 @@ contract BulletinBoardBallotsTest is BallotFixture {
 
     /// @notice [BS-15] [BS-16] [BS-23] Under single both paths retry after rejection and count it toward the cap.
     function test_singleRejectedPredecessorsCountTowardCap() public {
-        vm.skip(true); // pending #27
         BulletinBoard board = ballotBoard(1, SINGLE, 3, true);
         for (uint64 i; i < 6; i += 2) {
             submit(board, false, false);
@@ -243,7 +242,6 @@ contract BulletinBoardBallotsTest is BallotFixture {
 
     /// @notice [BS-16] A verified predecessor blocks single but allows last_counts.
     function test_verifiedPredecessorsFollowPolicy() public {
-        vm.skip(true); // pending #27
         BulletinBoard single = ballotBoard(1, SINGLE, 3, true);
         BulletinBoard lastCounts = ballotBoard(1, LAST_COUNTS, 3, true);
         submit(single, false, false);
