@@ -263,6 +263,8 @@ No-chain HTTP intake verifies the proof before append. A refused request adds ne
 
 **Proposed for no-chain mode.** Each ballot entry writes an `external`, `on_chain` row in the same transaction, with its index, leaf, payload hash, bytes and inline BlobRef. `participant_id` comes from the frozen `eligibility` row for the leaf when available. The UUID v7 derives from the entry's timestamp and hash, and `created_at` and `updated_at` start at that timestamp. Each verification batch projects final statuses, records rejection codes as decimal text, and sets `updated_at` to the verification entry's timestamp. `skip_witness_index` is empty under `single`. The scheduler reads the mirror to find pending ballots, while board guards use `board_entry`.
 
+The no-chain verifier pages through `on_chain` indices and uses the `board_entry_ballot_index_idx` expression index to find the original signed ballot entry by attempt and its ABI index word. The signed append and its transaction finalize the guard state and pending mirror rows together. The status route reads recorded rows by attempt and leaf, showing `on_chain` as `pending`. [Verifier worker](../src/workers/verifier.rs)
+
 **Indexes:** `(attempt_id, status)` for the verifier; `(attempt_id, leaf)` for re-voting.
 
 **Life cycle:** InProgress and Stopped. `staged` / `failed` rows of a Cancelled attempt are deleted.

@@ -22,6 +22,23 @@ mod tests;
 const BALLOT_KEY: std::ops::Range<usize> = 32..96;
 type BallotKey = (sol_data::FixedBytes<32>, sol_data::Uint<64>);
 
+/// Locates the signed entry by the second ABI field, using the ballot-index expression index.
+#[cfg(feature = "insecure-dev")]
+pub(super) async fn entry_seq(pool: &sqlx::PgPool, attempt: Uuid, index: u64) -> BoardResult<u64> {
+    let word = sol_data::Uint::<64>::abi_encode(&index);
+    let seq: i64 = sqlx::query_scalar(
+        "SELECT seq FROM board_entry
+         WHERE attempt_id = $1 AND kind = 'ballot' AND substring(payload FROM 65 FOR 32) = $2",
+    )
+    .bind(attempt)
+    .bind(word)
+    .fetch_optional(pool)
+    .await
+    .map_err(internal)?
+    .ok_or_else(|| internal("committed ballot index missing"))?;
+    u64::try_from(seq).map_err(internal)
+}
+
 /// Builds and authenticates the candidate record for both intake and the final append
 /// ([BS-03], [BS-04], [BS-13], [DF-20], [DF-21], [SM-35]).
 pub(super) fn authenticate(
@@ -411,7 +428,7 @@ pub(super) async fn mirror_verification(
         let result = sqlx::query(
             "UPDATE ballot SET status = $3::text::ballot_status, reject_reason = $4,
                                skip_witness_index = NULL, updated_at = to_timestamp($5)
-             WHERE attempt_id = $1 AND board_index = $2",
+             WHERE attempt_id = $1 AND board_index = $2 AND status = 'on_chain'",
         )
         .bind(attempt)
         .bind(i64::try_from(index).map_err(internal)?)
@@ -422,7 +439,7 @@ pub(super) async fn mirror_verification(
         .await
         .map_err(internal)?;
         if result.rows_affected() != 1 {
-            return Err(internal("ballot mirror row missing"));
+            return Err(internal("pending ballot mirror row missing"));
         }
     }
     Ok(())

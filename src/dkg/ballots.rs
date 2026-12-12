@@ -51,6 +51,15 @@ impl FrozenBallot {
 }
 
 impl Coordinator {
+    pub(crate) fn ballot_board(&self, attempt: AttemptId) -> DbBoard {
+        DbBoard::with_clock(
+            self.db.clone(),
+            self.signer.clone(),
+            attempt,
+            self.clock.clone(),
+        )
+    }
+
     pub(super) async fn frozen_ballot(&self, attempt: AttemptId) -> Result<FrozenBallot, ApiError> {
         sqlx::query_as(
             "SELECT e.ballot_params AS params, a.state = 'in_progress' AS open
@@ -77,12 +86,7 @@ impl Coordinator {
                 "the attempt is not open for voting".into(),
             ));
         }
-        let board = DbBoard::with_clock(
-            self.db.clone(),
-            self.signer.clone(),
-            attempt,
-            self.clock.clone(),
-        );
+        let board = self.ballot_board(attempt);
         let (config, ballot) = board.precheck_ballot(&submission).await?;
         let tfhe = TfheParams::from_id(&config.config.tfheParams).map_err(ApiError::internal)?;
         let shape = frozen.shape(&config.config)?;

@@ -94,6 +94,7 @@ impl Modify for BearerScheme {
         ops::ready,
         board::log,
         ballots::submit,
+        ballots::status,
         elections::create_organization,
         elections::create_election,
         elections::get_election,
@@ -118,7 +119,7 @@ impl Modify for BearerScheme {
         (name = "Operations", description = "Health, readiness and metrics for operators"),
         (name = "Elections", description = "Organizations and elections: create, read, and edit while the current attempt is in Ready"),
         (name = "Life cycle", description = "Start, stop and cancel the current attempt"),
-        (name = "Voting support", description = "Ballot submission by voters"),
+        (name = "Voting support", description = "Ballot submission and status by leaf"),
         (name = "Participants", description = "Voters and authorities by external ID, while the current attempt is in Ready"),
         (name = "Election data", description = "Cached on-chain data and, in no-chain mode, the board log")
     ),
@@ -192,6 +193,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/v1/attempts/{attempt_id}/ballots",
             post(ballots::submit).layer(DefaultBodyLimit::max(ballots::MAX_BODY)),
+        )
+        .route(
+            "/v1/attempts/{attempt_id}/ballots/{leaf}",
+            get(ballots::status),
         )
         .merge(main_api)
         .fallback(|| async { ApiError::NotFound("route not found".into()) })

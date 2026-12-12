@@ -1,4 +1,4 @@
-//! Background workers (`src/Design.md` §6). Built: the [`scheduler`].
+//! Background workers (`src/Design.md` §6), including the scheduler and the no-chain verifier.
 
 pub mod scheduler;
 #[cfg(all(not(target_arch = "wasm32"), feature = "insecure-dev"))]

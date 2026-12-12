@@ -436,6 +436,11 @@ impl Lifecycle {
         INSECURE_DEV && self.dkg.backend_id() == Some(dkg::INSECURE_DEV_BACKEND_ID)
     }
 
+    #[cfg(feature = "insecure-dev")]
+    pub(crate) fn ballot_board(&self, attempt: AttemptId) -> Arc<dyn BulletinBoard> {
+        (self.boards)(attempt)
+    }
+
     pub(crate) async fn submit_no_chain_ballot(
         &self,
         attempt: AttemptId,

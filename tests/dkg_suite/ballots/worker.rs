@@ -45,7 +45,6 @@ async fn final_records(e: &ElectionFixture) -> Vec<(u64, BallotStatus, u64)> {
 /// valid ballot in Open and rejects a proof for the wrong leaf and a nonconformant list.
 /// The status route agrees with the signed log and is scoped to both attempt and leaf.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #41"]
 async fn worker_verifies_and_rejects_with_attempt_scoped_statuses(db: PgPool) {
     let e = ElectionFixture::open(&db, 2).await;
     let app = e.app().await;
@@ -124,7 +123,6 @@ async fn worker_verifies_and_rejects_with_attempt_scoped_statuses(db: PgPool) {
 /// [BS-19] [BS-24] [DF-05] [DF-23] A failed cold key fetch and unavailable, short or
 /// hash-mismatched payload reads remain pending. The verifier never sees these payloads.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #41"]
 async fn worker_checks_references_before_using_bytes_and_retries(db: PgPool) {
     let e = ElectionFixture::open(&db, 2).await;
     seed(&e, VOTER, &e.ciphertext(VOTER)).await;
@@ -182,7 +180,6 @@ async fn worker_checks_references_before_using_bytes_and_retries(db: PgPool) {
 /// [BS-19] [BS-24] [SM-36] A controlled unwind while checking one ballot produces one
 /// rejection, and the other ballot is still finalized.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #41"]
 async fn worker_isolates_a_ballot_unwind(db: PgPool) {
     let e = ElectionFixture::open(&db, 2).await;
     seed(&e, VOTER, &e.ciphertext(VOTER)).await;
@@ -204,7 +201,6 @@ async fn worker_isolates_a_ballot_unwind(db: PgPool) {
 /// [BS-19] [SM-36] Finish one ballot after a worker has fetched its pending batch.
 /// Its stale verdict cannot replace the committed status or lose the other pending ballot.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #41"]
 async fn worker_recovers_from_a_stale_batch(db: PgPool) {
     let e = ElectionFixture::open(&db, 2).await;
     seed(&e, VOTER, &e.ciphertext(VOTER)).await;
@@ -259,7 +255,6 @@ async fn worker_recovers_from_a_stale_batch(db: PgPool) {
 /// [BS-19] [BS-24] The Closed worker accepts a verdict exactly at the verification deadline,
 /// cannot post it one second late and leaves the scheduler's timeout path available.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #41"]
 async fn worker_respects_closed_deadline_and_scheduler_timeout(db: PgPool) {
     for delay in [0, 1] {
         let e = ElectionFixture::open(&db, 2).await;

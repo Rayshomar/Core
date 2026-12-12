@@ -1,0 +1,1 @@
+DROP INDEX board_entry_ballot_index_idx;

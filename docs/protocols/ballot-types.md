@@ -10,7 +10,7 @@ A **ballot type** defines how a voter's choices become an encrypted ballot, what
 
 ## 1. The ballot-type framework
 
-> **Status:** 🚧 The [Rust `encryption` crate](../../wasm/encryption/src/lib.rs) checks the type and canonical parameter hash against the election context before encoding, and applies the registry's choice validation for `single_choice/v1` ([BT-02], [BT-04]). Browser bindings are #48 and additional types and weighting are #58.
+> **Status:** 🚧 The [Rust `encryption` crate](../../wasm/encryption/src/lib.rs) checks the type and canonical parameter hash against the election context before encoding, and applies the registry's choice validation for `single_choice/v1` ([BT-02], [BT-04]). No-chain intake and the verifier expand with the EvK's casting key ([BT-09]). Browser bindings are #48 and additional types and weighting are #58.
 
 Every ballot type is a module of [`protocol::ballot`](../../protocol/src/ballot.rs) in the shared `protocol` crate (see [wasm/Design.md §8](../../wasm/Design.md#8-building-and-serving)), registered by its `id` in `protocol::ballot::Params`, and provides:
 
@@ -45,7 +45,7 @@ Requirements:
 - **Integer entries are block-aligned.** TFHE-rs encrypts an integer as blocks of `message_modulus` values each, for example 2 bits per block with `MESSAGE_2_CARRY_2` parameters. Expanding a proven list forces each boolean block to 0 or 1 and each integer block to be carry-free, so a block holds a value in `[0, message_modulus)`. An integer entry of *b* blocks can therefore hold any value up to `message_modulus^b − 1`, not just up to the type's declared maximum ([review CONS-04](../reviews/2026-10-11-security-ux-review.md#cons-04-integer-entry-ranges-are-block-aligned)). Hence:
   - entry widths are whole blocks: `FheUint<ℓ>` below means the smallest block-aligned width with at least *ℓ* bits;
   - **[BT-08]** `Valid` MUST always check the declared upper bound of every integer entry, so a malicious client cannot give a higher value;
-  - **[BT-09]** Core-API and verifiers MUST expand ballots in the sanitizing mode, with the casting key from the EvK. The mode without casting skips the block checks. 🚧 [`protocol::fhe::verify_ballot`](../../protocol/src/fhe.rs) and the canonical tally, which re-expands every counted ballot with the same code, expand only with the EvK's casting key; Core-API, which will use them, is not built yet (#41, #42).
+  - **[BT-09]** Core-API and verifiers MUST expand ballots in the sanitizing mode, with the casting key from the EvK. The mode without casting skips the block checks. 🚧 No-chain intake and the background verifier use [`protocol::fhe::verify_ballot`](../../protocol/src/fhe.rs), which expands only with the EvK's casting key. The canonical tally uses the same expansion code. Core-API tally and CLI integration follow in #42 and #45.
 
   These rules also make `value_max` a true bound for the tally-width check (§1.2).
 

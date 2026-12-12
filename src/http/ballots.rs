@@ -10,6 +10,7 @@ use protocol::ids::AttemptId;
 use protocol::merkle::Role;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+use uuid::Uuid;
 
 use super::{AppState, record_attempt_id};
 use crate::error::{ApiError, ApiJson, ApiPath, ErrorBody};
@@ -114,4 +115,101 @@ pub(super) async fn submit(
             signature: receipt.signature,
         }),
     ))
+}
+
+#[derive(Deserialize)]
+pub(super) struct StatusPath {
+    attempt_id: AttemptId,
+    #[serde(with = "protocol::ids::strict_hex")]
+    leaf: B256,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+enum RecordedStatus {
+    Pending,
+    Verified,
+    Rejected,
+}
+
+/// A recorded ballot's status for the requested attempt and leaf [SM-36].
+#[derive(Serialize, ToSchema)]
+pub(super) struct BallotStatusRecord {
+    /// The consecutive board index.
+    index: u64,
+    /// Keccak256 of the ciphertext in lowercase 0x hex.
+    #[schema(value_type = String)]
+    payload_hash: B256,
+    /// The board's pending or write-once final status.
+    status: RecordedStatus,
+    /// The board's rejection witness as a decimal string, if rejected.
+    reject_reason: Option<String>,
+}
+
+/// Reads recorded no-chain ballots for one leaf, in board-index order.
+#[utoipa::path(
+    get,
+    path = "/v1/attempts/{attempt_id}/ballots/{leaf}",
+    tag = "Voting support",
+    params(
+        ("attempt_id" = String, Path, description = "The attempt's UUID v7, hyphenated lowercase"),
+        ("leaf" = String, Path, description = "The 32-byte submitting leaf in lowercase 0x hex")
+    ),
+    responses(
+        (status = 200, description = "Recorded ballots, empty when the leaf has no ballot", body = Vec<BallotStatusRecord>),
+        (status = 400, description = "Invalid attempt ID or leaf", body = ErrorBody),
+        (status = 404, description = "No such no-chain attempt", body = ErrorBody),
+        (status = 500, description = "Ballot status read failed", body = ErrorBody)
+    )
+)]
+pub(super) async fn status(
+    State(state): State<AppState>,
+    ApiPath(path): ApiPath<StatusPath>,
+) -> Result<Json<Vec<BallotStatusRecord>>, ApiError> {
+    record_attempt_id(path.attempt_id);
+    let attempt = Uuid::from(path.attempt_id);
+    let no_chain: Option<bool> = sqlx::query_scalar(
+        "SELECT e.target = 'none' FROM election_attempt a
+         JOIN election e ON e.id = a.election_id WHERE a.id = $1",
+    )
+    .bind(attempt)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(ApiError::internal)?;
+    if no_chain != Some(true) {
+        return Err(ApiError::NotFound("no such no-chain attempt".into()));
+    }
+
+    let rows: Vec<(i64, Vec<u8>, String, Option<String>)> = sqlx::query_as(
+        "SELECT board_index, payload_hash, status::text, reject_reason FROM ballot
+         WHERE attempt_id = $1 AND leaf = $2 AND board_index IS NOT NULL
+           AND status IN ('on_chain', 'verified', 'rejected') ORDER BY board_index",
+    )
+    .bind(attempt)
+    .bind(path.leaf.as_slice())
+    .fetch_all(&state.db)
+    .await
+    .map_err(ApiError::internal)?;
+    let records = rows
+        .into_iter()
+        .map(|(index, hash, status, reason)| {
+            let (status, reject_reason) = match status.as_str() {
+                "on_chain" => (RecordedStatus::Pending, None),
+                "verified" => (RecordedStatus::Verified, None),
+                "rejected" => (RecordedStatus::Rejected, reason),
+                _ => {
+                    return Err(ApiError::internal(std::io::Error::other(
+                        "unexpected ballot status",
+                    )));
+                }
+            };
+            Ok(BallotStatusRecord {
+                index: u64::try_from(index).map_err(ApiError::internal)?,
+                payload_hash: B256::try_from(&hash[..]).map_err(ApiError::internal)?,
+                status,
+                reject_reason,
+            })
+        })
+        .collect::<Result<_, ApiError>>()?;
+    Ok(Json(records))
 }
