@@ -1,11 +1,13 @@
 //! Background verification for signed no-chain boards under `single`.
 
-use std::collections::VecDeque;
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
 use alloy_primitives::{B256, Bytes};
+use futures_util::StreamExt;
 use futures_util::future::BoxFuture;
+use futures_util::stream::{self, FuturesUnordered};
 use protocol::board::{Ballot, BallotStatus, BallotVerification};
 use protocol::fhe::Error as ProofError;
 use protocol::ids::AttemptId;
@@ -115,25 +117,54 @@ impl Verifier {
     pub async fn run(self, every: Duration, mut shutdown: watch::Receiver<bool>) {
         let mut interval = tokio::time::interval(every);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut active = HashSet::new();
+        let mut jobs = FuturesUnordered::new();
         loop {
-            tokio::select! {
+            let discover = tokio::select! {
                 biased;
                 _ = shutdown.changed() => break,
-                _ = self.keys.wait_for_committed_ballot() => {}
-                _ = interval.tick() => {}
+                Some(attempt) = jobs.next() => {
+                    active.remove(&attempt);
+                    false
+                }
+                _ = self.keys.wait_for_committed_ballot() => true,
+                _ = interval.tick() => true,
+            };
+            if discover {
+                match self.pending_attempts().await {
+                    Ok(attempts) => {
+                        for attempt in attempts {
+                            if active.insert(attempt) {
+                                let verifier = &self;
+                                jobs.push(async move {
+                                    verifier.verify_attempt(attempt).await;
+                                    attempt
+                                });
+                            }
+                        }
+                    }
+                    Err(error) => tracing::warn!(%error, "ballot verifier discovery failed"),
+                }
             }
-            if let Err(error) = self.tick().await {
-                tracing::warn!(%error, "ballot verifier tick failed");
-            }
-            if let Some(completed) = &self.completed_pass {
+            if active.is_empty()
+                && let Some(completed) = &self.completed_pass
+            {
                 completed.notify_one();
             }
         }
+        while jobs.next().await.is_some() {}
     }
 
     /// Processes pending indices in bounded batches [BS-19] [BS-24]. Each pass starts at the
     /// beginning of the pending set, so retries and restarts need no durable worker cursor.
     pub async fn tick(&self) -> Result<(), ApiError> {
+        stream::iter(self.pending_attempts().await?)
+            .for_each_concurrent(None, |attempt| self.verify_attempt(attempt))
+            .await;
+        Ok(())
+    }
+
+    async fn pending_attempts(&self) -> Result<Vec<AttemptId>, ApiError> {
         let attempts: Vec<Uuid> = sqlx::query_scalar(
             "SELECT a.id FROM election e JOIN election_attempt a ON a.id = e.current_attempt_id
              WHERE e.target = 'none' AND e.revote_policy = 'single'
@@ -144,18 +175,25 @@ impl Verifier {
         .fetch_all(&self.db)
         .await
         .map_err(ApiError::internal)?;
-        let mut pages: VecDeque<_> = attempts.into_iter().map(|id| (id, -1)).collect();
-        while let Some((id, after)) = pages.pop_front() {
-            let attempt = AttemptId::try_from(id).map_err(ApiError::internal)?;
+        attempts
+            .into_iter()
+            .map(|id| AttemptId::try_from(id).map_err(ApiError::internal))
+            .collect()
+    }
+
+    // Keep an independent cursor per attempt so key and payload reads can overlap [BS-19].
+    async fn verify_attempt(&self, attempt: AttemptId) {
+        let mut after = -1;
+        loop {
             match self.verify_page(attempt, after).await {
-                Ok(Some(last)) => pages.push_back((id, last)),
-                Ok(None) => {}
+                Ok(Some(last)) => after = last,
+                Ok(None) => break,
                 Err(error) => {
                     tracing::warn!(attempt_id = %attempt, %error, "ballot verification will retry");
+                    break;
                 }
             }
         }
-        Ok(())
     }
 
     async fn verify_page(&self, attempt: AttemptId, after: i64) -> Result<Option<i64>, ApiError> {

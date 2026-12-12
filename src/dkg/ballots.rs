@@ -11,16 +11,19 @@ use protocol::ids::AttemptId;
 use serde_json::Value;
 use tfhe::CompactPublicKey;
 use tfhe::zk::CompactPkeCrs;
-use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::sync::{RwLock, Semaphore};
 use uuid::Uuid;
 
 use super::{Coordinator, TFHE_VERSION, artifacts::invalid, frozen_ballot_shape};
 use crate::bulletin::{BulletinBoard, DbBoard, Receipt};
 use crate::error::ApiError;
 
-// TFHE-rs already parallelizes proof verification internally, and cold keys are large.
-// The worker queues for the shared slot, which intake can take only when immediately available.
+// TFHE-rs already parallelizes proof verification internally. The worker queues for the shared
+// compute slot, which intake can take only when immediately available.
 static VERIFY_SLOTS: Semaphore = Semaphore::const_new(1);
+// Committed ballots reserve priority over intake during setup. They can all prepare keys
+// concurrently and contend for the compute slot only when their own keys are ready.
+static COMMITTED_PRIORITY: RwLock<()> = RwLock::const_new(());
 
 pub(crate) type BallotProbe = Arc<dyn Fn(B256) + Send + Sync>;
 
@@ -111,11 +114,8 @@ impl Coordinator {
         if ballot.payload.len() as u64 > limit {
             return Err(ApiError::PayloadTooLarge);
         }
-        let slot = VERIFY_SLOTS
-            .try_acquire()
-            .map_err(|_| ApiError::ServiceUnavailable("ballot verification is busy".into()))?;
         let probe = self.ballot_intake_probe.lock().unwrap().clone();
-        self.verify_ballot(slot, attempt, ballot, None, probe)
+        self.verify_ballot(attempt, ballot, None, probe)
             .await
             .map_err(|error| match error {
                 VerifyError::Setup(error) => error,
@@ -140,14 +140,7 @@ impl Coordinator {
         cutoff: u64,
         probe: Option<BallotProbe>,
     ) -> Result<(), VerifyError> {
-        if self.verification_remaining(cutoff).is_none() {
-            return Err(VerifyError::DeadlinePassed);
-        }
-        let slot = VERIFY_SLOTS
-            .acquire()
-            .await
-            .expect("proof permits stay open");
-        self.verify_ballot(slot, attempt, ballot, Some(cutoff), probe)
+        self.verify_ballot(attempt, ballot, Some(cutoff), probe)
             .await
     }
 
@@ -159,7 +152,6 @@ impl Coordinator {
     /// Setup failures can be retried. A ballot-level failure or unwind is a rejection.
     async fn verify_ballot(
         self: &Arc<Self>,
-        slot: SemaphorePermit<'static>,
         attempt: AttemptId,
         ballot: Ballot,
         cutoff: Option<u64>,
@@ -172,51 +164,70 @@ impl Coordinator {
             Ok(())
         };
         check_cutoff(self)?;
+        let priority = match cutoff {
+            Some(_) => Some(COMMITTED_PRIORITY.read().await),
+            None => None,
+        };
+        let material = self
+            .evaluation_material(attempt)
+            .await
+            .map_err(VerifyError::Setup)?;
+        material
+            .ballot_keys
+            .get_or_try_init(|| self.read_ballot_keys(attempt, &material))
+            .await
+            .map_err(VerifyError::Setup)?;
+        check_cutoff(self)?;
+
+        // [BS-19] Key I/O finishes before taking a proof slot so an attempt waiting on
+        // artifacts cannot block a different attempt's ready proof.
+        let slot = if priority.is_some() {
+            VERIFY_SLOTS
+                .acquire()
+                .await
+                .expect("proof permits stay open")
+        } else {
+            let busy = || {
+                VerifyError::Setup(ApiError::ServiceUnavailable(
+                    "ballot verification is busy".into(),
+                ))
+            };
+            let _intake = COMMITTED_PRIORITY.try_write().map_err(|_| busy())?;
+            VERIFY_SLOTS.try_acquire().map_err(|_| busy())?
+        };
+        drop(priority);
         let coordinator = Arc::clone(self);
         // Keep the permit until work ends even if the caller stops awaiting the result.
-        tokio::spawn(async move {
-            let material = coordinator
-                .evaluation_material(attempt)
-                .await
-                .map_err(VerifyError::Setup)?;
-            material
-                .ballot_keys
-                .get_or_try_init(|| coordinator.read_ballot_keys(attempt, &material))
-                .await
-                .map_err(VerifyError::Setup)?;
-            tokio::task::spawn_blocking(move || {
-                let _slot = slot;
-                check_cutoff(&coordinator)?;
-                let keys = material.ballot_keys.get().expect("ballot keys initialized");
-                let result = catch_unwind(AssertUnwindSafe(|| {
-                    if let Some(probe) = probe {
-                        probe(ballot.leaf);
-                    }
-                    fhe::verify_ballot(
-                        &material.context,
-                        ballot.leaf,
-                        ballot.payloadHash,
-                        &ballot.payload,
-                        &keys.shape,
-                        &ElectionKeys {
-                            ek: &keys.ek,
-                            evk: &material.key,
-                            crs: &keys.crs,
-                        },
-                    )
-                    .map(|_| ())
-                }));
-                match result {
-                    Ok(Ok(())) => Ok(()),
-                    Ok(Err(error @ (fhe::Error::InvalidShape | fhe::Error::NoCastingKey))) => {
-                        Err(VerifyError::Setup(ApiError::internal(error)))
-                    }
-                    Ok(Err(error)) => Err(VerifyError::Invalid(error)),
-                    Err(_) => Err(VerifyError::Panicked),
+        tokio::task::spawn_blocking(move || {
+            let _slot = slot;
+            check_cutoff(&coordinator)?;
+            let keys = material.ballot_keys.get().expect("ballot keys initialized");
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                if let Some(probe) = probe {
+                    probe(ballot.leaf);
                 }
-            })
-            .await
-            .map_err(|error| VerifyError::Setup(ApiError::internal(error)))?
+                fhe::verify_ballot(
+                    &material.context,
+                    ballot.leaf,
+                    ballot.payloadHash,
+                    &ballot.payload,
+                    &keys.shape,
+                    &ElectionKeys {
+                        ek: &keys.ek,
+                        evk: &material.key,
+                        crs: &keys.crs,
+                    },
+                )
+                .map(|_| ())
+            }));
+            match result {
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(error @ (fhe::Error::InvalidShape | fhe::Error::NoCastingKey))) => {
+                    Err(VerifyError::Setup(ApiError::internal(error)))
+                }
+                Ok(Err(error)) => Err(VerifyError::Invalid(error)),
+                Err(_) => Err(VerifyError::Panicked),
+            }
         })
         .await
         .map_err(|error| VerifyError::Setup(ApiError::internal(error)))?
