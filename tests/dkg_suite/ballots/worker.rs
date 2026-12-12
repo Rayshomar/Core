@@ -172,6 +172,55 @@ async fn post_signed(app: Router, uri: String, ballot: BallotSubmission) -> (Sta
     common::call(&app, "POST", &uri, None, Some(&body)).await
 }
 
+/// [BS-19] [BS-24] A proof that completes before cutoff is committed even when the next
+/// valid proof in the page is still running at cutoff.
+#[sqlx::test(migrations = "db/migrations")]
+async fn worker_flushes_the_first_verdict_while_the_second_proof_is_held(db: PgPool) {
+    let e = ElectionFixture::open(&db, 2).await;
+    seed(&e, VOTER, &e.ciphertext(VOTER)).await;
+    seed(&e, 1, &e.ciphertext(1)).await;
+    let cutoff = e.end + VERIFY_WINDOW;
+    e.at(cutoff - 2);
+    e.lifecycle
+        .run(e.ceremony.attempt, Edge::Close, Actor::Core)
+        .await
+        .unwrap();
+
+    let (entered, release, hold) = proof_gate();
+    let second = e.voter(1);
+    let worker = e.worker().with_probe(Arc::new(move |leaf| {
+        if leaf == second {
+            hold();
+        }
+    }));
+    let pass = tokio::spawn(async move { worker.tick().await.unwrap() });
+    tokio::time::timeout(Duration::from_secs(20), entered.notified())
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if e.mirror().await[0].3 == "verified" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("first verdict was held by the second proof");
+    let entry = e.ceremony.log().await.pop().unwrap();
+    assert!(entry.timestamp < cutoff as u64);
+    assert_eq!(final_records(&e).await, [(0, BallotStatus::Verified, 0)]);
+
+    e.at(cutoff + 1);
+    release.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(20), pass)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(final_records(&e).await, [(0, BallotStatus::Verified, 0)]);
+    assert_eq!(e.mirror().await[1].3, "on_chain");
+}
+
 /// [BS-19] [BS-25] [BT-09] [DF-03] [SM-03] [SM-04] [SM-36] The worker verifies a
 /// valid ballot in Open and rejects a proof for the wrong leaf and a nonconformant list.
 /// The status route agrees with the signed log and is scoped to both attempt and leaf.
