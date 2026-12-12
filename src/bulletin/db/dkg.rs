@@ -276,25 +276,41 @@ impl DbBoard {
         Ok(now)
     }
 
-    /// Uses the same DKG admission and mirror as authority appends ([DF-05], [KG-12]).
-    pub(crate) async fn post_core_dkg(
+    /// Uses the same DKG admission and mirror as authority appends. Keep the validated
+    /// state in memory across the batch so each slot only advances its head and duplicate
+    /// key, instead of replaying the entire board under the append lock ([KG-10], [KG-12]).
+    pub(crate) async fn post_core_dkg_batch(
         &self,
         tx: &mut PgConnection,
-        message: DkgMessage,
+        messages: Vec<DkgMessage>,
     ) -> BoardResult<()> {
-        let state = State::read(tx, self.id()).await?;
-        let now = u64::try_from((self.clock)()).map_err(internal)?;
+        let mut state = State::read(tx, self.id()).await?;
         let session = session_id(self.chain_id(), self.address());
-        let payload = state.check_dkg_message(&message, Submitter::Operator, session, now)?;
-        self.insert_entry(
-            tx,
-            &state,
-            BoardEntryKind::DkgMessage,
-            payload.into(),
-            None,
-            now,
-        )
-        .await?;
+        for message in messages {
+            let now = u64::try_from((self.clock)()).map_err(internal)?;
+            let payload = match state.check_dkg_message(&message, Submitter::Operator, session, now)
+            {
+                Ok(payload) => payload,
+                Err(BoardError::OutsideWindow) if matches!(state.rounds, RoundState::Open(window) if now > window.deadline) =>
+                {
+                    break;
+                }
+                Err(error) => return Err(error),
+            };
+            let key = payload[DKG_KEY].to_vec();
+            let receipt = self
+                .insert_entry(
+                    tx,
+                    &state,
+                    BoardEntryKind::DkgMessage,
+                    payload.into(),
+                    None,
+                    now,
+                )
+                .await?;
+            state.head = Some((receipt.seq, receipt.entry_hash));
+            state.dkg_keys.insert(key);
+        }
         Ok(())
     }
 

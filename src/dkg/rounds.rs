@@ -24,7 +24,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use super::{Binding, Coordinator, TFHE_VERSION, artifacts};
-use crate::bulletin::{BoardError, BulletinBoard, DbBoard, RoundState, RoundWindow};
+use crate::bulletin::{BulletinBoard, DbBoard, RoundState, RoundWindow};
 use crate::elections::transitions::{self, Actor, AttemptState, DKG_ABORTED, DkgHook};
 use crate::error::ApiError;
 use crate::registry::freeze::blob;
@@ -205,6 +205,90 @@ impl DkgHook for Coordinator {
         Box::pin(async move {
             self.evaluation_keys.lock().await.remove(&attempt);
             self.round_fetches.lock().await.remove(&attempt);
+        })
+    }
+
+    fn retire_terminal(&self) -> BoxFuture<'_, Result<(), ApiError>> {
+        Box::pin(async move {
+            let mut cached: BTreeSet<_> =
+                self.evaluation_keys.lock().await.keys().copied().collect();
+            cached.extend(self.round_fetches.lock().await.keys().copied());
+            if cached.is_empty() {
+                return Ok(());
+            }
+            let ids: Vec<_> = cached.iter().copied().map(Uuid::from).collect();
+            let live: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM election_attempt WHERE id = ANY($1)
+                 AND state NOT IN ('finished', 'cancelled', 'failed')",
+            )
+            .bind(&ids)
+            .fetch_all(&self.db)
+            .await
+            .map_err(ApiError::internal)?;
+            let live: BTreeSet<_> = live.into_iter().collect();
+            let retired: Vec<_> = cached
+                .into_iter()
+                .filter(|id| !live.contains(&Uuid::from(*id)))
+                .collect();
+            let mut keys = self.evaluation_keys.lock().await;
+            let mut rounds = self.round_fetches.lock().await;
+            for id in retired {
+                keys.remove(&id);
+                rounds.remove(&id);
+            }
+            Ok(())
+        })
+    }
+
+    fn expire_round(&self, attempt: AttemptId) -> BoxFuture<'_, Result<bool, ApiError>> {
+        Box::pin(async move {
+            let board = DbBoard::with_clock(
+                self.db.clone(),
+                self.signer.clone(),
+                attempt,
+                self.clock.clone(),
+            );
+            let turn = transitions::turn().await?;
+            let mut tx = self.db.begin().await.map_err(ApiError::internal)?;
+            let step = self.step(&mut tx, &board, attempt).await?;
+            tx.commit().await.map_err(ApiError::internal)?;
+            drop(turn);
+            let Step::Round(plan) = step else {
+                return Ok(false);
+            };
+            if !self.expired(plan.window)? {
+                return Ok(false);
+            }
+            let expected = plan
+                .session
+                .slots(&*self.backend, plan.window.round)
+                .map_err(ApiError::internal)?;
+            let posted: BTreeSet<_> = round_entries(&plan.log, plan.window)?
+                .into_iter()
+                .map(|(_, message)| (message.leaf, message.to))
+                .collect();
+            if expected.is_subset(&posted) {
+                return Ok(false);
+            }
+            let mut read_tx = self.db.begin().await.map_err(ApiError::internal)?;
+            let snapshot = self
+                .secrets
+                .read_snapshot(&mut read_tx, &plan.session.binding)
+                .await?;
+            read_tx.commit().await.map_err(ApiError::internal)?;
+            let snapshot_hash = snapshot.as_ref().map(|bytes| keccak256(bytes.as_slice()));
+            Ok(matches!(
+                self.commit_round(
+                    &board,
+                    &plan.session,
+                    plan.window,
+                    plan.head,
+                    snapshot_hash,
+                    RoundAction::Abort(None)
+                )
+                .await?,
+                Step::Changed
+            ))
         })
     }
 }
@@ -569,13 +653,7 @@ impl Coordinator {
                 Step::Continue
             }
             RoundAction::Post(entries) => {
-                for entry in entries {
-                    match board.post_core_dkg(&mut tx, entry).await {
-                        Ok(()) => {}
-                        Err(BoardError::OutsideWindow) if self.expired(window)? => break,
-                        Err(error) => return Err(error.into()),
-                    }
-                }
+                board.post_core_dkg_batch(&mut tx, entries).await?;
                 Step::Continue
             }
             RoundAction::Abort(evidence) => session.abort(&mut tx, board, head, evidence).await?,

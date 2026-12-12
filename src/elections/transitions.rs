@@ -313,6 +313,17 @@ pub trait DkgHook: Send + Sync + fmt::Debug {
     fn terminal(&self, _: AttemptId) -> BoxFuture<'_, ()> {
         Box::pin(async {})
     }
+
+    /// Retires cached worker material for terminal attempts whose post-commit callback was
+    /// interrupted before it ran ([DF-23]).
+    fn retire_terminal(&self) -> BoxFuture<'_, Result<(), ApiError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    /// Checks an overdue signed DKG round without waiting on artifact workers ([KG-12]).
+    fn expire_round(&self, _: AttemptId) -> BoxFuture<'_, Result<bool, ApiError>> {
+        Box::pin(async { Ok(false) })
+    }
 }
 
 /// The hook for a lifecycle without a configured coordinator.
@@ -490,6 +501,16 @@ impl Lifecycle {
     /// returns whether it changed the attempt or its board.
     pub async fn reconcile(&self, attempt: AttemptId) -> Result<bool, ApiError> {
         self.reconcile_attempt(attempt, true).await
+    }
+
+    /// A short periodic cleanup independent of Starting ceremony work ([DF-23]).
+    pub async fn retire_terminal_cache(&self) -> Result<(), ApiError> {
+        self.dkg.retire_terminal().await
+    }
+
+    /// Checks a candidate round deadline on the signed board independently of DKG I/O.
+    pub async fn expire_dkg_round(&self, attempt: AttemptId) -> Result<bool, ApiError> {
+        self.dkg.expire_round(attempt).await
     }
 
     async fn reconcile_attempt(

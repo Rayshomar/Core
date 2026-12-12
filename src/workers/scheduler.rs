@@ -122,7 +122,8 @@ impl Scheduler {
     pub async fn run(self, every: Duration, shutdown: watch::Receiver<bool>) {
         tokio::join!(
             self.run_pass(every, shutdown.clone(), false),
-            self.run_pass(every, shutdown, true),
+            self.run_pass(every, shutdown.clone(), true),
+            self.run_dkg_deadlines(every, shutdown),
         );
         tracing::info!("scheduler stopped");
     }
@@ -146,14 +147,66 @@ impl Scheduler {
         }
     }
 
+    async fn run_dkg_deadlines(&self, every: Duration, mut shutdown: watch::Receiver<bool>) {
+        let mut interval = tokio::time::interval(every);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                _ = interval.tick() => {}
+                changed = shutdown.changed() => {
+                    if changed.is_err() || *shutdown.borrow() { break; }
+                    continue;
+                }
+            }
+            if let Err(error) = self.tick_dkg_deadlines().await {
+                tracing::warn!(%error, "scheduler DKG deadline check failed");
+            }
+        }
+    }
+
     /// One pass over every current attempt that is not in a terminal state (module docs); returns
     /// how many transitions it applied.
     pub async fn tick(&self) -> Result<usize, ApiError> {
-        let (deadlines, starting) = tokio::join!(self.tick_pass(false), self.tick_pass(true));
-        Ok(deadlines? + starting?)
+        let (deadlines, starting, dkg) = tokio::join!(
+            self.tick_pass(false),
+            self.tick_pass(true),
+            self.tick_dkg_deadlines()
+        );
+        Ok(deadlines? + starting? + dkg?)
+    }
+
+    async fn tick_dkg_deadlines(&self) -> Result<usize, ApiError> {
+        let candidates: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT a.id FROM election e
+             JOIN election_attempt a ON a.id = e.current_attempt_id
+             JOIN dkg_session d ON d.attempt_id = a.id
+             WHERE a.state = 'starting' AND d.status = 'open'
+               AND d.round_deadline < to_timestamp($1::bigint) ORDER BY a.id",
+        )
+        .bind((self.clock)())
+        .fetch_all(&self.db)
+        .await
+        .map_err(ApiError::internal)?;
+        let mut checks = stream::iter(candidates)
+            .map(|id| async move {
+                let attempt = AttemptId::try_from(id).map_err(ApiError::internal)?;
+                self.lifecycle.expire_dkg_round(attempt).await
+            })
+            .buffer_unordered(8);
+        let mut changed = 0;
+        while let Some(result) = checks.next().await {
+            match result {
+                Ok(applied) => changed += usize::from(applied),
+                Err(error) => tracing::warn!(%error, "could not check a DKG round deadline"),
+            }
+        }
+        Ok(changed)
     }
 
     async fn tick_pass(&self, starting: bool) -> Result<usize, ApiError> {
+        if !starting {
+            self.lifecycle.retire_terminal_cache().await?;
+        }
         let now = (self.clock)();
         let due: Vec<Due> = sqlx::query_as(
             "SELECT a.id, a.state::text AS state,
