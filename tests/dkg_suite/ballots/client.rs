@@ -9,7 +9,6 @@ use super::*;
 /// [BS-01] [BT-02] [DF-23] The public encryption operation checks the type, parameters,
 /// EK and CRS commitments itself.
 #[test]
-#[ignore = "pending #41"]
 fn client_encrypt_checks_frozen_inputs() {
     let k = keys();
     let ctx = context(AttemptId::try_from(Uuid::now_v7()).unwrap());
@@ -51,7 +50,6 @@ fn client_encrypt_checks_frozen_inputs() {
 
 /// [BT-04] Out-of-range, multiple and blank choices are refused directly through encryption.
 #[test]
-#[ignore = "pending #41"]
 fn client_encrypt_validates_choices() {
     let k = keys();
     let ctx = context(AttemptId::try_from(Uuid::now_v7()).unwrap());
@@ -69,7 +67,6 @@ fn client_encrypt_validates_choices() {
 /// [BS-25] [BT-09] [DF-03] [DF-24] [SM-03] Verify the canonical client output and change one
 /// field of the proof domain at a time.
 #[test]
-#[ignore = "pending #41"]
 fn client_ballot_is_canonical_and_bound_to_chain_board_and_leaf() {
     let k = keys();
     let ctx = context(AttemptId::try_from(Uuid::now_v7()).unwrap());
@@ -116,7 +113,6 @@ fn client_ballot_is_canonical_and_bound_to_chain_board_and_leaf() {
 /// [DF-20] Check the digest against independent ABI encoding and the returned request against
 /// the board's signature validator.
 #[tokio::test]
-#[ignore = "pending #41"]
 async fn client_request_uses_the_shared_no_chain_digest() {
     let cast = Cast::new().await;
     let election = rules::Election::new(&cast, rules::Rules::default());
@@ -161,7 +157,6 @@ async fn client_request_uses_the_shared_no_chain_digest() {
 
 /// [SM-03] Inclusion is scoped to the requested leaf even if another leaf has the same hash.
 #[test]
-#[ignore = "pending #41"]
 fn client_checks_inclusion_by_leaf() {
     let leaf = B256::repeat_byte(1);
     let hash = B256::repeat_byte(2);

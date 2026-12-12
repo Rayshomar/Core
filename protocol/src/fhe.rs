@@ -67,6 +67,8 @@ pub enum Error {
     HashMismatch,
     /// The ZK proof does not verify against the CRS, the EK and the rebuilt metadata ([SM-03]).
     ProofRejected,
+    /// Encryption and proof generation failed while building a packed ballot.
+    ProofGeneration,
     /// The EvK has no casting key, so the ballot cannot be expanded in the sanitizing mode
     /// ([BT-09]).
     NoCastingKey,
@@ -85,6 +87,7 @@ impl fmt::Display for Error {
             Self::PayloadHashMismatch => "payload hash mismatch",
             Self::HashMismatch => "TFHE object hash mismatch",
             Self::ProofRejected => "ballot proof rejected",
+            Self::ProofGeneration => "ballot encryption or proof generation failed",
             Self::NoCastingKey => "evaluation key without casting key",
             Self::Serialization => "TFHE serialization failed",
         })

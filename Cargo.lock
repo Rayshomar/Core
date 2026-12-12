@@ -1466,6 +1466,7 @@ version = "0.0.0"
 dependencies = [
  "alloy-primitives",
  "protocol",
+ "tfhe",
 ]
 
 [[package]]

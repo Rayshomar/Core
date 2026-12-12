@@ -15,3 +15,5 @@ workspace = true
 [dependencies]
 alloy-primitives = "1.7.3"
 protocol = { path = "../../protocol", default-features = false, features = ["client"] }
+# Match the pin and client features of protocol.
+tfhe = { version = "=1.8.1", default-features = false }

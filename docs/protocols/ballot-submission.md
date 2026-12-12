@@ -10,14 +10,14 @@ There are two paths to the BBSC: **aided** (an ERC-4337 UserOp sponsored by the 
 
 ## 1. The ballot payload
 
-> **Status:** 🚧 Partly implemented: the metadata (`protocol::encoding::ballot_metadata`) and its check in [`protocol::fhe::verify_ballot`](../../protocol/src/fhe.rs) (rustdoc: `cargo doc -p protocol --features server,test-keys`). Remaining: the encryption module, which builds the proof with it ([wasm/Design.md](../../wasm/Design.md)).
+> **Status:** 🚧 The [Rust `encryption` crate](../../wasm/encryption/src/lib.rs) checks the frozen inputs and returns canonical ciphertext with its proof and payload hash for `single_choice/v1`. It uses the same metadata as [`protocol::fhe::verify_ballot`](../../protocol/src/fhe.rs). Browser bindings are #48 and EVM submission is #54.
 
-The encryption module ([wasm/Design.md](../../wasm/Design.md)) produces:
+The encryption module ([wasm/Design.md §6](../../wasm/Design.md#6-module-encryption)) uses these values:
 
 | Field | Content |
 |---|---|
 | `ct` | A TFHE `ProvenCompactCiphertextList` holding the encoded entries ([ballot types](ballot-types.md)), with its ZK proof, safe-serialized ([data formats](data-formats.md)) |
-| `metadata` | The bytes the proof is bound to (below) |
+| `metadata` | The bytes used internally to bind the proof (below) |
 | `payload_hash` | `keccak256(serialized ct)` |
 
 **Metadata binding.** The proof is built with `metadata`, and verification fails if any part differs:
@@ -140,7 +140,7 @@ Re-votes are visible per credential on chain. A coercer who learns the credentia
 
 ## 5. Verification and inclusion
 
-> **Status:** 🚧 Partly implemented: steps 2–3 are [`protocol::fhe::verify_ballot`](../../protocol/src/fhe.rs), shared by Core-API, the CLI and verifiers; its error variants are the **Proposed** `rejected(reason)` names. Remaining: Core-API's verifier, its blocking pool and `postVerification` (#41).
+> **Status:** 🚧 Steps 2–3 are [`protocol::fhe::verify_ballot`](../../protocol/src/fhe.rs), whose error variants include the **Proposed** `rejected(reason)` names. [`encryption::check_inclusion`](../../wasm/encryption/src/lib.rs) reports included, mismatch or missing for the saved hash and requested leaf. Core-API's verifier and status posting are #162. Browser and EVM integration follow in #48 and #54.
 
 **Core-API verification** (state `InProgress`, continuing in `Stopped`):
 1. The chain indexer sees `BallotSubmitted(leaf, index, payload_hash, …)`.
@@ -169,7 +169,7 @@ When the ballot came through Core-API's bundler endpoint, step 3 already ran bef
 
 ## 7. No-chain mode
 
-> **Status:** 🚧 Partly implemented. [`DbBoard`](../../src/Design.md#7-bulletin-board-abstraction) checks voter role, party-list exclusion, Merkle proof, signature, voting window, cap and the `single` policy before appending. It appends write-once verification batches. The intake endpoint, ciphertext proof check and size limit are #41. `last_counts` is #61.
+> **Status:** 🚧 [`encryption::no_chain_submission`](../../wasm/encryption/src/lib.rs) builds the signed request using a client-provided signer. [`DbBoard`](../../src/Design.md#7-bulletin-board-abstraction) checks voter role, party-list exclusion, Merkle proof, signature, voting window, cap and the `single` policy before appending. It appends write-once verification batches. The intake endpoint, ciphertext proof check and size limit are #161. `last_counts` is #61.
 
 For development and tests only ([BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)).
 - The voter's client sends `ct` with an SSK signature over `keccak256(abi.encode(bytes metadata, bytes32 payload_hash))` ([ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md); untagged by exception, [data formats §3](data-formats.md#3-hashing-and-domain-separation), [DF-20]) and their Merkle proof to Core-API.

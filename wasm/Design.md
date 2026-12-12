@@ -1,6 +1,6 @@
 # WASM Modules — Design
 
-> **Status:** 📐 Designed (no module implemented yet) · **Scope:** client-side cryptography modules and the `rayshomar-cli` that reuses them · **Last updated:** 2026-10-22
+> **Status:** 🚧 Partly implemented · **Scope:** client-side cryptography modules and the `rayshomar-cli` that reuses them · **Last updated:** 2026-12-12
 >
 > Read [docs/overview.md](../docs/overview.md) first. Protocols used here: [ballot types](../docs/protocols/ballot-types.md), [eligibility](../docs/protocols/eligibility.md), [ballot submission](../docs/protocols/ballot-submission.md), [key generation](../docs/protocols/key-generation.md), [threshold decryption](../docs/protocols/threshold-decryption.md), [data formats](../docs/protocols/data-formats.md).
 
@@ -28,7 +28,7 @@ The WASM modules are the parts of Rayshomar-Core that run **on participants' dev
 |---|---|---|---|---|
 | [**signing**](#4-module-signing) | Aided voters, authorities | Ready (keygen, registration); later to sign UserOps | SSK | 📐 |
 | [**dkg**](#5-module-dkg) | Authorities, natively in the key-holder agent ([BA-08](../docs/adr/Base_Architecture.md#ba-08-native-key-holder-agent)); Core-API natively | Starting | Ephemeral HPKE key, $\mathrm{DSK}_k$ | 🚧 Signed rounds and HPKE (§5) |
-| [**encryption**](#6-module-encryption) | Voters | InProgress | Plaintext choices | 📐 |
+| [**encryption**](#6-module-encryption) | Voters | InProgress | Plaintext choices | 🚧 Rust ballot encryption and inclusion checks (§6) |
 | [**decryption**](#7-module-decryption) | Authorities, natively in the key-holder agent; Core-API natively | Finishing | $\mathrm{DSK}_k$ | 📐 (dev backend, [BA-06](../docs/adr/Base_Architecture.md#ba-06-threshold-key-backend)) |
 
 ```mermaid
@@ -133,18 +133,22 @@ The native `insecure-dev` backend is opt-in. The [release feature gate](../scrip
 
 ## 6. Module: encryption
 
+> **Status:** 🚧 The [Rust `encryption` crate](encryption/src/lib.rs) checks the context, encrypts and proves `single_choice/v1` ballots, builds signed no-chain requests and compares saved hashes with board records. See `cargo doc -p encryption` for the Rust API. Browser bindings and hosting integration are #48. EVM transaction construction is #54.
+
 **Purpose.** Turn the voter's choices into a verifiable encrypted ballot and help the host submit and confirm it.
 
 | Function | Inputs | Output |
 |---|---|---|
-| `check_context` | `ElectionContext`, EK bytes, CRS bytes, ballot parameters | OK, or `HASH_MISMATCH` |
+| `check_context` | `ElectionContext`, EK bytes, CRS bytes, ballot parameters | OK, or an error for mismatched or invalid election inputs |
 | `validate_choices` | ballot type, parameters, `weight`, choices | OK, or `INVALID_CHOICES` with the reason |
 | `encrypt_ballot` | EK, CRS, ballot type, parameters, `weight`, choices, `chain_id`, `bbsc_address`, `leaf` | `{ ct, payload_hash }`: a proven compact ciphertext list bound to the metadata, safe-serialized |
+| `payload_hash` | Serialized ciphertext | Keccak-256 commitment |
+| `no_chain_submission` | Attempt ID, request fields, client signing operation | Signed no-chain ballot request |
 | `ballot_call` | `ElectionContext`, `leaf`, `ct` | BBSC call data: `submitBallot` for aided, `submitBallotDirect` (+ Merkle proof) for self-pay |
 | `build_user_op` | SAC, nonce, call data, PSC data, gas fields | unsigned UserOp (signed with the [signing module](#4-module-signing)) |
 | `check_inclusion` | BBSC ballot record(s) for `leaf`, `payload_hash` | `included` / `mismatch` / `missing` |
 
-`encrypt_ballot` runs `validate_choices` itself and refuses invalid choices. Invalid ballots would otherwise be silently zeroed at tally time ([BA-04](../docs/adr/Base_Architecture.md#ba-04-homomorphic-sanitization)). Proofs use `ZkComputeLoad::Verify`, which keeps proving light on the device ([BA-09](../docs/adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets)).
+`encrypt_ballot` checks the frozen election inputs and validates choices through the registry's encoder. Invalid ballots would otherwise be silently zeroed at tally time ([BA-04](../docs/adr/Base_Architecture.md#ba-04-homomorphic-sanitization)). Proofs use `ZkComputeLoad::Verify`, which keeps proving light on the device ([BA-09](../docs/adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets)).
 
 **Benaloh hook.** A cast-as-intended "audit this encryption" mode is planned after v1 ([BA-05](../docs/adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width)). The module keeps encoding, encryption and proving as separate internal steps so that mode can be added without changing the external API. TFHE-rs supports the deterministic, seeded encryption of a proven list that the mode needs (`build_with_proof_packed_seeded`, in Rust and JS; [BA-05](../docs/adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width)).
 
@@ -158,6 +162,8 @@ The native `insecure-dev` backend is opt-in. The [release feature gate](../scrip
 7. Read the BBSC record from the chain, not through Core-API's API, and call `check_inclusion`. Show the result and, later, the ballot's status. In a browser this read goes through the page's RPC endpoint, so also show a **receipt**: the payload hash and the transaction hash, copyable, so the voter can look them up with a tool of their choice, e.g. `rayshomar-cli check-ballot` ([client obligations §5](../docs/protocols/client-obligations.md#5-receipts-and-inclusion)).
 
 For **self-pay**, step 4 builds a transaction from `ballot_call` and step 5 sends it through the voter's wallet (EIP-1193).
+
+In **no-chain mode**, the host uses chain zero and the attempt's board ID. It builds the request with `no_chain_submission` and signs the supplied digest on the voter's device. See [ballot submission §7](../docs/protocols/ballot-submission.md#7-no-chain-mode).
 
 **Performance.** Building the ZK proof is the most expensive client-side step. TFHE-rs offers two browser parallelism modes:
 - *cross-origin isolated*: `SharedArrayBuffer` + `initThreadPool`; needs COOP/COEP headers;

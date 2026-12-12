@@ -1,10 +1,15 @@
-//! The `encryption` WASM module (client-side crypto). Design: `wasm/Design.md`.
+//! Client-side ballot encryption and proof generation for native Rust and wasm32.
+//! The host fetches the election context and keys and submits the resulting ballot.
 
-use alloy_primitives::{B256, Bytes};
-use protocol::ballot::Params;
+use alloy_primitives::{B256, Bytes, U256, keccak256};
+use protocol::ballot::{Error, Params};
 use protocol::board::{Ballot, BallotSubmission};
-use protocol::fhe::ElectionContext;
+use protocol::encoding::{ballot_metadata, no_chain_ballot_signature_hash};
+use protocol::fhe::{self, ElectionContext};
 use protocol::ids::AttemptId;
+use protocol::merkle;
+use tfhe::zk::{CompactPkeCrs, ZkComputeLoad};
+use tfhe::{CompactPublicKey, ProvenCompactCiphertextList};
 
 /// A safe-serialized client ballot and its commitment.
 pub struct EncryptedBallot {
@@ -14,46 +19,99 @@ pub struct EncryptedBallot {
     pub payload_hash: B256,
 }
 
-/// Checks the frozen election inputs [BS-01] [BT-02] [DF-23].
+/// Checks the frozen ballot type and canonical parameter hash [BS-01] [BT-02],
+/// and checks the EK and CRS hashes and conformance for the declared shape [DF-23].
 pub fn check_context(
-    _context: &ElectionContext,
-    _params: &Params,
-    _ek: &[u8],
-    _crs: &[u8],
-) -> Result<(), protocol::ballot::Error> {
-    todo!("pending #41")
+    context: &ElectionContext,
+    params: &Params,
+    ek: &[u8],
+    crs: &[u8],
+) -> Result<(), Error> {
+    read_encryption_inputs(context, params, ek, crs).map(|_| ())
 }
 
-/// Validates the client's plaintext choices [BT-04].
-pub fn validate_choices(
-    _params: &Params,
-    _weight: u64,
-    _choices: &[u16],
-) -> Result<(), protocol::ballot::Error> {
-    todo!("pending #41")
+fn read_encryption_inputs(
+    context: &ElectionContext,
+    params: &Params,
+    ek: &[u8],
+    crs: &[u8],
+) -> Result<(CompactPublicKey, CompactPkeCrs), Error> {
+    if context.ballot_type != params.id() {
+        return Err(Error::UnknownType);
+    }
+    if context.params_hash != params.params_hash() {
+        return Err(Error::InvalidParams);
+    }
+    let shape = match params {
+        Params::SingleChoice(ballot) => ballot.shape(),
+    };
+    let ek = fhe::read_ek(context, ek).map_err(Error::Fhe)?;
+    let crs = fhe::read_crs(context, &shape, crs).map_err(Error::Fhe)?;
+    Ok((ek, crs))
 }
 
-/// Encrypts choices and proves the ballot for the supplied election and leaf [BS-01] [BS-25]
-/// [BT-04] [SM-03].
+/// Validates the client's plaintext choices [BT-04]. The staged `single_choice/v1`
+/// type is unweighted, so it validates the candidate indices independently of the leaf's weight.
+pub fn validate_choices(params: &Params, _weight: u64, choices: &[u16]) -> Result<(), Error> {
+    match params {
+        Params::SingleChoice(ballot) => ballot.validate(choices),
+    }
+}
+
+/// Checks the frozen inputs [BS-01] [BT-02] [DF-23] and uses the registry's validating
+/// encoder [BT-03] [BT-04]. Encrypts with a `Verify` proof bound to the chain, board and leaf
+/// [BS-25] [SM-03], and returns the canonical safe-serialized list and its hash [DF-01] [DF-24].
 pub fn encrypt_ballot(
-    _context: &ElectionContext,
-    _params: &Params,
-    _ek: &[u8],
-    _crs: &[u8],
-    _leaf: B256,
+    context: &ElectionContext,
+    params: &Params,
+    ek: &[u8],
+    crs: &[u8],
+    leaf: B256,
     _weight: u64,
-    _choices: &[u16],
-) -> Result<EncryptedBallot, protocol::ballot::Error> {
-    todo!("pending #41")
+    choices: &[u16],
+) -> Result<EncryptedBallot, Error> {
+    let (ek, crs) = read_encryption_inputs(context, params, ek, crs)?;
+    let mut builder = ProvenCompactCiphertextList::builder(&ek);
+    match params {
+        Params::SingleChoice(ballot) => {
+            // The registry encodes one Boolean entry per candidate.
+            builder.extend(ballot.encode(choices)?.into_iter().map(|value| value != 0));
+        }
+    }
+    let metadata = ballot_metadata(context.chain_id, context.bbsc_address, leaf);
+    let list = builder
+        .build_with_proof_packed(&crs, &metadata, ZkComputeLoad::Verify)
+        .map_err(|_| Error::Fhe(fhe::Error::ProofGeneration))?;
+    let ct = fhe::safe_serialize(&list).map_err(Error::Fhe)?;
+    Ok(EncryptedBallot {
+        payload_hash: payload_hash(&ct),
+        ct: ct.into(),
+    })
 }
 
-/// Builds a no-chain submission using the client-provided signer [DF-20].
+/// The Keccak-256 commitment over the exact serialized ciphertext bytes (ballot submission §1).
+pub fn payload_hash(ct: &[u8]) -> B256 {
+    keccak256(ct)
+}
+
+/// Signs a no-chain ballot request [DF-20]. Derives the leaf from the request's credential
+/// fields and binds the signature to chain zero, the attempt's board ID and the ciphertext.
+/// The caller supplies the signing operation on the voter's device and retains their SSK.
 pub fn no_chain_submission(
-    _attempt: AttemptId,
-    _unsigned: BallotSubmission,
-    _sign: impl FnOnce(B256) -> Bytes,
+    attempt: AttemptId,
+    mut unsigned: BallotSubmission,
+    sign: impl FnOnce(B256) -> Bytes,
 ) -> BallotSubmission {
-    todo!("pending #41")
+    let leaf = merkle::leaf(
+        unsigned.role,
+        unsigned.kind,
+        &unsigned.credential,
+        unsigned.weight,
+    );
+    let metadata = ballot_metadata(U256::ZERO, attempt.board_id(), leaf);
+    let digest = no_chain_ballot_signature_hash(&metadata, payload_hash(&unsigned.bytes));
+    unsigned.signature = sign(digest);
+    unsigned
 }
 
 /// Result of checking the saved commitment for the requested leaf.
@@ -67,7 +125,15 @@ pub enum Inclusion {
     Missing,
 }
 
-/// Checks the board records for the client's saved hash (ballot submission §5).
-pub fn check_inclusion(_leaf: B256, _payload_hash: B256, _records: &[Ballot]) -> Inclusion {
-    todo!("pending #41")
+/// Checks the attempt's board records for the client's saved hash [BS-02].
+/// A matching record for the requested leaf is sufficient regardless of its verification status.
+pub fn check_inclusion(leaf: B256, payload_hash: B256, records: &[Ballot]) -> Inclusion {
+    let mut inclusion = Inclusion::Missing;
+    for record in records.iter().filter(|record| record.leaf == leaf) {
+        if record.payloadHash == payload_hash {
+            return Inclusion::Included;
+        }
+        inclusion = Inclusion::Mismatch;
+    }
+    inclusion
 }
