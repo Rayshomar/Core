@@ -11,7 +11,7 @@ use protocol::ids::AttemptId;
 use sqlx::PgPool;
 #[cfg(feature = "insecure-dev")]
 use tokio::sync::Notify;
-use tokio::sync::{Mutex, OnceCell};
+use tokio::sync::{Mutex, OnceCell, Semaphore};
 
 use crate::clock::Clock;
 use crate::error::ApiError;
@@ -41,6 +41,9 @@ pub trait Artifacts: Send + Sync + fmt::Debug {
 
 type EvaluationKeySlot = Arc<OnceCell<Arc<outputs::EvaluationMaterial>>>;
 
+// One stalled fetch can leave a slot free for another attempt [BS-19] [BS-24].
+const EVALUATION_KEY_LOADS: usize = 2;
+
 /// Core's Starting hook and worker key accessor ([KG-10], [KG-12], [KG-13], [DF-23]).
 pub struct Coordinator {
     db: PgPool,
@@ -51,6 +54,7 @@ pub struct Coordinator {
     artifacts: Arc<dyn Artifacts>,
     round_fetches: Mutex<HashMap<AttemptId, rounds::RoundFetches>>,
     evaluation_keys: Mutex<HashMap<AttemptId, EvaluationKeySlot>>,
+    evaluation_key_loads: Arc<Semaphore>,
     #[cfg(feature = "insecure-dev")]
     custody_read_probe: std::sync::Mutex<Option<(Arc<Notify>, Arc<Notify>)>>,
     #[cfg(feature = "insecure-dev")]
@@ -86,6 +90,7 @@ impl Coordinator {
             artifacts,
             round_fetches: Mutex::default(),
             evaluation_keys: Mutex::default(),
+            evaluation_key_loads: Arc::new(Semaphore::new(EVALUATION_KEY_LOADS)),
             #[cfg(feature = "insecure-dev")]
             custody_read_probe: std::sync::Mutex::new(None),
             #[cfg(feature = "insecure-dev")]

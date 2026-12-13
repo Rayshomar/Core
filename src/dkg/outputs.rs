@@ -517,6 +517,7 @@ impl Coordinator {
         Ok(bytes.into())
     }
 
+    /// Bounds cold EvK fetches and reads independently of proof verification [BS-19] [BS-24].
     pub(super) async fn read_evaluation_key(
         &self,
         attempt: AttemptId,
@@ -558,11 +559,25 @@ impl Coordinator {
             .as_ref()
             .ok_or_else(|| invalid("missing signed configuration"))?;
         let context = context(&board, &configuration.config, keys)?;
-        let bytes =
-            artifacts::fetch(&*self.artifacts, &keys.evk, ObjectKind::Evk.size_limit()).await?;
+        let permit = self
+            .evaluation_key_loads
+            .clone()
+            .acquire_owned()
+            .await
+            .expect("evaluation key permits stay open");
+        let (bytes, permit) = artifacts::fetch_checked(
+            &*self.artifacts,
+            &keys.evk,
+            ObjectKind::Evk.size_limit(),
+            move |bytes| (bytes, permit),
+        )
+        .await?;
         let evk = tokio::task::spawn_blocking({
             let context = context.clone();
-            move || fhe::read_evk(&context, &bytes).map_err(ApiError::internal)
+            move || {
+                let _permit = permit;
+                fhe::read_evk(&context, &bytes).map_err(ApiError::internal)
+            }
         })
         .await
         .map_err(ApiError::internal)??;

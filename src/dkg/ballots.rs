@@ -11,7 +11,7 @@ use protocol::ids::AttemptId;
 use serde_json::Value;
 use tfhe::CompactPublicKey;
 use tfhe::zk::CompactPkeCrs;
-use tokio::sync::{RwLock, Semaphore};
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use super::{Coordinator, TFHE_VERSION, artifacts::invalid, frozen_ballot_shape};
@@ -19,11 +19,8 @@ use crate::bulletin::{BulletinBoard, DbBoard, Receipt};
 use crate::error::ApiError;
 
 // TFHE-rs already parallelizes proof verification internally. The worker queues for the shared
-// compute slot, which intake can take only when immediately available.
+// compute slot once its keys are ready. The semaphore hands the slot to its waiters first.
 static VERIFY_SLOTS: Semaphore = Semaphore::const_new(1);
-// Committed ballots reserve priority over intake during setup. They can all prepare keys
-// concurrently and contend for the compute slot only when their own keys are ready.
-static COMMITTED_PRIORITY: RwLock<()> = RwLock::const_new(());
 
 pub(crate) type BallotProbe = Arc<dyn Fn(B256) + Send + Sync>;
 
@@ -164,10 +161,6 @@ impl Coordinator {
             Ok(())
         };
         check_cutoff(self)?;
-        let priority = match cutoff {
-            Some(_) => Some(COMMITTED_PRIORITY.read().await),
-            None => None,
-        };
         let material = self
             .evaluation_material(attempt)
             .await
@@ -181,21 +174,18 @@ impl Coordinator {
 
         // [BS-19] Key I/O finishes before taking a proof slot so an attempt waiting on
         // artifacts cannot block a different attempt's ready proof.
-        let slot = if priority.is_some() {
+        let slot = if cutoff.is_some() {
             VERIFY_SLOTS
                 .acquire()
                 .await
                 .expect("proof permits stay open")
         } else {
-            let busy = || {
+            VERIFY_SLOTS.try_acquire().map_err(|_| {
                 VerifyError::Setup(ApiError::ServiceUnavailable(
                     "ballot verification is busy".into(),
                 ))
-            };
-            let _intake = COMMITTED_PRIORITY.try_write().map_err(|_| busy())?;
-            VERIFY_SLOTS.try_acquire().map_err(|_| busy())?
+            })?
         };
-        drop(priority);
         let coordinator = Arc::clone(self);
         // Keep the permit until work ends even if the caller stops awaiting the result.
         tokio::task::spawn_blocking(move || {
