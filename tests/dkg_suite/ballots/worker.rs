@@ -67,6 +67,12 @@ fn proof_gate() -> (
 async fn worker_gets_the_next_proof_slot_ahead_of_intake(db: PgPool) {
     let open = ElectionFixture::open(&db, 2).await;
     let closed = ElectionFixture::open(&db, 2).await;
+    // Exercise competition for the proof slot with the large EvK already loaded.
+    closed
+        .coordinator
+        .evaluation_key(closed.ceremony.attempt)
+        .await
+        .unwrap();
     seed(&closed, VOTER, &closed.ciphertext(VOTER)).await;
     closed.at(closed.end + VERIFY_WINDOW - 1);
     closed
@@ -318,6 +324,119 @@ async fn worker_verifies_a_closed_attempt_while_an_open_attempt_loads_keys(db: P
     .await
     .expect("the Open ballot did not verify after its EvK became available");
     stop.send(true).unwrap();
+    worker.await.unwrap();
+}
+
+/// [BS-14] [BS-19] A stalled EvK fetch in one attempt leaves a warm Open attempt's
+/// intake free to commit and sign a receipt while the other attempt stays pending.
+#[sqlx::test(migrations = "db/migrations")]
+async fn intake_accepts_for_a_warm_attempt_during_an_unrelated_key_fetch(db: PgPool) {
+    let cold = ElectionFixture::open(&db, 2).await;
+    let warm = ElectionFixture::open(&db, 2).await;
+    let app = warm.app().await;
+    let first = warm.submission(VOTER, &warm.ciphertext(VOTER));
+    let (code, body) = post_signed(app.clone(), warm.uri(), first).await;
+    assert_eq!(code, StatusCode::CREATED, "{body}");
+    warm.worker().tick().await.unwrap();
+
+    seed(&cold, VOTER, &cold.ciphertext(VOTER)).await;
+    let pending = cold.snapshot().await;
+    let (entered, release) = cold.ceremony.artifacts.hold(&keys().publication.evk.uri);
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let worker = tokio::spawn(cold.worker().run(Duration::from_millis(100), stopped));
+    tokio::time::timeout(Duration::from_secs(30), entered.notified())
+        .await
+        .expect("the Cold attempt did not start its EvK fetch");
+
+    let ballot = warm.submission(1, &warm.ciphertext(1));
+    warm.at(warm.end - 1);
+    let (code, receipt) =
+        tokio::time::timeout(Duration::from_secs(5), post_signed(app, warm.uri(), ballot))
+            .await
+            .expect("warm intake was held by an unrelated EvK fetch");
+    assert_eq!(code, StatusCode::CREATED, "{receipt}");
+    let entry = warm.ceremony.log().await.pop().unwrap();
+    assert!(entry.timestamp < warm.end as u64);
+    assert_eq!(receipt["entry_hash"], json!(entry.entry_hash));
+    let signature: Bytes = serde_json::from_value(receipt["signature"].clone()).unwrap();
+    assert_eq!(
+        recover(eth_signed_message_hash(entry.entry_hash), &signature),
+        Some(warm.ceremony.cast.f.operator.address()),
+    );
+    assert_eq!(cold.snapshot().await, pending);
+
+    stop.send(true).unwrap();
+    release.notify_one();
+    worker.await.unwrap();
+}
+
+/// [BS-19] [BS-24] Three cold attempts share two load slots. A Closed attempt
+/// can finalize before its cutoff while an Open attempt's EvK fetch is held.
+#[sqlx::test(migrations = "db/migrations")]
+async fn worker_bounds_cold_key_loads_while_a_closed_attempt_finalizes(db: PgPool) {
+    const WINDOW: i64 = 11;
+    let slow = ElectionFixture::open(&db, 2).await;
+    let closed = ElectionFixture::open_with_verification_window(&db, 2, WINDOW as i32).await;
+    let extra = ElectionFixture::open(&db, 2).await;
+    let store = &slow.ceremony.artifacts;
+    let uri = &keys().publication.evk.uri;
+    let slow_ballot = slow.ciphertext(VOTER);
+    let closed_ballot = closed.ciphertext(VOTER);
+    let extra_ballot = extra.ciphertext(VOTER);
+
+    let (slow_started, release_slow) = store.hold(uri);
+    seed(&slow, VOTER, &slow_ballot).await;
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let worker = tokio::spawn(slow.worker().run(Duration::from_millis(100), stopped));
+    tokio::time::timeout(Duration::from_secs(30), slow_started.notified())
+        .await
+        .expect("the first load did not start");
+    let pending = slow.snapshot().await;
+
+    let (closed_started, release_closed) = store.hold(uri);
+    seed(&closed, VOTER, &closed_ballot).await;
+    let cutoff = closed.end + WINDOW;
+    slow.at(cutoff - 1);
+    closed.at(cutoff - 1);
+    closed
+        .lifecycle
+        .run(closed.ceremony.attempt, Edge::Close, Actor::Core)
+        .await
+        .unwrap();
+    assert_eq!(closed.ceremony.board.phase().await.unwrap(), Phase::Closed);
+    tokio::time::timeout(Duration::from_secs(30), closed_started.notified())
+        .await
+        .expect("the blocked load occupied both slots");
+
+    let (extra_started, release_extra) = store.hold(uri);
+    // Only the two fetches already in flight have retained the real artifact.
+    store.set(uri, Vec::new());
+    seed(&extra, VOTER, &extra_ballot).await;
+    assert!(
+        tokio::time::timeout(Duration::from_millis(350), extra_started.notified())
+            .await
+            .is_err(),
+        "a third cold fetch started while both slots were held"
+    );
+
+    release_closed.notify_one();
+    tokio::time::timeout(Duration::from_secs(WINDOW as u64), async {
+        while closed.mirror().await[0].3 != "verified" {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the Closed ballot missed its cutoff while another fetch was held");
+    assert!(closed.ceremony.log().await.pop().unwrap().timestamp <= cutoff as u64);
+    assert_eq!(slow.snapshot().await, pending);
+    tokio::time::timeout(Duration::from_secs(30), extra_started.notified())
+        .await
+        .expect("the extra attempt did not get the released slot");
+    assert_eq!(store.peak_fetches.load(Ordering::SeqCst), 2);
+
+    stop.send(true).unwrap();
+    release_slow.notify_one();
+    release_extra.notify_one();
     worker.await.unwrap();
 }
 
