@@ -1,6 +1,9 @@
 //! Pending #40 against the scheduler, signed DbBoard and PostgreSQL. The small backend uses
 //! real DKG approvals and routing without generating TFHE keys.
 
+// The optimized Core CI target selects this suite with the dkg_suite filter.
+#[cfg(feature = "insecure-dev")]
+mod ballots;
 mod custody;
 #[cfg(feature = "insecure-dev")]
 mod native;
@@ -94,7 +97,17 @@ struct Store {
     hold: Mutex<Option<HeldFetch>>,
     upload_hold: Mutex<Option<HeldUpload>>,
     fetches: AtomicUsize,
+    active_fetches: AtomicUsize,
+    peak_fetches: AtomicUsize,
     polled: AtomicUsize,
+}
+
+struct ActiveFetch<'a>(&'a AtomicUsize);
+
+impl Drop for ActiveFetch<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -141,6 +154,9 @@ impl Store {
 impl Artifacts for Store {
     fn fetch(&self, reference: &BlobRef) -> BoxStream<'_, Result<Bytes, ApiError>> {
         self.fetches.fetch_add(1, Ordering::SeqCst);
+        let active = self.active_fetches.fetch_add(1, Ordering::SeqCst) + 1;
+        self.peak_fetches.fetch_max(active, Ordering::SeqCst);
+        let active = ActiveFetch(&self.active_fetches);
         let chunks = self.chunks.lock().unwrap().get(&reference.uri).cloned();
         let hold = self
             .hold
@@ -156,7 +172,8 @@ impl Artifacts for Store {
             chunks.unwrap_or_default()
         })
         .flat_map(stream::iter)
-        .map(|chunk| {
+        .map(move |chunk| {
+            let _active = &active;
             self.polled.fetch_add(1, Ordering::SeqCst);
             Ok(chunk)
         })

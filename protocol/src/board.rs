@@ -37,6 +37,7 @@ use std::collections::BTreeMap;
 
 use alloy_primitives::{Address, B256, Bytes, U256, keccak256};
 use alloy_sol_types::SolValue;
+use serde::{Deserialize, Serialize};
 
 use crate::encoding::{
     BoardEntryKind, CredentialKind, Party, ballot_metadata, board_entry_hash,
@@ -362,25 +363,68 @@ impl From<AttestationSubject> for u8 {
     }
 }
 
-/// What a voter's client submits for one ballot (ballot submission §7); the leaf is computed from
-/// `role`, `kind`, `credential` and `weight`. **Proposed.**
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A client-signed no-chain ballot request (ballot submission §7) [DF-19] [DF-20] [DF-21].
+/// The board derives the leaf from `role`, `kind`, `credential` and `weight`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema), schema(as = SignedBallot))]
+#[serde(deny_unknown_fields)]
 pub struct BallotSubmission {
-    /// The leaf's role.
+    /// Voter role code (1).
+    #[serde(with = "ballot_code")]
+    #[cfg_attr(feature = "openapi", schema(value_type = u8))]
     pub role: Role,
-    /// The leaf's credential kind.
+    /// Signing credential kind (1 for P-256, 2 for secp256k1).
+    #[serde(with = "ballot_code")]
+    #[cfg_attr(feature = "openapi", schema(value_type = u8))]
     pub kind: CredentialKind,
-    /// The leaf's stored credential.
+    /// The leaf's registered credential in lowercase 0x hex.
+    #[serde(with = "crate::ids::strict_hex")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String))]
     pub credential: Bytes,
     /// The leaf's weight.
     pub weight: u64,
-    /// The leaf's Merkle proof ([BS-03]).
+    /// Eligibility proof sibling hashes in lowercase 0x hex ([BS-03]).
+    #[serde(rename = "merkle_proof", deserialize_with = "read_proof_nodes")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Vec<String>))]
     pub proof: Vec<B256>,
-    /// The ballot bytes.
+    /// The safe-serialized proven ciphertext in lowercase 0x hex.
+    #[serde(rename = "ct", with = "crate::ids::strict_hex")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String))]
     pub bytes: Bytes,
-    /// The signature by the credential over the no-chain ballot signature hash ([BS-04], [DF-20],
-    /// [DF-21]); on chain, what the SAC checks instead.
+    /// The voter's signature in lowercase 0x hex ([BS-04], [DF-20], [DF-21]).
+    #[serde(with = "crate::ids::strict_hex")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String))]
     pub signature: Bytes,
+}
+
+mod ballot_code {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
+
+    pub(super) fn serialize<T: Copy + Into<u8>, S: Serializer>(
+        value: &T,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        (*value).into().serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, T: TryFrom<u8, Error = crate::Error>, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<T, D::Error> {
+        T::try_from(u8::deserialize(deserializer)?).map_err(D::Error::custom)
+    }
+}
+
+fn read_proof_nodes<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<B256>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(transparent)]
+    struct ProofNode(#[serde(with = "crate::ids::strict_hex")] B256);
+
+    Ok(Vec::<ProofNode>::deserialize(deserializer)?
+        .into_iter()
+        .map(|node| node.0)
+        .collect())
 }
 
 impl Ballot {

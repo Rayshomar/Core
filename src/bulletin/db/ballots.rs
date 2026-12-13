@@ -1,13 +1,18 @@
 //! No-chain ballot guards and the application ballot mirror, both derived from the signed log.
 
-use alloy_primitives::B256;
+use alloy_primitives::{Address, B256};
 use alloy_sol_types::{SolType, sol_data};
-use protocol::board::{Ballot, BallotStatus, BallotVerification, BoardEntry};
+use protocol::board::{
+    Ballot, BallotStatus, BallotSubmission, BallotVerification, BoardEntry, Configuration,
+    inline_strategy,
+};
+use protocol::merkle::{Role, leaf};
 use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::{BoardError, BoardResult, internal, mirror_id};
+use crate::registry::freeze::blob;
 
 #[cfg(test)]
 mod tests;
@@ -16,6 +21,69 @@ mod tests;
 /// remaining fields, including the credential, proof and ballot bytes.
 const BALLOT_KEY: std::ops::Range<usize> = 32..96;
 type BallotKey = (sol_data::FixedBytes<32>, sol_data::Uint<64>);
+
+/// Locates the signed entry by the second ABI field, using the ballot-index expression index.
+#[cfg(feature = "insecure-dev")]
+pub(super) async fn entry_seq(pool: &sqlx::PgPool, attempt: Uuid, index: u64) -> BoardResult<u64> {
+    let word = sol_data::Uint::<64>::abi_encode(&index);
+    let seq: i64 = sqlx::query_scalar(
+        "SELECT seq FROM board_entry
+         WHERE attempt_id = $1 AND kind = 'ballot' AND substring(payload FROM 65 FOR 32) = $2",
+    )
+    .bind(attempt)
+    .bind(word)
+    .fetch_optional(pool)
+    .await
+    .map_err(internal)?
+    .ok_or_else(|| internal("committed ballot index missing"))?;
+    u64::try_from(seq).map_err(internal)
+}
+
+/// Builds and authenticates the candidate record for both intake and the final append
+/// ([BS-03], [BS-04], [BS-13], [DF-20], [DF-21], [SM-35]).
+pub(super) fn authenticate(
+    board_id: Address,
+    config: &Configuration,
+    submission: &BallotSubmission,
+) -> BoardResult<Ballot> {
+    let voter = leaf(
+        submission.role,
+        submission.kind,
+        &submission.credential,
+        submission.weight,
+    );
+    if submission.role != Role::Voter
+        || voter.is_zero()
+        || config.parties.iter().any(|party| party.leaf == voter)
+    {
+        return Err(BoardError::PartyLeaf);
+    }
+    // BA-11 keeps ballots inline even for an off-chain election.
+    let data = blob(
+        inline_strategy(config.config.storageStrategy),
+        &submission.bytes,
+    );
+    let ballot = Ballot {
+        leaf: voter,
+        index: 0,
+        payloadHash: data.hash,
+        role: submission.role.into(),
+        kind: submission.kind.into(),
+        weight: submission.weight,
+        boardId: board_id,
+        credential: submission.credential.clone(),
+        merkleProof: submission.proof.clone(),
+        data,
+        payload: submission.bytes.clone(),
+    };
+    if !ballot.has_valid_proof(config.eligibility.root) {
+        return Err(BoardError::NotEligible);
+    }
+    if !ballot.has_valid_signature(&submission.signature) {
+        return Err(BoardError::InvalidSignature);
+    }
+    Ok(ballot)
+}
 
 struct BallotRecord {
     leaf: B256,
@@ -96,6 +164,55 @@ pub(super) async fn checkpoint(
     Ok(())
 }
 
+/// Checks the current guard projection without taking the append lock. A stale or absent
+/// projection is repaired by the final append, which checks the guards again [BS-15] [BS-16] [BS-23].
+#[cfg(feature = "insecure-dev")]
+pub(super) async fn preflight(
+    pool: &sqlx::PgPool,
+    attempt: Uuid,
+    voter: B256,
+    cap: u16,
+) -> BoardResult<()> {
+    if let Some(state) = leaf_state(pool, attempt, voter, true).await? {
+        check_leaf_guards(state, cap)?;
+    }
+    Ok(())
+}
+
+async fn leaf_state<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    attempt: Uuid,
+    voter: B256,
+    require_current: bool,
+) -> BoardResult<Option<(i64, bool)>> {
+    sqlx::query_as(
+        "SELECT count(*), coalesce(bool_and(status = $3), true)
+         FROM db_board_ballot_state WHERE attempt_id = $1 AND leaf = $2
+         HAVING NOT $4 OR
+             (SELECT log_seq FROM db_board_ballot_checkpoint WHERE attempt_id = $1)
+             IS NOT DISTINCT FROM
+             (SELECT seq FROM board_entry WHERE attempt_id = $1
+              AND kind IN ('ballot', 'ballot_verification') ORDER BY seq DESC LIMIT 1)",
+    )
+    .bind(attempt)
+    .bind(voter.as_slice())
+    .bind(code(BallotStatus::Rejected))
+    .bind(require_current)
+    .fetch_optional(db)
+    .await
+    .map_err(internal)
+}
+
+fn check_leaf_guards((count, all_rejected): (i64, bool), cap: u16) -> BoardResult<()> {
+    if count >= i64::from(cap) {
+        return Err(BoardError::CapReached);
+    }
+    if !all_rejected {
+        return Err(BoardError::RevotePolicy);
+    }
+    Ok(())
+}
+
 /// Checks the single-policy cap and re-voting for this leaf, and reads the next index
 /// ([BS-15], [BS-16], [BS-23]). The attempt lock serializes the following append.
 pub(super) async fn admit(
@@ -104,22 +221,10 @@ pub(super) async fn admit(
     voter: B256,
     cap: u16,
 ) -> BoardResult<u64> {
-    let (count, all_rejected): (i64, bool) = sqlx::query_as(
-        "SELECT count(*), coalesce(bool_and(status = $3), true)
-         FROM db_board_ballot_state WHERE attempt_id = $1 AND leaf = $2",
-    )
-    .bind(attempt)
-    .bind(voter.as_slice())
-    .bind(code(BallotStatus::Rejected))
-    .fetch_one(&mut *conn)
-    .await
-    .map_err(internal)?;
-    if count >= i64::from(cap) {
-        return Err(BoardError::CapReached);
-    }
-    if !all_rejected {
-        return Err(BoardError::RevotePolicy);
-    }
+    let state = leaf_state(&mut *conn, attempt, voter, false)
+        .await?
+        .ok_or_else(|| internal("missing ballot guard state"))?;
+    check_leaf_guards(state, cap)?;
 
     let last: Option<i64> = sqlx::query_scalar(
         "SELECT ballot_index FROM db_board_ballot_state WHERE attempt_id = $1
@@ -360,7 +465,7 @@ pub(super) async fn mirror_verification(
         let result = sqlx::query(
             "UPDATE ballot SET status = $3::text::ballot_status, reject_reason = $4,
                                skip_witness_index = NULL, updated_at = to_timestamp($5)
-             WHERE attempt_id = $1 AND board_index = $2",
+             WHERE attempt_id = $1 AND board_index = $2 AND status = 'on_chain'",
         )
         .bind(attempt)
         .bind(i64::try_from(index).map_err(internal)?)
@@ -371,7 +476,7 @@ pub(super) async fn mirror_verification(
         .await
         .map_err(internal)?;
         if result.rows_affected() != 1 {
-            return Err(internal("ballot mirror row missing"));
+            return Err(internal("pending ballot mirror row missing"));
         }
     }
     Ok(())

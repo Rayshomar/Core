@@ -37,6 +37,16 @@ pub(super) async fn fetch(
     reference: &BlobRef,
     limit: u64,
 ) -> Result<Bytes, ApiError> {
+    fetch_checked(store, reference, limit, |bytes| bytes).await
+}
+
+/// Carries resources owned by `checked` through the blocking hash check, even on cancellation.
+pub(super) async fn fetch_checked<T: Send + 'static>(
+    store: &dyn Artifacts,
+    reference: &BlobRef,
+    limit: u64,
+    checked: impl FnOnce(Bytes) -> T + Send + 'static,
+) -> Result<T, ApiError> {
     if reference.size == 0
         || reference.size > limit
         || reference.strategy != 3
@@ -62,7 +72,7 @@ pub(super) async fn fetch(
             let reference = reference.clone();
             move || {
                 if reference.matches(&bytes) {
-                    Ok(bytes)
+                    Ok(checked(bytes))
                 } else {
                     Err(invalid(
                         "DKG artifact hash does not match the signed reference",

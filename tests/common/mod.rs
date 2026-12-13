@@ -183,9 +183,24 @@ pub async fn app_with_operator(db: PgPool) -> Router {
 
 /// The application state used by [`app_with_operator`].
 pub async fn state_with_operator(db: PgPool) -> AppState {
+    let state = state_with_operator_key(db, OPERATOR_KEY).await;
+    let signer = state
+        .secrets
+        .as_ref()
+        .unwrap()
+        .operator_signer
+        .as_ref()
+        .unwrap();
+    assert_eq!(format!("{:#x}", signer.address()), OPERATOR);
+    assert_eq!(signer.address().to_checksum(None), OPERATOR_EIP55);
+    state
+}
+
+/// The application state with an explicit fixture operator key.
+pub async fn state_with_operator_key(db: PgPool, key: &'static str) -> AppState {
     use rayshomar_core::secrets::{BackendKind, DevBackend, SecretConfig, Secrets};
-    let backend = Arc::new(DevBackend::from_lookup(|name| {
-        (name == "OPERATOR_KEY").then(|| OPERATOR_KEY.to_owned())
+    let backend = Arc::new(DevBackend::from_lookup(move |name| {
+        (name == "OPERATOR_KEY").then(|| key.to_owned())
     }));
     let config = SecretConfig {
         backend: BackendKind::Dev,
@@ -193,9 +208,6 @@ pub async fn state_with_operator(db: PgPool) -> AppState {
         kek_ref: None,
     };
     let secrets = Secrets::load(backend, config).await.unwrap();
-    let signer = secrets.operator_signer.as_ref().unwrap();
-    assert_eq!(format!("{:#x}", signer.address()), OPERATOR);
-    assert_eq!(signer.address().to_checksum(None), OPERATOR_EIP55);
     state(db).with_secrets(secrets)
 }
 

@@ -10,14 +10,14 @@ There are two paths to the BBSC: **aided** (an ERC-4337 UserOp sponsored by the 
 
 ## 1. The ballot payload
 
-> **Status:** 🚧 Partly implemented: the metadata (`protocol::encoding::ballot_metadata`) and its check in [`protocol::fhe::verify_ballot`](../../protocol/src/fhe.rs) (rustdoc: `cargo doc -p protocol --features server,test-keys`). Remaining: the encryption module, which builds the proof with it ([wasm/Design.md](../../wasm/Design.md)).
+> **Status:** 🚧 The [Rust `encryption` crate](../../wasm/encryption/src/lib.rs) checks the frozen inputs and returns canonical ciphertext with its proof and payload hash for `single_choice/v1`. It uses the same metadata as [`protocol::fhe::verify_ballot`](../../protocol/src/fhe.rs). Browser bindings are #48 and EVM submission is #54.
 
-The encryption module ([wasm/Design.md](../../wasm/Design.md)) produces:
+The encryption module ([wasm/Design.md §6](../../wasm/Design.md#6-module-encryption)) uses these values:
 
 | Field | Content |
 |---|---|
 | `ct` | A TFHE `ProvenCompactCiphertextList` holding the encoded entries ([ballot types](ballot-types.md)), with its ZK proof, safe-serialized ([data formats](data-formats.md)) |
-| `metadata` | The bytes the proof is bound to (below) |
+| `metadata` | The bytes used internally to bind the proof (below) |
 | `payload_hash` | `keccak256(serialized ct)` |
 
 **Metadata binding.** The proof is built with `metadata`, and verification fails if any part differs:
@@ -131,7 +131,7 @@ The voter pays gas. Everything after submission is the same as on the aided path
 
 ## 4. Re-voting and rejections
 
-> **Status:** 🚧 Partly implemented. The [BBSC](../../contracts/src/BulletinBoard.sol) enforces the cap and re-voting policies, including retries after rejection and write-once statuses with a witness for `skipped`. The tally and counted-list publication are #28.
+> **Status:** 🚧 Partly implemented. The [BBSC](../../contracts/src/BulletinBoard.sol) enforces the cap and re-voting policies, including retries after rejection and write-once statuses with a witness for `skipped`. The no-chain worker posts write-once verdicts under `single`, with [status and rejection reason available by attempt and leaf](../../src/http/ballots.rs). The tally and counted-list publication are #28. No-chain `last_counts` is #61.
 
 The BBSC keeps, per leaf, the list of that credential's ballot indices and the index of the latest one.
 
@@ -148,7 +148,7 @@ Re-votes are visible per credential on chain. A coercer who learns the credentia
 
 ## 5. Verification and inclusion
 
-> **Status:** 🚧 Partly implemented: steps 2–3 are [`protocol::fhe::verify_ballot`](../../protocol/src/fhe.rs), shared by Core-API, the CLI and verifiers; its error variants are the **Proposed** `rejected(reason)` names. The BBSC accepts operator verification batches in step 4. Core-API's verifier, blocking pool and posting worker are #41. The on-chain verification timeout is #28.
+> **Status:** 🚧 The [no-chain worker](../../src/workers/verifier.rs) wakes on committed intake and polls independently of the scheduler. Attempts can progress while another attempt is waiting for public keys. The worker reads pending indices from the mirror, verifies the committed bytes using [`protocol::fhe::verify_ballot`](../../protocol/src/fhe.rs), and flushes ready batches of final statuses under `single`. The worker documents the no-chain rejection codes. The [BBSC](../../contracts/src/BulletinBoard.sol) accepts operator verification batches in step 4. The on-chain verification timeout is #28. [`encryption::check_inclusion`](../../wasm/encryption/src/lib.rs) reports included, mismatch or missing for the saved hash and requested leaf. Browser, EVM worker and CLI integration follow.
 
 **Core-API verification** (state `InProgress`, continuing in `Stopped`):
 1. The chain indexer sees `BallotSubmitted(leaf, index, payload_hash, …)`.
@@ -161,7 +161,7 @@ When the ballot came through Core-API's bundler endpoint, step 3 already ran bef
 
 **Order and deadline** ([BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap), [BA-16](../adr/Base_Architecture.md#ba-16-deadline-schedule)):
 - Under `last_counts`, Core verifies each leaf's ballots from newest to oldest. Once one is verified, the leaf's older pending ballots are marked `skipped` without verification, each with the newer verified ballot's index as witness.
-- **[BS-19]** Every ballot MUST have a final status within `verification_window_secs` after the end time. 🚧 Core-API moves a stopped attempt to `Finishing` once every status is final. When a ballot is still pending after the window, the scheduler calls `fail(verification_timeout)` on the board ([`workers::scheduler`](../../src/workers/scheduler.rs), [BS-24]). The verifier is #41.
+- **[BS-19]** Every ballot MUST have a final status within `verification_window_secs` after the end time. 🚧 The no-chain board accepts verification through the deadline. The scheduler moves a stopped attempt to `Finishing` once every status is final or calls `fail(verification_timeout)` if a ballot is still pending after the window ([`workers::scheduler`](../../src/workers/scheduler.rs), [BS-24]).
 - **[BS-24]** If a ballot is still `pending` when the verification window ends, the BBSC MUST allow the operator's `fail()` from `Closed` with reason `verification_timeout` ([ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md)). 🚧 `DbBoard` accepts this failure from `Closed` strictly after the deadline if the log still has a pending ballot. The BBSC is #28.
 
 **Re-verification.** Before attesting the tally, every verifier repeats steps 2–3 for every ballot that can affect the counted list, and does not rely on Core's flags ([BA-22](../adr/Base_Architecture.md#ba-22-tally-attestations)). Anyone else can do the same with the CLI.
@@ -177,17 +177,17 @@ When the ballot came through Core-API's bundler endpoint, step 3 already ran bef
 
 ## 7. No-chain mode
 
-> **Status:** 🚧 Partly implemented. [`DbBoard`](../../src/Design.md#7-bulletin-board-abstraction) checks voter role, party-list exclusion, Merkle proof, signature, voting window, cap and the `single` policy before appending. It appends write-once verification batches. The intake endpoint, ciphertext proof check and size limit are #41. `last_counts` is #61.
+> **Status:** 🚧 [`encryption::no_chain_submission`](../../wasm/encryption/src/lib.rs) builds the signed request using a client-provided signer. The [voter route](../../src/http/ballots.rs) checks eligibility, the signature and the ciphertext proof before submitting to [`DbBoard`](../../src/Design.md#7-bulletin-board-abstraction). The board rechecks authorization, phase, voting window, cap and `single` at append and returns the operator-signed receipt. Background verification and the status read are implemented for `single`. `last_counts` is #61.
 
 For development and tests only ([BA-10](../adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)).
-- The voter's client sends `ct` with an SSK signature over `keccak256(abi.encode(bytes metadata, bytes32 payload_hash))` ([ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md); untagged by exception, [data formats §3](data-formats.md#3-hashing-and-domain-separation), [DF-20]) and their Merkle proof to Core-API.
+- The voter's client serializes the [signed request](../../wasm/encryption/src/lib.rs) as JSON for Core-API. It contains `ct`, the voter's Merkle proof and their SSK signature over `keccak256(abi.encode(bytes metadata, bytes32 payload_hash))` ([ADR-0069](../adr/0069-typed-abi-encoding-of-tagged-hashes.md), untagged by exception in [data formats §3](data-formats.md#3-hashing-and-domain-separation), [DF-20]).
 - Core-API performs the SAC + BBSC checks itself, verifies the proof, and appends an entry to the DB board ([data formats §6](data-formats.md#6-no-chain-board-entries)).
 - Authorities' DKG messages and partials, and verifiers' attestations, carry their own signatures, which Core-API checks and stores ([DF-13]). Core-API serves the whole log, so clients verify it themselves ([DF-14]), and marks the election as a test election ([DF-15]).
 - Core-API returns a signed receipt: entry sequence number, entry hash and board head hash.
 
 ## 8. Limits
 
-> **Status:** 🚧 Partly implemented. The BBSC enforces [BS-22] and the BBSC part of [BS-23]. The **Proposed** 36,864-byte limit is the upper bound of the shape-based limit in [`read_ballot`](../../protocol/src/fhe.rs). The contract also refuses empty payloads. [Contract storage gas measurements](../../contracts/Design.md#81-bbsc-ballot-submission-measurements) show where the target chain's transaction limit can bind first. The PSC's allowance is #31 and the Core-API checks are #41.
+> **Status:** 🚧 The no-chain voter route bounds the HTTP body and the decoded ciphertext before TFHE verification. The worker applies the same shape-specific limit through [`read_ballot`](../../protocol/src/fhe.rs). Swagger marks the limit provisional pending #66. The BBSC enforces [BS-22] and the BBSC part of [BS-23], with a **Proposed** 36,864-byte limit at the upper bound of the shape-based limit. The contract also refuses empty payloads. [Contract storage gas measurements](../../contracts/Design.md#81-bbsc-ballot-submission-measurements) show where the target chain's transaction limit can bind first. The PSC's allowance is #31.
 
 - **[BS-21]** Core-API MUST enforce a maximum payload size per ballot type and parameter set.
 - **[BS-22]** The BBSC SHOULD enforce the same limit for `calldata` and `storage`.

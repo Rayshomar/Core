@@ -36,7 +36,8 @@ use protocol::encoding::{
     BlobRef, BoardEntryKind, ElectionConfig, Party, board_entry_hash, session_id,
 };
 use protocol::ids::AttemptId;
-use protocol::merkle::{Role, leaf};
+#[cfg(feature = "insecure-dev")]
+use protocol::signature::{eth_signed_message_hash, recover};
 use sqlx::{PgConnection, PgPool};
 use tokio::sync::watch;
 use uuid::{Builder, Uuid};
@@ -402,10 +403,7 @@ impl State {
     }
 
     fn verification_deadline(&self) -> BoardResult<u64> {
-        let config = &self.configuration()?.config;
-        Ok(config
-            .endTime
-            .saturating_add(u64::from(config.deadlines.verificationWindowSecs)))
+        Ok(verification_deadline(&self.configuration()?.config))
     }
 
     fn attestation_deadline(&self) -> BoardResult<u64> {
@@ -509,6 +507,100 @@ impl DbBoard {
 
     fn id(&self) -> Uuid {
         self.attempt.into()
+    }
+
+    /// Reads and authenticates the ballot against the genesis entry without taking the append
+    /// lock. The append rechecks the guards against the board's state and clock.
+    #[cfg(feature = "insecure-dev")]
+    pub(crate) async fn precheck_ballot(
+        &self,
+        submission: &BallotSubmission,
+    ) -> BoardResult<(Configuration, Ballot)> {
+        let config = self.signed_configuration().await?;
+        let ballot = ballots::authenticate(self.address(), &config, submission)?;
+        let timestamp = u64::try_from((self.clock)()).map_err(internal)?;
+        Self::check_ballot_window(&config.config, timestamp)?;
+        ballots::preflight(
+            &self.pool,
+            self.id(),
+            ballot.leaf,
+            config.config.maxBallotsPerLeaf,
+        )
+        .await?;
+        Ok((config, ballot))
+    }
+
+    #[cfg(feature = "insecure-dev")]
+    async fn signed_configuration(&self) -> BoardResult<Configuration> {
+        let mut genesis = entries_through(&self.pool, self.id(), 0, 0, 1).await?;
+        let entry = genesis
+            .pop()
+            .ok_or_else(|| internal("board configuration missing"))?;
+        protocol::board::BoardLogVerifier::new(self.signer.address(), Some(self.address()))
+            .verify_entry(&entry)
+            .map_err(|_| internal("invalid signed ballot configuration"))?;
+        Configuration::abi_decode_validate(&entry.payload).map_err(internal)
+    }
+
+    /// The signed cutoff for the worker [BS-19]. The append checks phase and time again.
+    #[cfg(feature = "insecure-dev")]
+    pub(crate) async fn verification_cutoff(&self) -> BoardResult<Option<u64>> {
+        let config = self.signed_configuration().await?.config;
+        Ok((config.revotePolicy == SINGLE).then(|| verification_deadline(&config)))
+    }
+
+    /// Gets a bounded page of pending indices from the application mirror [SM-36].
+    #[cfg(feature = "insecure-dev")]
+    pub(crate) async fn pending_indices(&self, after: i64, limit: i64) -> BoardResult<Vec<i64>> {
+        sqlx::query_scalar(
+            "SELECT board_index FROM ballot WHERE attempt_id = $1 AND status = 'on_chain'
+             AND board_index > $2 ORDER BY board_index LIMIT $3",
+        )
+        .bind(self.id())
+        .bind(after)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(internal)
+    }
+
+    /// Reads a ballot's committed leaf, reference and bytes from its operator-signed entry.
+    #[cfg(feature = "insecure-dev")]
+    pub(crate) async fn recorded_ballot(&self, index: u64) -> BoardResult<Ballot> {
+        let seq = ballots::entry_seq(&self.pool, self.id(), index).await?;
+        let entry = entries_through(&self.pool, self.id(), seq, seq, 1)
+            .await?
+            .pop()
+            .ok_or_else(|| internal("committed ballot entry missing"))?;
+        let hash = board_entry_hash(
+            seq,
+            entry.prev_hash,
+            entry.kind,
+            &entry.payload,
+            entry.timestamp,
+        );
+        if entry.kind != u8::from(BoardEntryKind::Ballot)
+            || hash != entry.entry_hash
+            || recover(eth_signed_message_hash(hash), &entry.signature)
+                != Some(self.signer.address())
+        {
+            return Err(internal("invalid signed ballot entry"));
+        }
+        let ballot = Ballot::abi_decode_validate(&entry.payload).map_err(internal)?;
+        if ballot.index != index || ballot.boardId != self.address() {
+            return Err(internal("signed ballot index or board does not match"));
+        }
+        Ok(ballot)
+    }
+
+    fn check_ballot_window(config: &ElectionConfig, timestamp: u64) -> BoardResult<()> {
+        if !(config.startTime..config.endTime).contains(&timestamp) {
+            return Err(BoardError::OutsideWindow);
+        }
+        if config.revotePolicy != SINGLE {
+            return Err(BoardError::RevotePolicy);
+        }
+        Ok(())
     }
 
     /// Locks out appends until the custody transaction has validated and stored its secret.
@@ -748,6 +840,12 @@ impl DbBoard {
     }
 }
 
+fn verification_deadline(config: &ElectionConfig) -> u64 {
+    config
+        .endTime
+        .saturating_add(u64::from(config.deadlines.verificationWindowSecs))
+}
+
 /// The event an entry carries.
 fn event(entry: &BoardEntry) -> BoardResult<BoardEvent> {
     let payload = &entry.payload[..];
@@ -966,53 +1064,13 @@ impl BulletinBoard for DbBoard {
                 Box::pin(async move {
                     s.expect(&[Phase::Open])?;
                     let c = s.configuration()?;
-                    let voter = leaf(
-                        submission.role,
-                        submission.kind,
-                        &submission.credential,
-                        submission.weight,
-                    );
-                    if submission.role != Role::Voter
-                        || voter.is_zero()
-                        || c.parties.iter().any(|party| party.leaf == voter)
-                    {
-                        return Err(BoardError::PartyLeaf);
-                    }
-                    // BA-11 keeps ballots inline even for an off-chain election.
-                    let data = crate::registry::freeze::blob(
-                        inline_strategy(c.config.storageStrategy),
-                        &submission.bytes,
-                    );
-                    let mut ballot = Ballot {
-                        leaf: voter,
-                        index: 0,
-                        payloadHash: data.hash,
-                        role: submission.role.into(),
-                        kind: submission.kind.into(),
-                        weight: submission.weight,
-                        boardId: board_id,
-                        credential: submission.credential,
-                        merkleProof: submission.proof,
-                        data,
-                        payload: submission.bytes,
-                    };
-                    if !ballot.has_valid_proof(c.eligibility.root) {
-                        return Err(BoardError::NotEligible);
-                    }
-                    if !ballot.has_valid_signature(&submission.signature) {
-                        return Err(BoardError::InvalidSignature);
-                    }
-                    let config = &c.config;
-                    if !(config.startTime..config.endTime).contains(&timestamp) {
-                        return Err(BoardError::OutsideWindow);
-                    }
-                    if config.revotePolicy != SINGLE {
-                        return Err(BoardError::RevotePolicy);
-                    }
+                    let mut ballot = ballots::authenticate(board_id, c, &submission)?;
+                    Self::check_ballot_window(&c.config, timestamp)?;
 
                     ballots::refresh(conn, attempt).await?;
                     ballot.index =
-                        ballots::admit(conn, attempt, voter, config.maxBallotsPerLeaf).await?;
+                        ballots::admit(conn, attempt, ballot.leaf, c.config.maxBallotsPerLeaf)
+                            .await?;
                     Ok(ballot.abi_encode())
                 })
             },

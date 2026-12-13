@@ -67,6 +67,8 @@ pub enum Error {
     HashMismatch,
     /// The ZK proof does not verify against the CRS, the EK and the rebuilt metadata ([SM-03]).
     ProofRejected,
+    /// Encryption and proof generation failed while building a packed ballot.
+    ProofGeneration,
     /// The EvK has no casting key, so the ballot cannot be expanded in the sanitizing mode
     /// ([BT-09]).
     NoCastingKey,
@@ -85,6 +87,7 @@ impl fmt::Display for Error {
             Self::PayloadHashMismatch => "payload hash mismatch",
             Self::HashMismatch => "TFHE object hash mismatch",
             Self::ProofRejected => "ballot proof rejected",
+            Self::ProofGeneration => "ballot encryption or proof generation failed",
             Self::NoCastingKey => "evaluation key without casting key",
             Self::Serialization => "TFHE serialization failed",
         })
@@ -251,7 +254,7 @@ impl BallotShape {
 
 /// Largest number of blocks of a ballot shape; it bounds the CRS and ballot size limits
 /// ([DF-02]). **Proposed:** the ballot-size limits of BA-09 point 2 and [BS-21] come from
-/// benchmarks (#41); until then this cap admits, e.g., 64 candidates with 16-bit entries.
+/// benchmarks (#66); until then this cap admits, e.g., 64 candidates with 16-bit entries.
 pub const MAX_BALLOT_BLOCKS: usize = 512;
 
 /// `crs_max_bits` for ballots of `shape` (key generation §1): enough plaintext bits for every
@@ -318,8 +321,13 @@ impl ObjectKind {
     }
 }
 
-/// Size limit of a ballot of `blocks` blocks (see [`ObjectKind::size_limit`]).
-fn ballot_size_limit(blocks: usize) -> u64 {
+/// Provisional decoded byte limit for this parameter set and ballot shape, shared by intake
+/// and [`read_ballot`] ([BS-21], [DF-02]). See [`ObjectKind::size_limit`] for measurements.
+pub fn ballot_size_limit(params: TfheParams, shape: &BallotShape) -> Result<u64, Error> {
+    Ok(ballot_limit_for_blocks(shape.blocks(params)?))
+}
+
+fn ballot_limit_for_blocks(blocks: usize) -> u64 {
     (20 << 10) + 32 * blocks as u64
 }
 
@@ -511,7 +519,7 @@ pub fn read_ballot(
     bytes: &[u8],
 ) -> Result<ProvenCompactCiphertextList, Error> {
     let blocks = shape.blocks(params)?;
-    let list: ProvenCompactCiphertextList = read(bytes, ballot_size_limit(blocks))?;
+    let list: ProvenCompactCiphertextList = read(bytes, ballot_limit_for_blocks(blocks))?;
     // Packed lists carry two blocks per LWE ciphertext, in its message and carry bits. A shape
     // the CRS cannot prove in one list is refused, as conformance alone admits several lists.
     let one_list = blocks.div_ceil(2) <= crs.max_num_messages().0;
@@ -981,11 +989,15 @@ mod tests {
     #[test]
     fn read_ek_checks_hash_and_parameters() {
         use alloy_primitives::keccak256;
+        use tfhe::core_crypto::prelude::{DynamicDistribution, LweDimension};
+        use tfhe::integer::public_key::CompactPublicKey as IntegerCompactPublicKey;
+
         let with_hash = |bytes: &[u8]| ElectionContext {
             ek_hash: keccak256(bytes),
             ..context()
         };
-        let ek = safe_serialize(&new_ek(PARAMS.config())).expect("EK");
+        let key = new_ek(PARAMS.config());
+        let ek = safe_serialize(&key).expect("EK");
         assert!(read_ek(&with_hash(&ek), &ek).is_ok());
         let mut flipped = ek.clone();
         flipped[ek.len() / 2] ^= 1;
@@ -994,23 +1006,25 @@ mod tests {
             Some(Error::HashMismatch)
         );
 
-        // The noise bound's log2 is a `u32`, the dimension a `u64`.
-        for (value, width, to) in [(17, 4, 0), (2048, 8, 1024)] {
-            let at = offsets_of(&ek, value, width);
-            assert!(!at.is_empty(), "{value} not found");
-            for i in at {
-                let hostile = patched(&ek, i, to, width);
-                assert!(
-                    read_ek(&with_hash(&hostile), &hostile).is_err(),
-                    "{value} at {i} set to {to} accepted"
-                );
-            }
+        // Change only the stored parameters. The randomized coefficient bytes may contain
+        // the same byte patterns as those fields.
+        let (integer_key, tag) = key.into_raw_parts();
+        let shortint_key = integer_key.into_raw_parts();
+        let mut low_noise = shortint_key.clone();
+        low_noise.parameters.encryption_noise_distribution = DynamicDistribution::new_t_uniform(0);
+        let mut other_dimension = shortint_key;
+        other_dimension.parameters.encryption_lwe_dimension = LweDimension(1024);
+        for key in [low_noise, other_dimension] {
+            let key = CompactPublicKey::from_raw_parts(
+                IntegerCompactPublicKey::from_raw_parts(key),
+                tag.clone(),
+            );
+            let bytes = safe_serialize(&key).expect("EK with changed parameters");
+            assert_eq!(
+                read_ek(&with_hash(&bytes), &bytes).err(),
+                Some(Error::NotConformant)
+            );
         }
-        let noiseless = patched(&ek, offsets_of(&ek, 17, 4)[0], 0, 4);
-        assert_eq!(
-            read_ek(&with_hash(&noiseless), &noiseless).err(),
-            Some(Error::NotConformant)
-        );
 
         let other = safe_serialize(&new_ek(other_config())).expect("EK");
         assert_eq!(
