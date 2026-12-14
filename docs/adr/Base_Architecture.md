@@ -758,7 +758,7 @@ An aborted DKG was first to return the same attempt to Ready. [Review CONS-01](.
 
 ## BA-16: Deadline schedule
 
-- **Status:** Accepted · Refined by [ADR-0067](0067-bulletin-board-and-life-cycle.md)
+- **Status:** Accepted · Refined by [ADR-0067](0067-bulletin-board-and-life-cycle.md) · Amended by [ADR-0075](0075-fix-finishing-wire-formats-and-empty-tally.md)
 - **Date:** 2026-10-12
 - **Deciders:** Rayshomar-Core maintainers
 - **Former ADRs:** 0053, 0040 (the Stopped deadline)
@@ -1054,7 +1054,7 @@ Round 0 then approved only the party list, the verifier set, *q* and `min_counte
 
 ## BA-22: Tally attestations
 
-- **Status:** Accepted · Refined by [ADR-0066](0066-cryptographic-building-blocks.md), [ADR-0067](0067-bulletin-board-and-life-cycle.md), [ADR-0068](0068-v1-scope-archive-and-retention.md), [ADR-0071](0071-canonical-tally-computation.md)
+- **Status:** Accepted · Refined by [ADR-0066](0066-cryptographic-building-blocks.md), [ADR-0067](0067-bulletin-board-and-life-cycle.md), [ADR-0068](0068-v1-scope-archive-and-retention.md), [ADR-0071](0071-canonical-tally-computation.md) · Refined by [ADR-0075](0075-fix-finishing-wire-formats-and-empty-tally.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Former ADRs:** 0018, 0033, 0034 (*q* ≥ 2)
@@ -1102,7 +1102,7 @@ Options considered: re-verification with a minimum counted set; re-verification 
 
 ## BA-23: Partial decryption and attested results
 
-- **Status:** Accepted · Refined by [ADR-0067](0067-bulletin-board-and-life-cycle.md)
+- **Status:** Accepted · Refined by [ADR-0067](0067-bulletin-board-and-life-cycle.md) · Refined by [ADR-0075](0075-fix-finishing-wire-formats-and-empty-tally.md)
 - **Date:** 2026-10-11
 - **Deciders:** Rayshomar-Core maintainers
 - **Former ADRs:** 0037

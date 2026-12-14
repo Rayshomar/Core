@@ -111,6 +111,8 @@ Every type accepts a `report_invalid` parameter (configured per election, [BA-04
 - **[BT-15]** Core-API, verifiers and `rayshomar-cli verify` MUST compute the cipher tally in the canonical computation of [ADR-0071](../adr/0071-canonical-tally-computation.md).
 - **[BT-16]** Before posting or attesting a tally, Core-API and verifiers MUST recompute a built-in reference vector of that computation and MUST NOT post or attest if its digests differ.
 
+The Finishing producer and verifiers handle an empty counted list with the canonical zero tally of [ADR-0075](../adr/0075-fix-finishing-wire-formats-and-empty-tally.md) ([TD-16]). The reference digests for nonempty input retain the computation above.
+
 ### 1.6 Tally platforms
 
 The canonical computation is expected to give the same bytes **only on the platforms listed here** ([ADR-0071](../adr/0071-canonical-tally-computation.md) point 6). On any other CPU, OS or backend it still runs, but nothing says its bytes match; the self-test of [BT-16] decides.

@@ -131,7 +131,7 @@ The stable identity and configuration of an election across attempts.
 | `max_ballots_per_leaf` | smallint | no | Ballot cap per credential, rejected ones included; `CHECK (max_ballots_per_leaf >= 1)` ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)) |
 | `dkg_round_secs` | integer | no | Length of each DKG round ([BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule)) |
 | `verification_window_secs` | integer | no | Time after the end in which every ballot must get a final status ([BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule)) |
-| `attestation_window_secs` | integer | no | Time after `postTally` for *q* tally attestations ([BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule)) |
+| `attestation_window_secs` | integer | no | Time after `postTally` for *q* tally attestations. A posted count below `min_counted` also fails after this window ([BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule), [ADR-0075](../docs/adr/0075-fix-finishing-wire-formats-and-empty-tally.md)) |
 | `decryption_window_secs` | integer | no | Time after the decryption window opens for *t* partials ([BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule)) |
 | `result_window_secs` | integer | no | Time after the decryption window ends for *q* result attestations ([BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule)) |
 | `registration_mode` | registration_mode | no | Default `interface_or_token` ([BA-18](../docs/adr/Base_Architecture.md#ba-18-registration-and-eligibility)) |
