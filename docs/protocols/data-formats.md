@@ -35,7 +35,7 @@ Requirements:
 
 ### 2.1 Finishing payloads
 
-> **Status:** 📐 Designed in [ADR-0075](../adr/0075-fix-finishing-wire-formats-and-empty-tally.md). The outer board entries and their hash checks already exist in no-chain mode (§6). The shared inner codecs and Finishing producer are tracked in #42.
+> **Status:** ✅ Shared v1 readers, writers and commitments are implemented in [`protocol::finishing`](../../protocol/src/finishing.rs) and covered by the [payload conformance tests](../../protocol/tests/finishing_payloads.rs). The outer board entries and their hash checks are described in §6. Core's Finishing producer and the CLI integrations are tracked in #42, #44 and #45.
 
 Each payload is the Solidity ABI encoding of the listed arguments as top-level fields. The first field is a literal `string` tag.
 

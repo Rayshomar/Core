@@ -63,7 +63,6 @@ fn padded(bytes: &[u8]) -> Vec<u8> {
 /// [DF-25] Foundry `cast abi-encode 'f(string,bytes[])'` and `cast keccak` fix the
 /// top-level wire bytes with two distinguishable opaque entries.
 #[test]
-#[ignore = "pending #42"]
 fn tally_bytes_and_commitment() {
     let entries = [
         Bytes::from_static(&[0xaa, 0xbb]),
@@ -93,7 +92,6 @@ fn tally_bytes_and_commitment() {
 
 /// [DF-25] A reader checks the outer commitment, ABI, shape and each TFHE entry.
 #[test]
-#[ignore = "pending #42"]
 fn tally_reader_requires_canonical_bounded_conformant_entries() {
     use tfhe::shortint::parameters::v1_8::V1_8_PARAM_MESSAGE_1_CARRY_1_KS_PBS_TUNIFORM_2M128;
 
@@ -176,7 +174,6 @@ fn tally_reader_requires_canonical_bounded_conformant_entries() {
 /// [DF-26] Foundry `cast abi-encode 'f(string,bytes,bytes)'` and `cast keccak` fix
 /// the raw share and proof in top-level fields, without the session or party.
 #[test]
-#[ignore = "pending #42"]
 fn partial_bytes_and_commitment() {
     let share = [0x11; 32];
     let mut proof = [0x22; 65];
@@ -212,7 +209,6 @@ fn partial_bytes_and_commitment() {
 
 /// [DF-26] An otherwise correctly committed payload cannot change the layout or backend bounds.
 #[test]
-#[ignore = "pending #42"]
 fn partial_reader_requires_canonical_bounded_committed_fields() {
     let share = Bytes::from(vec![0x11; 32]);
     let proof = Bytes::from(vec![0x22; 64]);
@@ -261,7 +257,6 @@ fn partial_reader_requires_canonical_bounded_committed_fields() {
 /// [DF-27] Foundry `cast abi-encode 'f(string,uint64[],bool,uint64)'` and `cast keccak`
 /// fix candidate order and distinguish absent blanks from a present zero count.
 #[test]
-#[ignore = "pending #42"]
 fn result_bytes_and_commitment() {
     let with_blanks = hex!(
         "0000000000000000000000000000000000000000000000000000000000000080
@@ -314,7 +309,6 @@ fn result_bytes_and_commitment() {
 
 /// [DF-27] Readers reject noncanonical words, inconsistent counts and an unfrozen blank flag.
 #[test]
-#[ignore = "pending #42"]
 fn result_reader_requires_canonical_consistent_fields() {
     let counts = vec![2u64, 0, 1];
     let canonical = (RESULT_TAG, counts.as_slice(), true, 2u64).abi_encode_params();
@@ -378,7 +372,6 @@ fn result_reader_requires_canonical_consistent_fields() {
 /// [DF-25] [DF-26] [DF-27] Outer log readers preserve legacy references and bytes.
 /// A matching outer commitment does not make an older inner payload v1.
 #[test]
-#[ignore = "pending #42"]
 fn historical_board_entries_remain_inspectable() {
     alloy_sol_types::sol! {
         struct LegacyTally {
