@@ -10,6 +10,14 @@ use crate::ballot::SingleChoice;
 use crate::ballot::single_choice::SingleChoiceResult;
 use crate::encoding::BlobRef;
 use crate::fhe::{self, ElectionContext, MAX_BALLOT_BLOCKS, ObjectKind, read_tally_entry};
+#[cfg(feature = "server")]
+use crate::{
+    ballot::{
+        self, Params,
+        tally::{CountedBallot, tally_v1, zero_entry},
+    },
+    fhe::ElectionKeys,
+};
 
 const TALLY_TAG: &str = "rayshomar/tally/v1";
 const PARTIAL_TAG: &str = "rayshomar/partial/v1";
@@ -80,17 +88,82 @@ impl std::error::Error for Error {
     }
 }
 
-/// Recomputes the built-in reference vector and checks its digests ([BT-16]).
 #[cfg(feature = "server")]
-pub fn check_tally_reference() -> bool {
-    todo!("pending #42")
-}
+pub use crate::fhe::reference::check_tally_reference;
 
 /// Encodes safely serialized tally entries in the supplied order ([DF-25]).
 ///
 /// The returned hash is both the tally BlobRef hash and the tally attestation target.
 pub fn encode_tally(entries: &[Bytes]) -> (Bytes, B256) {
     committed((TALLY_TAG, entries).abi_encode_params())
+}
+
+// Ballot types §1.2 defines the same widths for readers and producers.
+macro_rules! at_tally_width {
+    ($width:expr, $id:ident => $operation:expr, $invalid:expr) => {
+        at_tally_width!(
+            $width, $id => $operation, $invalid;
+            2 => FheUint2Id, 4 => FheUint4Id, 6 => FheUint6Id, 8 => FheUint8Id,
+            10 => FheUint10Id, 12 => FheUint12Id, 14 => FheUint14Id, 16 => FheUint16Id,
+            24 => FheUint24Id, 32 => FheUint32Id, 40 => FheUint40Id, 48 => FheUint48Id,
+            56 => FheUint56Id, 64 => FheUint64Id,
+        )
+    };
+    ($width:expr, $id:ident => $operation:expr, $invalid:expr; $($bits:literal => $ty:ident),+ $(,)?) => {
+        match $width {
+            $($bits => { type $id = tfhe::$ty; $operation },)+
+            _ => $invalid,
+        }
+    };
+}
+
+/// Computes and encodes a nonempty tally using the frozen width and ordered ballots
+/// [BT-06] [BT-15] [DF-25].
+#[cfg(feature = "server")]
+pub fn compute_tally(
+    context: &ElectionContext,
+    params: &Params,
+    ballots: &[CountedBallot<'_>],
+    keys: &ElectionKeys<'_>,
+) -> Result<(Bytes, B256), ballot::Error> {
+    fn entries<Id: tfhe::FheUintId>(
+        context: &ElectionContext,
+        params: &Params,
+        ballots: &[CountedBallot<'_>],
+        keys: &ElectionKeys<'_>,
+    ) -> Result<(Bytes, B256), ballot::Error>
+    where
+        tfhe::FheUint<Id>: fhe::TfheObject,
+    {
+        let entries = tally_v1::<Id>(context, params, ballots, keys)?
+            .iter()
+            .map(|entry| fhe::safe_serialize(entry).map(Bytes::from))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(ballot::Error::Fhe)?;
+        Ok(encode_tally(&entries))
+    }
+
+    at_tally_width!(
+        context.tally_width,
+        Id => entries::<Id>(context, params, ballots, keys),
+        Err(ballot::Error::TallyWidth)
+    )
+}
+
+/// Encodes one serialized trivial zero for each entry of the frozen shape [TD-16] [DF-25].
+/// Call only after the same publication checks as for a nonempty tally.
+#[cfg(feature = "server")]
+pub fn zero_tally(
+    context: &ElectionContext,
+    entries: usize,
+    evk: &tfhe::ServerKey,
+) -> Result<(Bytes, B256), ballot::Error> {
+    let zero = at_tally_width!(
+        context.tally_width,
+        Id => zero_entry::<Id>(evk),
+        Err(ballot::Error::TallyWidth)
+    )?;
+    Ok(encode_tally(&vec![zero.into(); entries]))
 }
 
 /// Reads committed tally entries in their original order ([DF-25]).
@@ -157,20 +230,10 @@ pub fn decode_tally(
 }
 
 fn check_tally_entry(context: &ElectionContext, bytes: &[u8]) -> Result<(), fhe::Error> {
-    // Supported tally widths are the same as in ballot types §1.2.
-    macro_rules! read_widths {
-        ($($width:literal => $id:ident),+ $(,)?) => {
-            match context.tally_width {
-                $($width => read_tally_entry::<tfhe::$id>(context, bytes).map(drop),)+
-                _ => Err(fhe::Error::NotConformant),
-            }
-        };
-    }
-    read_widths!(
-        2 => FheUint2Id, 4 => FheUint4Id, 6 => FheUint6Id, 8 => FheUint8Id,
-        10 => FheUint10Id, 12 => FheUint12Id, 14 => FheUint14Id, 16 => FheUint16Id,
-        24 => FheUint24Id, 32 => FheUint32Id, 40 => FheUint40Id, 48 => FheUint48Id,
-        56 => FheUint56Id, 64 => FheUint64Id,
+    at_tally_width!(
+        context.tally_width,
+        Id => read_tally_entry::<Id>(context, bytes).map(drop),
+        Err(fhe::Error::NotConformant)
     )
 }
 

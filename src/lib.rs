@@ -28,7 +28,7 @@ use http::AppState;
 use secrets::{SecretConfig, Secrets};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
-use workers::scheduler::{NoTally, Scheduler, system_clock};
+use workers::scheduler::{NoTally, Scheduler, TallyHook, system_clock};
 
 /// Loads the configured secrets (failing on an invalid one), connects to the database, applies
 /// the migrations if `RUN_MIGRATIONS` asks for it, and starts the background workers with the
@@ -102,18 +102,29 @@ pub async fn run(
         let reconciled = lifecycle.reconcile_at_startup().await?;
         tracing::info!(reconciled, "attempts reconciled with their boards");
         let every = Duration::from_secs(config.scheduler_tick_secs);
+        let tally: Arc<dyn TallyHook> = Arc::new(NoTally);
         #[cfg(feature = "insecure-dev")]
-        if let Some(coordinator) = coordinator {
-            let verifier =
-                workers::verifier::Verifier::new(db.clone(), lifecycle.clone(), coordinator);
+        let tally = if let Some(coordinator) = coordinator {
+            let verifier = workers::verifier::Verifier::new(
+                db.clone(),
+                lifecycle.clone(),
+                coordinator.clone(),
+            );
             let recovery = workers::verifier::RECOVERY_INTERVAL;
             workers.push(tokio::spawn(verifier.run(recovery, stopped.clone())));
             tracing::info!(
                 recovery_secs = recovery.as_secs(),
                 "ballot verifier started"
             );
-        }
-        let worker = Scheduler::new(db.clone(), lifecycle, clock, Arc::new(NoTally));
+            Arc::new(workers::finishing::Finishing::new(
+                db.clone(),
+                lifecycle.clone(),
+                coordinator,
+            )) as Arc<dyn TallyHook>
+        } else {
+            tally
+        };
+        let worker = Scheduler::new(db.clone(), lifecycle, clock, tally);
         workers.push(tokio::spawn(worker.run(every, stopped)));
         tracing::info!(tick_secs = config.scheduler_tick_secs, "scheduler started");
     } else {

@@ -159,13 +159,21 @@ fn frozen_ballot_shape(
     config: &ElectionConfig,
     ballot: serde_json::Value,
 ) -> Result<BallotShape, ApiError> {
-    let ballot: SingleChoice = serde_json::from_value(ballot).map_err(ApiError::internal)?;
-    let shape = ballot.shape();
-    let ballot = BallotParams::SingleChoice(ballot);
+    let BallotParams::SingleChoice(params) = frozen_ballot_params(config, ballot)?;
+    Ok(params.shape())
+}
+
+fn frozen_ballot_params(
+    config: &ElectionConfig,
+    ballot: serde_json::Value,
+) -> Result<BallotParams, ApiError> {
+    let ballot = BallotParams::SingleChoice(
+        serde_json::from_value::<SingleChoice>(ballot).map_err(ApiError::internal)?,
+    );
     if config.ballotTypeId != ballot.id() || !config.ballotParams.matches(&ballot.param_bytes()) {
         return Err(artifacts::invalid(
             "frozen ballot parameters do not match the signed configuration",
         ));
     }
-    Ok(shape)
+    Ok(ballot)
 }

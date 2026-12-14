@@ -20,6 +20,7 @@ getrandom = { version = "0.4.1", features = ["wasm_js"] }
 k256 = { version = "0.13.4", default-features = false, features = ["ecdsa"] }
 p256 = { version = "0.13.2", default-features = false, features = ["ecdsa"] }
 serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", optional = true }
 sha2 = "0.10.9"
 utoipa = { version = "6.0.0", optional = true }
 zeroize = "1.8.2"
@@ -39,7 +40,7 @@ client = ["dep:tfhe"]
 # Ballot proof verification and expansion with the casting key, and the canonical tally `tally/v1`
 # (native only). The tally needs the FFT plan pinned to Dif4 (ADR-0071 point 3), so every build
 # that contains it has the feature.
-server = ["client", "dep:rayon", "dep:pulp", "tfhe/experimental-force_fft_algo_dif4"]
+server = ["client", "dep:rayon", "dep:pulp", "dep:serde_json", "tfhe/experimental-force_fft_algo_dif4"]
 # Local keys, CRS and ballots for tests; never in release builds.
 test-keys = ["client"]
 # Reading the authenticated client key recovered by the native development backend.

@@ -4,6 +4,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use alloy_primitives::B256;
+use protocol::ballot::Params;
 use protocol::board::{Ballot, BallotSubmission};
 use protocol::encoding::ElectionConfig;
 use protocol::fhe::{self, BallotShape, ElectionKeys, TfheParams};
@@ -14,7 +15,10 @@ use tfhe::zk::CompactPkeCrs;
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
-use super::{Coordinator, TFHE_VERSION, artifacts::invalid, frozen_ballot_shape};
+use super::{
+    Coordinator, TFHE_VERSION, artifacts::invalid, frozen_ballot_params,
+    outputs::EvaluationMaterial,
+};
 use crate::bulletin::{BulletinBoard, DbBoard, Receipt};
 use crate::error::ApiError;
 
@@ -24,10 +28,10 @@ static VERIFY_SLOTS: Semaphore = Semaphore::const_new(1);
 
 pub(crate) type BallotProbe = Arc<dyn Fn(B256) + Send + Sync>;
 
-pub(super) struct BallotKeys {
+pub(crate) struct BallotKeys {
     pub(super) shape: BallotShape,
-    pub(super) ek: CompactPublicKey,
-    pub(super) crs: CompactPkeCrs,
+    pub(crate) ek: CompactPublicKey,
+    pub(crate) crs: CompactPkeCrs,
 }
 
 #[derive(sqlx::FromRow)]
@@ -46,14 +50,41 @@ pub(crate) enum VerifyError {
 
 impl FrozenBallot {
     pub(super) fn shape(self, config: &ElectionConfig) -> Result<BallotShape, ApiError> {
+        let Params::SingleChoice(params) = self.params(config)?;
+        Ok(params.shape())
+    }
+
+    fn params(self, config: &ElectionConfig) -> Result<Params, ApiError> {
         if config.tfheVersion != TFHE_VERSION || config.zkComputeLoad != 2 {
             return Err(invalid("unsupported signed ballot proof parameters"));
         }
-        frozen_ballot_shape(config, self.params)
+        frozen_ballot_params(config, self.params)
     }
 }
 
 impl Coordinator {
+    /// Loads the signed configuration and EvK, plus the checked ballot keys for a nonempty tally.
+    pub(crate) async fn tally_material(
+        &self,
+        attempt: AttemptId,
+        nonempty: bool,
+    ) -> Result<(Arc<EvaluationMaterial>, Params, bool), ApiError> {
+        let material = self.evaluation_material(attempt).await?;
+        let config = &material.configuration.config;
+        let params = self.frozen_ballot(attempt).await?.params(config)?;
+        let report_invalid = config.reportInvalid;
+        if nonempty {
+            if report_invalid {
+                return Err(invalid("invalid-count tallies are unsupported"));
+            }
+            material
+                .ballot_keys
+                .get_or_try_init(|| self.read_ballot_keys(attempt, &material))
+                .await?;
+        }
+        Ok((material, params, report_invalid))
+    }
+
     /// Supplies a controlled proof probe for the intake conformance cases.
     #[doc(hidden)]
     pub fn set_ballot_intake_probe(&self, probe: impl Fn(B256) + Send + Sync + 'static) {

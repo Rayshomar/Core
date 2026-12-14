@@ -56,7 +56,6 @@ fn keys_for_tally() -> ElectionKeys<'static> {
 /// but arithmetically invalid ballots are counted and sanitized, rejected ballots are excluded,
 /// and board index order determines the canonical input.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #42"]
 async fn tally_sanitizes_verified_ballots_and_commits_the_ordered_counted_list(db: PgPool) {
     let e = ElectionFixture::open(&db, 1).await;
     let c = &e.ceremony;
@@ -130,7 +129,6 @@ async fn tally_sanitizes_verified_ballots_and_commits_the_ordered_counted_list(d
 /// [TD-16] [DF-25] Empty input still gets a normal signed tally: an empty list and
 /// width-specific serialized trivial zeros for every candidate.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #42"]
 async fn empty_count_publishes_the_configured_zero_tally(db: PgPool) {
     let e = ElectionFixture::open(&db, 1).await;
     close(&e).await;
@@ -166,7 +164,6 @@ fn assert_tally(published: &CipherTally, indices: &[u64], entries: &[Bytes]) {
 /// [BT-16] The actual built-in self-test reproduces the pinned computation digests,
 /// independently of Core's listed-platform restriction.
 #[test]
-#[ignore = "pending #42"]
 fn built_in_reference_passes() {
     assert!(check_tally_reference());
 }
@@ -174,7 +171,6 @@ fn built_in_reference_passes() {
 /// [BT-16] [BT-17] Mismatched reference digests block publication for both input
 /// shapes. An unlisted Core platform stays blocked even with matching digests.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #42"]
 async fn mismatched_reference_or_unlisted_platform_keeps_the_tally_off_board(db: PgPool) {
     static CHECKS: AtomicUsize = AtomicUsize::new(0);
     for nonempty in [false, true] {

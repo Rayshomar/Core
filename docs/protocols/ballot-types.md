@@ -1,6 +1,6 @@
 # Ballot Types
 
-> **Status:** 🚧 Partly implemented: the framework and `single_choice/v1` are in [`protocol::ballot`](../../protocol/src/ballot.rs) (rustdoc: `cargo doc -p protocol --features server`): parameter bytes and `params_hash` ([BT-14]), `encode`, `validate`, `value_max`, the shape, the minimum `W` ([BT-10], [BT-11]), `Valid`, sanitization, widening, the canonical tally `tally/v1` with its reference digests ([BT-06], [BT-15], §1.5) and `decode`. Remaining: the other types, weighting and `report_invalid` (§1.3, §1.4, §2, #58), the self-test [BT-16] (#42, #45), and their use in Core-API and the clients · **Scope:** encoding, validity and tally of ballots; shared by WASM modules, Core-API and the CLI · **Last updated:** 2026-10-23
+> **Status:** 🚧 Partly implemented: the framework and `single_choice/v1` are in [`protocol::ballot`](../../protocol/src/ballot.rs) (rustdoc: `cargo doc -p protocol --features server`): parameter bytes and `params_hash` ([BT-14]), `encode`, `validate`, `value_max`, the shape, the minimum `W` ([BT-10], [BT-11]), `Valid`, sanitization, widening, the canonical tally `tally/v1` with its reference digests ([BT-06], [BT-15], §1.5) and `decode`. Core-API publishes the canonical no-chain tally for `single` with the platform and reference checks ([BT-15]–[BT-17]). Other types, weighting and nonempty `report_invalid` tallies are tracked in #58. CLI integration is tracked in #45 · **Scope:** encoding, validity and tally of ballots; shared by WASM modules, Core-API and the CLI · **Last updated:** 2026-12-14
 >
 > Decisions: [BA-04](../adr/Base_Architecture.md#ba-04-homomorphic-sanitization) (sanitization, invalid count), [BA-05](../adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width) (registry, v1 scope, tally width checks), [BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets) (size limits), [BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations) (public weights), [ADR-0065](../adr/0065-canonical-encodings.md) (parameter encoding), [ADR-0071](../adr/0071-canonical-tally-computation.md) (canonical computation, platforms). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `BT-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
@@ -45,7 +45,7 @@ Requirements:
 - **Integer entries are block-aligned.** TFHE-rs encrypts an integer as blocks of `message_modulus` values each, for example 2 bits per block with `MESSAGE_2_CARRY_2` parameters. Expanding a proven list forces each boolean block to 0 or 1 and each integer block to be carry-free, so a block holds a value in `[0, message_modulus)`. An integer entry of *b* blocks can therefore hold any value up to `message_modulus^b − 1`, not just up to the type's declared maximum ([review CONS-04](../reviews/2026-10-11-security-ux-review.md#cons-04-integer-entry-ranges-are-block-aligned)). Hence:
   - entry widths are whole blocks: `FheUint<ℓ>` below means the smallest block-aligned width with at least *ℓ* bits;
   - **[BT-08]** `Valid` MUST always check the declared upper bound of every integer entry, so a malicious client cannot give a higher value;
-  - **[BT-09]** Core-API and verifiers MUST expand ballots in the sanitizing mode, with the casting key from the EvK. The mode without casting skips the block checks. 🚧 No-chain intake and the background verifier use [`protocol::fhe::verify_ballot`](../../protocol/src/fhe.rs), which expands only with the EvK's casting key. The canonical tally uses the same expansion code. Core-API tally and CLI integration follow in #42 and #45.
+  - **[BT-09]** Core-API and verifiers MUST expand ballots in the sanitizing mode, with the casting key from the EvK. The mode without casting skips the block checks. 🚧 No-chain intake and the background verifier use [`protocol::fhe::verify_ballot`](../../protocol/src/fhe.rs), which expands only with the EvK's casting key. The canonical tally uses the same expansion code. Core-API uses it for the no-chain tally. CLI integration follows in #45.
 
   These rules also make `value_max` a true bound for the tally-width check (§1.2).
 
@@ -95,7 +95,7 @@ Every type accepts a `report_invalid` parameter (configured per election, [BA-04
 
 ### 1.5 Canonical computation
 
-> **Status:** 🚧 `tally/v1` is implemented for `single_choice/v1` without weighting and `report_invalid` ([BT-15]): [`protocol::ballot::tally::tally_v1`](../../protocol/src/ballot/tally.rs), whose rustdoc states the operation sequence. Its reference digests are [`test-vectors/tally-v1.json`](../../test-vectors/tally-v1.json), recomputed on x86-64-v2-AES by the CI job `tally-platform` ([CONTRIBUTING.md](../../CONTRIBUTING.md#ci)). Remaining: the weighted case and the invalid-count entry (#58), the self-test [BT-16] (#42, #45).
+> **Status:** 🚧 Core-API uses [`tally_v1`](../../protocol/src/ballot/tally.rs) for unweighted `single_choice/v1` under `single` ([BT-06], [BT-15]). The shared [reference check](../../protocol/src/fhe/reference.rs) recomputes the small `c3_blank_w8` case from [`tally-v1.json`](../../test-vectors/tally-v1.json) before the process first publishes ([BT-16]). CI recomputes the full file on x86-64-v2-AES in `tally-platform` ([CONTRIBUTING.md](../../CONTRIBUTING.md#ci)). Weighted and nonempty invalid-count tallies follow in #58 and verifier commands in #45.
 
 [ADR-0071](../adr/0071-canonical-tally-computation.md): every party computes expansion, `Valid`, sanitization, the invalid-count entry, widening, weighting and the sum in one canonical computation, `tally/v1`, so that tally hashes match ([BT-06]):
 
@@ -111,11 +111,13 @@ Every type accepts a `report_invalid` parameter (configured per election, [BA-04
 - **[BT-15]** Core-API, verifiers and `rayshomar-cli verify` MUST compute the cipher tally in the canonical computation of [ADR-0071](../adr/0071-canonical-tally-computation.md).
 - **[BT-16]** Before posting or attesting a tally, Core-API and verifiers MUST recompute a built-in reference vector of that computation and MUST NOT post or attest if its digests differ.
 
-The Finishing producer and verifiers handle an empty counted list with the canonical zero tally of [ADR-0075](../adr/0075-fix-finishing-wire-formats-and-empty-tally.md) ([TD-16]). The reference digests for nonempty input retain the computation above.
+The no-chain Finishing producer handles an empty counted list with the canonical zero tally of [ADR-0075](../adr/0075-fix-finishing-wire-formats-and-empty-tally.md) ([TD-16]). The reference digests for nonempty input retain the computation above.
 
 ### 1.6 Tally platforms
 
-The canonical computation is expected to give the same bytes **only on the platforms listed here** ([ADR-0071](../adr/0071-canonical-tally-computation.md) point 6). On any other CPU, OS or backend it still runs, but nothing says its bytes match; the self-test of [BT-16] decides.
+> **Status:** 🚧 Core-API enforces the listed Linux x86-64-v2-AES flags before publishing a no-chain tally ([BT-17]). A refusal records the CPU model, whether it is listed and the running build. Verifier integration is tracked in #45.
+
+The listed platforms are expected to reproduce the canonical bytes ([ADR-0071](../adr/0071-canonical-tally-computation.md) point 6). Verifiers on other platforms rely on the self-test of [BT-16].
 
 | Platform | Kernels | Checked on |
 |---|---|---|

@@ -39,6 +39,12 @@ use tfhe::{ConfigBuilder, FheTypes};
 
 use crate::encoding::{Address, B256, U256};
 
+#[cfg(all(feature = "server", not(feature = "test-keys")))]
+mod fixtures;
+#[cfg(all(feature = "server", feature = "test-keys"))]
+use self::test_keys::fixtures;
+#[cfg(feature = "server")]
+pub(crate) mod reference;
 #[cfg(feature = "test-keys")]
 pub mod test_keys;
 

@@ -52,6 +52,7 @@ futures-util = { version = "0.3.32", default-features = false, features = ["allo
 k256 = { version = "0.13.4", default-features = false, features = ["ecdsa"] }
 # Shared board payloads, signature checks, and ballot request schema.
 protocol = { path = "protocol", default-features = false, features = ["client", "openapi"] }
+rayon = { version = "1.12.0", optional = true }
 serde ={ version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.10.9"
@@ -77,7 +78,7 @@ zeroize = "1.8.2"
 [features]
 # The native development key backend also enables q = 1 ([TD-02], BA-06).
 # Its optimized ballot conformance suite uses the native protocol verifier.
-insecure-dev = ["dkg/insecure-dev", "protocol/server", "tokio/io-util", "tokio/process"]
+insecure-dev = ["dkg/insecure-dev", "protocol/server", "dep:rayon", "tokio/io-util", "tokio/process"]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 dkg = { path = "wasm/dkg" }

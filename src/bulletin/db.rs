@@ -593,6 +593,27 @@ impl DbBoard {
         Ok(ballot)
     }
 
+    /// Reads the finalized list under the same board guards as `post_tally` [BT-15].
+    /// Releases the append lock before the worker reads ciphertexts or computes the tally.
+    #[cfg(feature = "insecure-dev")]
+    pub(crate) async fn tally_indices(&self) -> BoardResult<Option<Vec<u64>>> {
+        let attempt = self.id();
+        let mut tx = self.pool.begin().await.map_err(internal)?;
+        Self::lock_appends(&mut tx, attempt).await?;
+        let state = State::read(&mut tx, attempt).await?;
+        if state.phase != Phase::Closed || state.configuration()?.config.revotePolicy != SINGLE {
+            return Ok(None);
+        }
+        ballots::refresh(&mut tx, attempt).await?;
+        let indices = if ballots::has_pending(&mut tx, attempt).await? {
+            None
+        } else {
+            Some(ballots::counted_indices(&mut tx, attempt).await?)
+        };
+        tx.commit().await.map_err(internal)?;
+        Ok(indices)
+    }
+
     fn check_ballot_window(config: &ElectionConfig, timestamp: u64) -> BoardResult<()> {
         if !(config.startTime..config.endTime).contains(&timestamp) {
             return Err(BoardError::OutsideWindow);

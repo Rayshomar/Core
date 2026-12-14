@@ -19,7 +19,8 @@
 //! - **End time:** an attempt in `in_progress` after `end_at` is closed (board `close`).
 //! - **Stopped:** a ballot is pending while its status is `on_chain` (on the board, no final
 //!   status yet, `db/Design.md` §4.8). With none, the attempt moves to `finishing` and the
-//!   [`TallyHook`] runs; with one still pending after `end_at` + `verification_window_secs`, it
+//!   [`TallyHook`] runs on its own pass for no-chain boards; with one still pending after
+//!   `end_at` + `verification_window_secs`, it
 //!   fails with `verification_timeout` ([BS-19], [BS-24], ADR-0067).
 //! - **Finishing** uses the signed log's accepted entries in append order for `DbBoard`. Other
 //!   boards use the mirrored tally, attestation and partial-decryption timestamps:
@@ -58,13 +59,14 @@ use crate::elections::transitions::{Actor, Edge, Lifecycle};
 use crate::error::ApiError;
 use crate::secrets::BoxFuture;
 
-/// What runs once an attempt has entered `finishing`: the tally (#42).
+/// Advances a Finishing attempt. Implementations for no-chain boards can be called on retry
+/// and after restart.
 pub trait TallyHook: Send + Sync + fmt::Debug {
-    /// The attempt has just entered `finishing`.
+    /// The attempt is in `finishing`.
     fn finishing(&self, attempt: AttemptId) -> BoxFuture<'_, ()>;
 }
 
-/// The [`TallyHook`] until #42: does nothing.
+/// The hook when no tally backend is installed.
 #[derive(Debug)]
 pub struct NoTally;
 
@@ -104,9 +106,17 @@ struct Due {
 // Leave capacity for normal lifecycle work and board admissions while ceremonies wait for I/O.
 const STARTING_CONCURRENCY: usize = 2;
 
+#[derive(Clone, Copy, Debug)]
+enum Pass {
+    Deadlines,
+    Starting,
+    DkgDeadlines,
+    Tally,
+}
+
 impl Scheduler {
     /// The scheduler over `db`, running transitions on `lifecycle`, with time from `clock` and
-    /// `tally` called on entering `finishing`.
+    /// `tally` called for Finishing attempts.
     pub fn new(db: PgPool, lifecycle: Lifecycle, clock: Clock, tally: Arc<dyn TallyHook>) -> Self {
         Self {
             db,
@@ -121,14 +131,15 @@ impl Scheduler {
     /// progress finishes first.
     pub async fn run(self, every: Duration, shutdown: watch::Receiver<bool>) {
         tokio::join!(
-            self.run_pass(every, shutdown.clone(), false),
-            self.run_pass(every, shutdown.clone(), true),
-            self.run_dkg_deadlines(every, shutdown),
+            self.run_pass(every, shutdown.clone(), Pass::Deadlines),
+            self.run_pass(every, shutdown.clone(), Pass::Starting),
+            self.run_pass(every, shutdown.clone(), Pass::DkgDeadlines),
+            self.run_pass(every, shutdown, Pass::Tally),
         );
         tracing::info!("scheduler stopped");
     }
 
-    async fn run_pass(&self, every: Duration, mut shutdown: watch::Receiver<bool>, starting: bool) {
+    async fn run_pass(&self, every: Duration, mut shutdown: watch::Receiver<bool>, pass: Pass) {
         let mut interval = tokio::time::interval(every);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
@@ -141,25 +152,14 @@ impl Scheduler {
                     continue;
                 }
             }
-            if let Err(e) = self.tick_pass(starting).await {
-                tracing::warn!(error = %e, "scheduler tick failed");
-            }
-        }
-    }
-
-    async fn run_dkg_deadlines(&self, every: Duration, mut shutdown: watch::Receiver<bool>) {
-        let mut interval = tokio::time::interval(every);
-        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
-            tokio::select! {
-                _ = interval.tick() => {}
-                changed = shutdown.changed() => {
-                    if changed.is_err() || *shutdown.borrow() { break; }
-                    continue;
-                }
-            }
-            if let Err(error) = self.tick_dkg_deadlines().await {
-                tracing::warn!(%error, "scheduler DKG deadline check failed");
+            let result = match pass {
+                Pass::Deadlines => self.tick_pass(false).await.map(drop),
+                Pass::Starting => self.tick_pass(true).await.map(drop),
+                Pass::DkgDeadlines => self.tick_dkg_deadlines().await.map(drop),
+                Pass::Tally => self.tick_tallies().await,
+            };
+            if let Err(error) = result {
+                tracing::warn!(?pass, %error, "scheduler tick failed");
             }
         }
     }
@@ -172,7 +172,29 @@ impl Scheduler {
             self.tick_pass(true),
             self.tick_dkg_deadlines()
         );
+        self.tick_tallies().await?;
         Ok(deadlines? + starting? + dkg?)
+    }
+
+    async fn tick_tallies(&self) -> Result<(), ApiError> {
+        let attempts: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT a.id FROM election e JOIN election_attempt a ON a.id = e.current_attempt_id
+             WHERE a.state = 'finishing' AND e.target = 'none'
+               AND EXISTS (SELECT 1 FROM board_entry b WHERE b.attempt_id = a.id
+                           AND b.seq = 0 AND b.kind = 'configuration')
+               AND NOT EXISTS (SELECT 1 FROM board_entry b WHERE b.attempt_id = a.id
+                               AND b.kind = 'cipher_tally')
+             ORDER BY a.id",
+        )
+        .fetch_all(&self.db)
+        .await
+        .map_err(ApiError::internal)?;
+        for id in attempts {
+            self.tally
+                .finishing(AttemptId::try_from(id).map_err(ApiError::internal)?)
+                .await;
+        }
+        Ok(())
     }
 
     async fn tick_dkg_deadlines(&self) -> Result<usize, ApiError> {
@@ -261,7 +283,15 @@ impl Scheduler {
                 _ => None,
             };
             if let Some(edge) = edge {
-                applied += usize::from(self.apply(d.id, edge).await?);
+                let notify = !d.has_db_board && matches!(edge, Edge::Finish);
+                if self.apply(d.id, edge).await? {
+                    applied += 1;
+                    if notify {
+                        self.tally
+                            .finishing(AttemptId::try_from(d.id).map_err(ApiError::internal)?)
+                            .await;
+                    }
+                }
             }
         }
         Ok(applied)
@@ -363,15 +393,11 @@ impl Scheduler {
     /// held-back start is logged ([EL-17]), a lost race at debug level.
     async fn apply(&self, attempt: Uuid, edge: Edge) -> Result<bool, ApiError> {
         let id = AttemptId::try_from(attempt).map_err(ApiError::internal)?;
-        let finish = matches!(edge, Edge::Finish);
         let start = matches!(edge, Edge::Start);
         match self.lifecycle.run(id, edge, Actor::Scheduler).await {
             Ok(t) => {
                 tracing::info!(%attempt, state = %t.state, "scheduled transition");
                 self.held.lock().unwrap().remove(&attempt);
-                if finish {
-                    self.tally.finishing(id).await;
-                }
                 Ok(true)
             }
             Err(ApiError::Refused { code, message }) if start && code != "not_ready" => {

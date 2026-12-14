@@ -39,16 +39,16 @@ struct PublicKey<'a> {
     limit: u64,
 }
 
-pub(super) struct EvaluationMaterial {
-    pub(super) key: Arc<tfhe::ServerKey>,
+pub(crate) struct EvaluationMaterial {
+    pub(crate) key: Arc<tfhe::ServerKey>,
     #[cfg(feature = "insecure-dev")]
-    pub(super) context: ElectionContext,
+    pub(crate) context: ElectionContext,
     #[cfg(feature = "insecure-dev")]
-    configuration: Configuration,
+    pub(super) configuration: Configuration,
     #[cfg(feature = "insecure-dev")]
     keys: PublishedKeys,
     #[cfg(feature = "insecure-dev")]
-    pub(super) ballot_keys: tokio::sync::OnceCell<BallotKeys>,
+    pub(crate) ballot_keys: tokio::sync::OnceCell<BallotKeys>,
 }
 
 pub(super) enum FinishError {
@@ -481,9 +481,13 @@ impl Coordinator {
         .await
         .map_err(ApiError::internal)?;
         if strategy == 3 {
-            reference.uri = artifacts::upload(&*self.artifacts, bytes).await?;
+            reference.uri = self.upload_artifact(bytes).await?;
         }
         Ok(reference)
+    }
+
+    pub(crate) async fn upload_artifact(&self, bytes: Arc<[u8]>) -> Result<String, ApiError> {
+        artifacts::upload(&*self.artifacts, bytes).await
     }
 
     async fn published_bytes<'e>(
