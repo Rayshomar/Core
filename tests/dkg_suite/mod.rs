@@ -6,6 +6,8 @@
 mod ballots;
 mod custody;
 #[cfg(feature = "insecure-dev")]
+mod finishing;
+#[cfg(feature = "insecure-dev")]
 mod native;
 mod review;
 

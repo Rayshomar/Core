@@ -2,6 +2,7 @@
 //! Run `cargo test -p rayshomar-core --release --features insecure-dev --test scheduler dkg_suite::ballots`.
 
 mod client;
+mod finishing;
 mod intake;
 mod worker;
 
