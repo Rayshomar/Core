@@ -1,1 +1,48 @@
-IyBBcmNoaXRlY3R1cmUgRGVjaXNpb24gUmVjb3JkcwoKRGVjaXNpb25zIGFyZSByZWNvcmRlZCBpbiB0d28gcGxhY2VzIChbQkEtMDFdKEJhc2VfQXJjaGl0ZWN0dXJlLm1kI2JhLTAxLWRlY2lzaW9uLXJlY29yZHMtYW5kLWRvY3VtZW50YXRpb24pKToKCi0gKipbQmFzZV9BcmNoaXRlY3R1cmUubWRdKEJhc2VfQXJjaGl0ZWN0dXJlLm1kKSoqOiB0aGUgZGVjaXNpb25zIG9mIHRoZSBkZXNpZ24gcGhhc2UsIGNvbXBhY3RlZCBvbiAyMDI2LTEwLTEzIGludG8gc2VjdGlvbnMgKipCQS0wMSB0byBCQS0yNyoqLCBvbmUgcGVyIHRvcGljLCBlYWNoIGhvbGRpbmcgaXRzIGZpbmFsIGRlY2lzaW9uLiBGb3JtZXIgQURScyAwMDAx4oCTMDA2MyBtYXAgdG8gdGhlc2Ugc2VjdGlvbnMgKFt0YWJsZV0oQmFzZV9BcmNoaXRlY3R1cmUubWQjZm9ybWVyLWFkci1udW1iZXJzKSkuCi0gKipBRFIgZmlsZXMqKiBgTk5OTi1zaG9ydC10aXRsZS5tZGA6IGV2ZXJ5IGRlY2lzaW9uIHRha2VuIGFmdGVyIHRoYXQsIG9uZSBwZXIgZmlsZSwgbnVtYmVyZWQgZnJvbSAqKjAwNjQqKi4gVGVtcGxhdGU6IFswMDAwLXRlbXBsYXRlLm1kXSgwMDAwLXRlbXBsYXRlLm1kKS4KCkVhY2ggYmVoYXZpb3IgaW4gdGhlIGRvY3MgY2l0ZXMgdGhlIEJBIHNlY3Rpb24gb3IgdGhlIEFEUiB0aGF0IGRlY2lkZWQgaXQuCgojIyBIb3cgQURScyBhcmUgdXNlZCBoZXJlCgotICoqTGlmZSBjeWNsZToqKiBgUHJvcG9zZWQg4oaSIEFjY2VwdGVkYCwgb3IgYFJlamVjdGVkYCAoa2VwdCwgdG8gcmVjb3JkIHdoeSBub3QpLiBBbiBhY2NlcHRlZCBBRFIgb3IgYmFzZSBzZWN0aW9uIGNhbiBsYXRlciBiZWNvbWUgYERlcHJlY2F0ZWRgIG9yIGBTdXBlcnNlZGVkIGJ5YCBhIG5ld2VyIEFEUi4KLSAqKkFjY2VwdGVkIEFEUnMgYW5kIGJhc2Ugc2VjdGlvbnMgYXJlIG5vdCByZXdyaXR0ZW4uKiogT25seSB0aGVpciBzdGF0dXMgbGluZSBjaGFuZ2VzLiBBIGNoYW5nZSBvZiBtaW5kIGlzIGEgKipuZXcqKiBBRFIuCi0gU3RhdHVzLWxpbmUgbGlua3MsIG9uIHRoZSBCQSBzZWN0aW9uIG9yIEFEUiBiZWluZyBjaGFuZ2VkOgogIC0gKipBbWVuZGVkIGJ5Kio6IGEgbGF0ZXIgQURSICpjaGFuZ2VzKiBwYXJ0IG9mIHRoaXMgZGVjaXNpb247CiAgLSAqKlJlZmluZWQgYnkqKjogYSBsYXRlciBBRFIgKnNldHRsZXMgYW4gb3BlbiBmb2xsb3ctdXAqIG9mIHRoaXMgZGVjaXNpb24gd2l0aG91dCBjaGFuZ2luZyBpdDsKICAtICoqU3VwZXJzZWRlZCBieSoqOiBhIGxhdGVyIEFEUiAqcmVwbGFjZXMqIHRoaXMgZGVjaXNpb24gZW50aXJlbHkuCgogIFRoZSBuZXcgQURSIG5hbWVzIHdoYXQgaXQgY2hhbmdlcyBvbiBpdHMgb3duICpBbWVuZHMqLCAqUmVmaW5lcyogb3IgKlN1cGVyc2VkZXMqIGxpbmUuCi0gKipXb3JrZmxvdzoqKgogIDEuIE9wZW4gYW4gaXNzdWUuCiAgMi4gQ29weSB0aGUgdGVtcGxhdGUgd2l0aCB0aGUgbmV4dCBudW1iZXIsIHN0YXR1cyBgUHJvcG9zZWRgLgogIDMuIE9wZW4gYSBtZXJnZSByZXF1ZXN0IHdpdGggdGhlIEFEUiBhbmQgdGhlIGRvYyBjaGFuZ2VzIGl0IGltcGxpZXMsIGluY2x1ZGluZyB0aGUgc3RhdHVzIGxpbmUgb2YgZXZlcnkgQkEgc2VjdGlvbiBvciBBRFIgaXQgY2hhbmdlcy4gRmlsbCBpbiB0aGUgQURSJ3MgKkltcGxlbWVudGF0aW9uIGltcGFjdCogc2VjdGlvbiwgYW5kIHNldCB0aGUgbWFya2VycyBvZiBidWlsdCBwYXJ0cyBpdCBpbnZhbGlkYXRlcyB0byBg8J+TkCBzaW5jZSBBRFItTk5OTmAgKFtCQS0wMV0oQmFzZV9BcmNoaXRlY3R1cmUubWQjYmEtMDEtZGVjaXNpb24tcmVjb3Jkcy1hbmQtZG9jdW1lbnRhdGlvbikgcG9pbnQgNCkuCiAgNC4gRGlzY3VzcyBpbiB0aGUgTVIuCiAgNS4gVGhlIGRlY2lkZXIgc2V0cyBgQWNjZXB0ZWRgICh3aXRoIHRoZSBkYXRlKSBvciBgUmVqZWN0ZWRgLCBhbmQgdGhlIE1SIGlzIG1lcmdlZC4KICA2LiBUaGUgcGxhbm5lciB0dXJucyB0aGUgKkltcGxlbWVudGF0aW9uIGltcGFjdCogc2VjdGlvbiBpbnRvIGlzc3Vlcy4gSW1wbGVtZW50YXRpb24gTVJzIGNpdGUgdGhlIEJBIHNlY3Rpb24gb3IgQURSIG51bWJlciBhbmQgdGhlIHJlcXVpcmVtZW50IElEcyB0aGV5IGltcGxlbWVudC4KLSBUaGUgZGVzaWduIGRvY3MgZGVzY3JpYmUgdGhlICpjdXJyZW50KiBkZXNpZ247IHRoZSBiYXNlIGFyY2hpdGVjdHVyZSBhbmQgdGhlIEFEUnMgcmVjb3JkICp3aHkqLgoKIyMgSW5kZXgKCkJhc2UgYXJjaGl0ZWN0dXJlOiBzZWUgaXRzIFtpbmRleF0oQmFzZV9BcmNoaXRlY3R1cmUubWQjaW5kZXgpLgoKTGF0ZXIgQURSczoKCnwgQURSIHwgVGl0bGUgfCBTdGF0dXMgfAp8LS0tfC0tLXwtLS18CnwgWzAwNjRdKDAwNjQtZGV2ZWxvcG1lbnQtY29udmVudGlvbnMtYW5kLXRvb2xjaGFpbi5tZCkgfCBBZG9wdCB0aGUgZGV2ZWxvcG1lbnQgY29udmVudGlvbnMgYW5kIHRoZSBjb250cmFjdCB0b29sY2hhaW4gfCBBY2NlcHRlZCB8CnwgWzAwNjVdKDAwNjUtY2Fub25pY2FsLWVuY29kaW5ncy5tZCkgfCBEZWZpbmUgdGhlIGNhbm9uaWNhbCBlbmNvZGluZ3Mgb2YgdGhlIGNvbmZpZ3VyYXRpb24sIGJhbGxvdCBwYXJhbWV0ZXJzLCByZXBsYWNlbWVudHMgYW5kIHJlZ2lzdHJhdGlvbiBzdGF0aXN0aWNzIHwgQWNjZXB0ZWQgfAp8IFswMDY2XSgwMDY2LWNyeXB0b2dyYXBoaWMtYnVpbGRpbmctYmxvY2tzLm1kKSB8IFNwZWNpZnkgdGhlIGNyeXB0b2dyYXBoaWMgYnVpbGRpbmcgYmxvY2tzIHwgQWNjZXB0ZWQgfAp8IFswMDY3XSgwMDY3LWJ1bGxldGluLWJvYXJkLWFuZC1saWZlLWN5Y2xlLm1kKSB8IFNldHRsZSB0aGUgbm8tY2hhaW4gYm9hcmQsIHRoZSByZW1haW5pbmcgZmFpbHVyZSBvdXRjb21lcyBhbmQgaG93IHZlcmlmaWVycyBhdHRlc3QgfCBBY2NlcHRlZCB8CnwgWzAwNjhdKDAwNjgtdjEtc2NvcGUtYXJjaGl2ZS1hbmQtcmV0ZW50aW9uLm1kKSB8IERlZmVyIHNldmVuIFByb3Bvc2VkIGZlYXR1cmVzIGFmdGVyIHYxLCBhcmNoaXZlIGF0dGVtcHRzIGFzIENBUiBmaWxlcyBhbmQgYm91bmQgcmV0ZW50aW9uIHwgQWNjZXB0ZWQgfAp8IFswMDY5XSgwMDY5LXR5cGVkLWFiaS1lbmNvZGluZy1vZi10YWdnZWQtaGFzaGVzLm1kKSB8IEVuY29kZSBldmVyeSBkb21haW4tdGFnZ2VkIGhhc2ggYXMgdHlwZWQgYGFiaS5lbmNvZGVgIHwgQWNjZXB0ZWQgfAp8IFswMDcwXSgwMDcwLWV4dGVybmFsLWlkLWZvcm1hdC1hbmQtdW50YWdnZWQtbm8tY2hhaW4tc2lnbmF0dXJlLWhhc2gubWQpIHwgUmVzdHJpY3QgZXh0ZXJuYWwgSURzIHRvIHByaW50YWJsZSBBU0NJSSBhbmQga2VlcCB0aGUgbm8tY2hhaW4gYmFsbG90IHNpZ25hdHVyZSBoYXNoIHVudGFnZ2VkIHwgQWNjZXB0ZWQgfAp8IFswMDcxXSgwMDcxLWNhbm9uaWNhbC10YWxseS1jb21wdXRhdGlvbi5tZCkgfCBDb21wdXRlIHRoZSBjaXBoZXIgdGFsbHkgaW4gb25lIGNhbm9uaWNhbCB3YXkgb24gbGlzdGVkIHBsYXRmb3JtcyB8IEFjY2VwdGVkIHwKfCBbMDA3Ml0oMDA3Mi1zcGstZmluZ2VycHJpbnQtYW5kLXdlYmF1dGhuLXNpZ25hdHVyZS1ydWxlcy5tZCkgfCBBZG9wdCB0aGUgU1BLIGZpbmdlcnByaW50IGZvcm1hdCBhbmQgYm91bmQgV2ViQXV0aG4gaW5kaWNlcyBhbmQgc2lnbmF0dXJlIGJ5dGVzIHwgQWNjZXB0ZWQgfAp8IFswMDczXSgwMDczLWNvbmZvcm1hbmNlLXRlc3RzLW9uLXRoZS1pc3N1ZS1icmFuY2gtYW5kLXJldmlld3MtaW4tdGhlLWlzc3VlLW1yLm1kKSB8IENvbW1pdCBjb25mb3JtYW5jZSB0ZXN0cyB0byB0aGUgaXNzdWUgYnJhbmNoIGFuZCBrZWVwIGVhY2ggaXNzdWUncyByZXZpZXcgYW5kIGZpeGVzIGluIGl0cyBtZXJnZSByZXF1ZXN0IHwgQWNjZXB0ZWQgfAp8IFswMDc0XSgwMDc0LXNlbGVjdC1lbnRyeXBvaW50LXYwOC1wcm92aXNpb25hbGx5Lm1kKSB8IFNlbGVjdCBFbnRyeVBvaW50IHYwLjggcHJvdmlzaW9uYWxseSBmb3IgdGhlIGZpcnN0IHB1YmxpYyBMMiB0YXJnZXRzIHwgUHJvcG9zZWQgfAp8IFswMDc1XSgwMDc1LWZpeC1maW5pc2hpbmctd2lyZS1mb3JtYXRzLWFuZC1lbXB0eS10YWxseS5tZCkgfCBEZWZpbmUgdGhlIEZpbmlzaGluZyB3aXJlIGZvcm1hdHMgYW5kIGVtcHR5IHRhbGx5IHwgQWNjZXB0ZWQgfAo=
+# Architecture Decision Records
+
+Decisions are recorded in two places ([BA-01](Base_Architecture.md#ba-01-decision-records-and-documentation)):
+
+- **[Base_Architecture.md](Base_Architecture.md)**: the decisions of the design phase, compacted on 2026-10-13 into sections **BA-01 to BA-27**, one per topic, each holding its final decision. Former ADRs 0001–0063 map to these sections ([table](Base_Architecture.md#former-adr-numbers)).
+- **ADR files** `NNNN-short-title.md`: every decision taken after that, one per file, numbered from **0064**. Template: [0000-template.md](0000-template.md).
+
+Each behavior in the docs cites the BA section or the ADR that decided it.
+
+## How ADRs are used here
+
+- **Life cycle:** `Proposed → Accepted`, or `Rejected` (kept, to record why not). An accepted ADR or base section can later become `Deprecated` or `Superseded by` a newer ADR.
+- **Accepted ADRs and base sections are not rewritten.** Only their status line changes. A change of mind is a **new** ADR.
+- Status-line links, on the BA section or ADR being changed:
+  - **Amended by**: a later ADR *changes* part of this decision;
+  - **Refined by**: a later ADR *settles an open follow-up* of this decision without changing it;
+  - **Superseded by**: a later ADR *replaces* this decision entirely.
+
+  The new ADR names what it changes on its own *Amends*, *Refines* or *Supersedes* line.
+- **Workflow:**
+  1. Open an issue.
+  2. Copy the template with the next number, status `Proposed`.
+  3. Open a merge request with the ADR and the doc changes it implies, including the status line of every BA section or ADR it changes. Fill in the ADR's *Implementation impact* section, and set the markers of built parts it invalidates to `📐 since ADR-NNNN` ([BA-01](Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
+  4. Discuss in the MR.
+  5. The decider sets `Accepted` (with the date) or `Rejected`, and the MR is merged.
+  6. The planner turns the *Implementation impact* section into issues. Implementation MRs cite the BA section or ADR number and the requirement IDs they implement.
+- The design docs describe the *current* design; the base architecture and the ADRs record *why*.
+
+## Index
+
+Base architecture: see its [index](Base_Architecture.md#index).
+
+Later ADRs:
+
+| ADR | Title | Status |
+|---|---|---|
+| [0064](0064-development-conventions-and-toolchain.md) | Adopt the development conventions and the contract toolchain | Accepted |
+| [0065](0065-canonical-encodings.md) | Define the canonical encodings of the configuration, ballot parameters, replacements and registration statistics | Accepted |
+| [0066](0066-cryptographic-building-blocks.md) | Specify the cryptographic building blocks | Accepted |
+| [0067](0067-bulletin-board-and-life-cycle.md) | Settle the no-chain board, the remaining failure outcomes and how verifiers attest | Accepted |
+| [0068](0068-v1-scope-archive-and-retention.md) | Defer seven Proposed features after v1, archive attempts as CAR files and bound retention | Accepted |
+| [0069](0069-typed-abi-encoding-of-tagged-hashes.md) | Encode every domain-tagged hash as typed `abi.encode` | Accepted |
+| [0070](0070-external-id-format-and-untagged-no-chain-signature-hash.md) | Restrict external IDs to printable ASCII and keep the no-chain ballot signature hash untagged | Accepted |
+| [0071](0071-canonical-tally-computation.md) | Compute the cipher tally in one canonical way on listed platforms | Accepted |
+| [0072](0072-spk-fingerprint-and-webauthn-signature-rules.md) | Adopt the SPK fingerprint format and bound WebAuthn indices and signature bytes | Accepted |
+| [0073](0073-conformance-tests-on-the-issue-branch-and-reviews-in-the-issue-mr.md) | Commit conformance tests to the issue branch and keep each issue's review and fixes in its merge request | Accepted |
+| [0074](0074-select-entrypoint-v08-provisionally.md) | Select EntryPoint v0.8 provisionally for the first public L2 targets | Proposed |
+| [0075](0075-fix-finishing-wire-formats-and-empty-tally.md) | Define the Finishing wire formats and empty tally | Accepted |
