@@ -1,6 +1,6 @@
 # ADR-0071: Compute the cipher tally in one canonical way on listed platforms
 
-- **Status:** Accepted
+- **Status:** Accepted · Refined by [ADR-0075](0075-fix-finishing-wire-formats-and-empty-tally.md)
 - **Date:** 2026-10-21
 - **Deciders:** Rayshomar-Core maintainers
 - **Refines:** [BA-04](Base_Architecture.md#ba-04-homomorphic-sanitization) points 1–3 (how `Valid`, sanitization and the sum are computed, so that "the computation is deterministic" holds byte for byte); [BA-22](Base_Architecture.md#ba-22-tally-attestations) point 2 (the tally a verifier recomputes and compares by hash). Roadmap decision D-26.
