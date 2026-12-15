@@ -867,3 +867,42 @@ async fn running_worker_posts_core_partial_while_an_earlier_tally_upload_waits(d
     release.notify_one();
     running.await.unwrap();
 }
+
+/// [DF-27] [SM-08] A missing derived partial row cannot prevent a result based on the
+/// valid signed partials and exact attestation quorum or block terminal custody cleanup.
+#[sqlx::test(migrations = "db/migrations")]
+async fn missing_partial_mirror_allows_attested_result_and_terminal_cleanup(db: PgPool) {
+    let a = Attempt::with_posted_tally(&db, 2, false).await;
+    let worker = a.worker();
+    a.quorum(AttestationSubject::Tally, a.tally_hash).await;
+    worker.tick().await.unwrap();
+    a.post_authority(0, true).await.unwrap();
+
+    let result = result_wire([1, 1]);
+    let hash = keccak256(&result);
+    a.quorum(AttestationSubject::Result, hash).await;
+    let deleted =
+        sqlx::query("DELETE FROM partial_decryption WHERE attempt_id = $1 AND party_index = $2")
+            .bind(Uuid::from(a.c.attempt))
+            .bind(a.authorities[0].party as i16)
+            .execute(&db)
+            .await
+            .unwrap();
+    assert_eq!(deleted.rows_affected(), 1);
+    assert_eq!(a.partials().await.len(), 2);
+    assert!(
+        !transitions(&a.c.log().await)
+            .any(|(_, t)| t.action == u8::from(TransitionAction::PartialVerification))
+    );
+    tick(&worker).await;
+
+    assert_eq!(
+        a.results().await,
+        [ElectionResult {
+            resultHash: hash,
+            result
+        }]
+    );
+    assert_eq!(outcome(&db, a.c.attempt).await.0, "finished");
+    assert_shredded(&a.c).await;
+}
