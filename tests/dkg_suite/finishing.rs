@@ -906,3 +906,52 @@ async fn missing_partial_mirror_allows_attested_result_and_terminal_cleanup(db: 
     assert_eq!(outcome(&db, a.c.attempt).await.0, "finished");
     assert_shredded(&a.c).await;
 }
+
+/// [DF-26] Managed admission refuses an over-limit, correctly committed inline partial
+/// without appending to the signed board or counting the submitting party.
+#[sqlx::test(migrations = "db/migrations")]
+async fn managed_admission_refuses_an_oversized_inline_partial(db: PgPool) {
+    use protocol::finishing::DEV_PARTIAL_LIMIT;
+
+    let a = Attempt::with_posted_tally(&db, 2, false).await;
+    a.quorum(AttestationSubject::Tally, a.tally_hash).await;
+    tick(&a.worker()).await;
+    let before = a.c.log().await.pop().unwrap().entry_hash;
+    assert_eq!(a.partials().await.len(), 1);
+    let authority = &a.authorities[0];
+    let payload: Bytes = (
+        "rayshomar/partial/v1",
+        Bytes::from(vec![1; 32]),
+        Bytes::from(vec![1; 64 * 1024 + 1]),
+    )
+        .abi_encode_params()
+        .into();
+    assert!(payload.len() > DEV_PARTIAL_LIMIT);
+    let partial = PartialDecryption {
+        sessionId: a.c.session_id(),
+        leaf: a.config.parties[usize::from(authority.party - 1)].leaf,
+        data: reference(&payload, false),
+        payload,
+    };
+    let signature = a.c.sign(authority.who, keccak256(partial.abi_encode()));
+    assert!(matches!(
+        a.c.board
+            .post_partial(
+                partial,
+                Submitter::Party {
+                    signature: signature.into()
+                },
+            )
+            .await,
+        Err(BoardError::InvalidPayload(_))
+    ));
+    assert_eq!(a.c.log().await.pop().unwrap().entry_hash, before);
+    assert_eq!(a.partials().await.len(), 1);
+    let mirrored: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM partial_decryption WHERE attempt_id = $1")
+            .bind(Uuid::from(a.c.attempt))
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(mirrored, 1);
+}
