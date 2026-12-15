@@ -7,6 +7,7 @@ use protocol::ballot::Params as BallotParams;
 use protocol::board::{ElectionResult, PartialVerification};
 use protocol::encoding::Deadlines;
 use protocol::fhe::{ElectionContext, read_evk, safe_serialize};
+use rayshomar_core::elections::transitions::DkgHook;
 use rayshomar_core::secrets::SecretError;
 use rayshomar_core::workers::finishing::Finishing;
 use tfhe::prelude::*;
@@ -148,7 +149,7 @@ impl Attempt {
             .unwrap();
 
         let backend = InsecureDev;
-        let (_, _, scheduler) = c.process(Arc::new(InsecureDev));
+        let (coordinator, _, scheduler) = c.process(Arc::new(InsecureDev));
         scheduler.tick().await.unwrap();
         let params = c.params().await;
         let config = c.configuration().await;
@@ -168,7 +169,15 @@ impl Attempt {
                 .unwrap();
             states.push((who, state));
         }
-        scheduler.tick().await.unwrap();
+        // Off-chain DKG IO gets a fresh budget on each pass. Key generation can
+        // use the first pass before the dealer has time to upload its messages.
+        tokio::time::timeout(Duration::from_secs(180), async {
+            while c.board.phase().await.unwrap() == Phase::Locked {
+                coordinator.reconcile_starting(c.attempt).await.unwrap();
+            }
+        })
+        .await
+        .expect("fixture DKG did not complete");
         assert_eq!(c.board.phase().await.unwrap(), Phase::Open);
         let mut authorities = Vec::new();
         let fetch = |reference: &ArtifactRef| {
@@ -968,7 +977,7 @@ async fn off_chain_tally_commitment_is_checked_before_core_opens_custody(db: PgP
     let evk = read_evk(&a.ctx, &a.authorities[0].finalized.public.evk).unwrap();
     let mut alternate_entries = a.entries.clone();
     alternate_entries[0] = with_server_key_as_context(evk, || {
-        safe_serialize(&FheUint2::try_encrypt_trivial(0).unwrap()).unwrap()
+        safe_serialize(&FheUint2::try_encrypt_trivial(0u8).unwrap()).unwrap()
     });
     let mismatched = tally_payload(&alternate_entries);
     assert_eq!(mismatched.len(), original.len());
