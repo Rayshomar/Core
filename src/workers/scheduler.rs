@@ -198,7 +198,12 @@ impl Scheduler {
         loop {
             tokio::select! {
                 biased;
-                _ = shutdown.changed() => break,
+                changed = shutdown.changed() => {
+                    if changed.is_err() || *shutdown.borrow() {
+                        break;
+                    }
+                    continue;
+                }
                 Some(attempt) = jobs.next() => {
                     active.remove(&attempt);
                 }
