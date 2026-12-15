@@ -54,7 +54,7 @@ impl FrozenBallot {
         Ok(params.shape())
     }
 
-    fn params(self, config: &ElectionConfig) -> Result<Params, ApiError> {
+    pub(super) fn params(self, config: &ElectionConfig) -> Result<Params, ApiError> {
         if config.tfheVersion != TFHE_VERSION || config.zkComputeLoad != 2 {
             return Err(invalid("unsupported signed ballot proof parameters"));
         }

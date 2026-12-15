@@ -78,9 +78,10 @@ zeroize = "1.8.2"
 [features]
 # The native development key backend also enables q = 1 ([TD-02], BA-06).
 # Its optimized ballot conformance suite uses the native protocol verifier.
-insecure-dev = ["dkg/insecure-dev", "protocol/server", "dep:rayon", "tokio/io-util", "tokio/process"]
+insecure-dev = ["dep:decryption", "decryption/insecure-dev", "dkg/insecure-dev", "protocol/server", "dep:rayon", "tokio/io-util", "tokio/process"]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+decryption = { path = "wasm/decryption", optional = true }
 dkg = { path = "wasm/dkg" }
 getrandom = "0.4.1"
 tfhe = { version = "=1.8.1", default-features = false }

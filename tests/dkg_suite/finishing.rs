@@ -428,7 +428,6 @@ async fn assert_failed(c: &Ceremony, reason: &str) {
 /// [TD-04] [TD-05] [SM-05] A timely quorum needs distinct approved accounts and
 /// the exact committed tally. A missing quorum cannot open custody, even at the deadline.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #42"]
 async fn missing_or_late_tally_quorum_keeps_core_custody_closed(db: PgPool) {
     let a = Attempt::with_posted_tally(&db, 2, false).await;
     let worker = a.worker();
@@ -486,7 +485,6 @@ async fn missing_or_late_tally_quorum_keeps_core_custody_closed(db: PgPool) {
 /// [DF-25] [TD-04] [SM-05] Even a genuine, matching attestation quorum cannot open
 /// the share for a tally containing ciphertexts at the wrong configured width.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #42"]
 async fn attested_tally_must_pass_inner_checks_before_custody_is_opened(db: PgPool) {
     let a = Attempt::with_posted_tally(&db, 2, true).await;
     a.quorum(AttestationSubject::Tally, a.tally_hash).await;
@@ -497,7 +495,6 @@ async fn attested_tally_must_pass_inner_checks_before_custody_is_opened(db: PgPo
 /// [TD-05] [TD-17] [SM-05] [SM-08] Neither an empty count nor a positive count
 /// below the minimum allows a partial despite a timely quorum. Timeout is strictly after.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #42"]
 async fn below_minimum_counts_stay_gated_even_with_quorum(db: PgPool) {
     for counted in [0, 1] {
         let a = Attempt::with_posted_tally(&db, counted, false).await;
@@ -527,7 +524,6 @@ async fn below_minimum_counts_stay_gated_even_with_quorum(db: PgPool) {
 /// once across restart, checks the posted partials and only publishes the decoded result with an
 /// exact-hash quorum after enough distinct valid partials. Terminal publication shreds custody.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #42"]
 async fn core_posts_first_and_finishes_only_with_valid_shares_and_exact_attestations(db: PgPool) {
     let a = Attempt::with_posted_tally(&db, 2, false).await;
     let worker = a.worker();
@@ -640,7 +636,6 @@ async fn core_posts_first_and_finishes_only_with_valid_shares_and_exact_attestat
 /// [TD-11] [DF-27] [SM-08] An already-running worker will leave a mismatched
 /// quorum alone, then reconcile and shred when another caller posts the attested result.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #42"]
 async fn running_worker_observes_an_external_result_without_manual_reconciliation(db: PgPool) {
     let a = Attempt::with_posted_tally(&db, 2, false).await;
     let worker = a.worker();
@@ -702,7 +697,6 @@ async fn running_worker_observes_an_external_result_without_manual_reconciliatio
 /// decryption deadline. Invalid findings are informational: two posted parties
 /// with no result quorum wait through the result deadline before failing.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #42"]
 async fn finishing_failures_follow_their_distinct_deadlines_and_shred_custody(db: PgPool) {
     for enough_parties in [false, true] {
         let a = Attempt::with_posted_tally(&db, 2, false).await;

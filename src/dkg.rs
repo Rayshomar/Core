@@ -26,6 +26,8 @@ mod rounds;
 #[cfg(feature = "insecure-dev")]
 pub(crate) use artifacts::Ipfs;
 pub use custody::{Binding, Custody};
+#[cfg(feature = "insecure-dev")]
+pub(crate) use outputs::DecryptionMaterial;
 
 /// TFHE-rs version pinned in Cargo.toml and in new signed DKG configurations.
 pub(crate) const TFHE_VERSION: &str = "1.8.1";
@@ -163,7 +165,7 @@ fn frozen_ballot_shape(
     Ok(params.shape())
 }
 
-fn frozen_ballot_params(
+pub(crate) fn frozen_ballot_params(
     config: &ElectionConfig,
     ballot: serde_json::Value,
 ) -> Result<BallotParams, ApiError> {

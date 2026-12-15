@@ -31,7 +31,8 @@ const TALLY_ARRAY_OFFSET: usize = 4 * ABI_WORD;
 const DEV_SHARE_BYTES: usize = 32;
 const DEV_PROOF_LIMIT: usize = 64 * 1024;
 // Three head offsets, two tag words and one length word per dynamic bytes field.
-const DEV_PARTIAL_LIMIT: usize = 7 * ABI_WORD
+/// Maximum encoded v1 development partial size ([DF-26]).
+pub const DEV_PARTIAL_LIMIT: usize = 7 * ABI_WORD
     + DEV_SHARE_BYTES.next_multiple_of(ABI_WORD)
     + DEV_PROOF_LIMIT.next_multiple_of(ABI_WORD);
 
@@ -177,14 +178,8 @@ pub fn decode_tally(
     context: &ElectionContext,
     entries: usize,
 ) -> Result<Vec<Bytes>, Error> {
-    if !(1..=MAX_BALLOT_BLOCKS + 1).contains(&entries) {
-        return Err(Error::InvalidShape);
-    }
     let entry_limit = ObjectKind::Ciphertext.size_limit() as usize;
-    let limit = TALLY_ARRAY_OFFSET
-        + ABI_WORD
-        + entries * (2 * ABI_WORD + entry_limit.next_multiple_of(ABI_WORD));
-    check_commitment(bytes, reference, limit)?;
+    check_commitment(bytes, reference, tally_payload_limit(entries)?)?;
     // Check the array head and count before decoding, bounding the number of allocated tokens
     // by the frozen shape.
     let array_offset = U256::from(TALLY_ARRAY_OFFSET).to_be_bytes::<ABI_WORD>();
@@ -227,6 +222,17 @@ pub fn decode_tally(
         .into_iter()
         .map(PackedSeqToken::into_bytes)
         .collect())
+}
+
+/// Maximum encoded tally size for a frozen entry count ([DF-25]).
+pub fn tally_payload_limit(entries: usize) -> Result<usize, Error> {
+    if !(1..=MAX_BALLOT_BLOCKS + 1).contains(&entries) {
+        return Err(Error::InvalidShape);
+    }
+    let entry_limit = ObjectKind::Ciphertext.size_limit() as usize;
+    Ok(TALLY_ARRAY_OFFSET
+        + ABI_WORD
+        + entries * (2 * ABI_WORD + entry_limit.next_multiple_of(ABI_WORD)))
 }
 
 fn check_tally_entry(context: &ElectionContext, bytes: &[u8]) -> Result<(), fhe::Error> {

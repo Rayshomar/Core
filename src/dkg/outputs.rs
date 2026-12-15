@@ -29,8 +29,13 @@ use crate::bulletin::{BoardError, BulletinBoard, DbBoard, RoundState};
 use crate::elections::transitions::{self, Actor, AttemptState};
 use crate::error::ApiError;
 use crate::registry::freeze::blob;
+#[cfg(feature = "insecure-dev")]
+pub(crate) use finishing::DecryptionMaterial;
 
 const VK_LIMIT: u64 = dkg::MAX_BACKEND_PAYLOAD_BYTES as u64;
+
+#[cfg(feature = "insecure-dev")]
+mod finishing;
 
 struct PublicKey<'a> {
     kind: &'static str,
@@ -126,20 +131,7 @@ impl Coordinator {
             let keys = published.ok_or(FinishError::Permanent(
                 "a durable DKG share requires published keys",
             ))?;
-            let commitment = keccak256(keys.abi_encode());
-            let envelope = share
-                .get(64..)
-                .filter(|_| share.starts_with(commitment.as_slice()))
-                .ok_or(FinishError::Permanent(
-                    "the publication does not match the durable share",
-                ))?;
-            let sealed = SealedSecret::from_bytes(envelope)
-                .map_err(|_| FinishError::Permanent("the durable share envelope is invalid"))?;
-            if sealed.header.kind != Kind::DecryptionShare {
-                return Err(FinishError::Permanent(
-                    "the durable envelope is not a DKG share",
-                ));
-            }
+            finalized_share(keys, &share).map_err(FinishError::Permanent)?;
             let entries = key_entries(keys, session.storage_strategy, session.params.parties.len())
                 .map_err(FinishError::Permanent)?;
             for key in &entries {
@@ -532,36 +524,8 @@ impl Coordinator {
             attempt,
             self.clock.clone(),
         );
-        let unlock = board
-            .first_unlock_seq()
-            .await?
-            .ok_or_else(|| invalid("the board has no unlock entry"))?;
-        let mut history = KeyHistory {
-            verifier: BoardLogVerifier::new(self.signer.address(), Some(board.address())),
-            publication: Publication::default(),
-        };
-        let mut from = 0;
-        while from <= unlock {
-            let page = board.dkg_key_history_page(from, unlock).await?;
-            from = page
-                .last()
-                .ok_or_else(|| invalid("missing signed key publication history"))?
-                .seq
-                + 1;
-            history = tokio::task::spawn_blocking(move || history.verify_page(&page))
-                .await
-                .map_err(ApiError::internal)??;
-        }
-        let publication = history.publication;
-        let keys = publication
-            .keys
-            .as_ref()
-            .filter(|_| publication.unlocked)
-            .ok_or_else(|| invalid("the board has no unlocked key publication"))?;
-        let configuration = publication
-            .config
-            .as_ref()
-            .ok_or_else(|| invalid("missing signed configuration"))?;
+        let publication = self.read_key_publication(&board).await?;
+        let (configuration, keys) = publication.unlocked_keys()?;
         let context = context(&board, &configuration.config, keys)?;
         let permit = self
             .evaluation_key_loads
@@ -586,6 +550,53 @@ impl Coordinator {
         .await
         .map_err(ApiError::internal)??;
         #[cfg(feature = "insecure-dev")]
+        self.restore_inline_keys(attempt, &publication, configuration, keys)
+            .await?;
+        Ok(Arc::new(EvaluationMaterial {
+            key: Arc::new(evk),
+            #[cfg(feature = "insecure-dev")]
+            context,
+            #[cfg(feature = "insecure-dev")]
+            configuration: configuration.clone(),
+            #[cfg(feature = "insecure-dev")]
+            keys: keys.clone(),
+            #[cfg(feature = "insecure-dev")]
+            ballot_keys: Default::default(),
+        }))
+    }
+
+    async fn read_key_publication(&self, board: &DbBoard) -> Result<Publication, ApiError> {
+        let unlock = board
+            .first_unlock_seq()
+            .await?
+            .ok_or_else(|| invalid("the board has no unlock entry"))?;
+        let mut history = KeyHistory {
+            verifier: BoardLogVerifier::new(self.signer.address(), Some(board.address())),
+            publication: Publication::default(),
+        };
+        let mut from = 0;
+        while from <= unlock {
+            let page = board.dkg_key_history_page(from, unlock).await?;
+            from = page
+                .last()
+                .ok_or_else(|| invalid("missing signed key publication history"))?
+                .seq
+                + 1;
+            history = tokio::task::spawn_blocking(move || history.verify_page(&page))
+                .await
+                .map_err(ApiError::internal)??;
+        }
+        Ok(history.publication)
+    }
+
+    #[cfg(feature = "insecure-dev")]
+    async fn restore_inline_keys(
+        &self,
+        attempt: AttemptId,
+        publication: &Publication,
+        configuration: &Configuration,
+        keys: &PublishedKeys,
+    ) -> Result<(), ApiError> {
         if publication.has_inline_dealer() {
             let entries = key_entries(
                 keys,
@@ -599,17 +610,7 @@ impl Coordinator {
                 .await?;
             tx.commit().await.map_err(ApiError::internal)?;
         }
-        Ok(Arc::new(EvaluationMaterial {
-            key: Arc::new(evk),
-            #[cfg(feature = "insecure-dev")]
-            context,
-            #[cfg(feature = "insecure-dev")]
-            configuration: configuration.clone(),
-            #[cfg(feature = "insecure-dev")]
-            keys: keys.clone(),
-            #[cfg(feature = "insecure-dev")]
-            ballot_keys: Default::default(),
-        }))
+        Ok(())
     }
 
     #[cfg(feature = "insecure-dev")]
@@ -643,6 +644,23 @@ impl Coordinator {
         .await
         .map_err(ApiError::internal)?
     }
+}
+
+fn finalized_share<'a>(
+    keys: &PublishedKeys,
+    share: &'a [u8],
+) -> Result<(&'a [u8], SealedSecret), &'static str> {
+    let commitment = keccak256(keys.abi_encode());
+    let envelope = share
+        .get(64..)
+        .filter(|_| share.starts_with(commitment.as_slice()))
+        .ok_or("the publication does not match the durable share")?;
+    let sealed =
+        SealedSecret::from_bytes(envelope).map_err(|_| "the durable share envelope is invalid")?;
+    if sealed.header.kind != Kind::DecryptionShare {
+        return Err("the durable envelope is not a DKG share");
+    }
+    Ok((&share[32..64], sealed))
 }
 
 struct KeyHistory {
@@ -735,6 +753,14 @@ struct Publication {
 }
 
 impl Publication {
+    fn unlocked_keys(&self) -> Result<(&Configuration, &PublishedKeys), ApiError> {
+        self.config
+            .as_ref()
+            .zip(self.keys.as_ref())
+            .filter(|_| self.unlocked)
+            .ok_or_else(|| invalid("the board has no unlocked key publication"))
+    }
+
     fn observe(&mut self, entry: &BoardEntry) -> Result<(), ApiError> {
         if entry.seq == 0 {
             self.config = Some(
@@ -742,7 +768,12 @@ impl Publication {
             );
         }
         #[cfg(feature = "insecure-dev")]
-        if self.has_inline_dealer() && entry.kind == u8::from(BoardEntryKind::DkgMessage) {
+        if self
+            .config
+            .as_ref()
+            .is_some_and(|c| c.config.backendId == InsecureDev::ID)
+            && entry.kind == u8::from(BoardEntryKind::DkgMessage)
+        {
             let message =
                 DkgMessage::abi_decode_validate(&entry.payload).map_err(ApiError::internal)?;
             if InsecureDev::is_public_broadcast(&message) {

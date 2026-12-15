@@ -89,6 +89,23 @@ impl InsecureDev {
         keys.extend(output.verification_keys(entry.sessionId, parties));
         Ok(keys)
     }
+
+    /// Reads the encrypted client key from the authenticated dealer broadcast ([KG-13]).
+    /// The caller verifies the signed board entry and supplies the bytes committed by it.
+    pub fn replay_backend_data(
+        entry: &DkgMessage,
+        bytes: &[u8],
+        parties: usize,
+    ) -> Result<Vec<u8>, Error> {
+        if !Self::is_public_broadcast(entry) || !entry.data.matches(bytes) {
+            return Err(Error::InvalidPayload);
+        }
+        let limit = Self::message_limit(entry.round, entry.to, parties);
+        let (payload, _) = crate::message::decode_board_payload(bytes, limit)?;
+        Ok(DealerPayload::parse(&payload, parties)?
+            .encrypted_key
+            .to_vec())
+    }
 }
 
 impl Backend for InsecureDev {

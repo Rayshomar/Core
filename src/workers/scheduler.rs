@@ -34,7 +34,9 @@
 //!     + `decryption_window_secs`: `threshold_not_reached`;
 //!   - *t* or more, but no result hash with *q* result attestations by the decryption window's
 //!     end + `result_window_secs`: `invalid_partials` ([SM-23], BA-23, ADR-0067). With *q* of
-//!     them and no `result` row yet, the attempt is left alone: posting the result is #42.
+//!     them the scheduler waits for a posted result.
+//!   - a posted no-chain result triggers lifecycle reconciliation and terminal custody cleanup
+//!     ([SM-08]), independently of the tally and decryption pass.
 //!
 //!   Each outcome is the engine's `fail` edge: board `fail(reason)` and
 //!   `election_attempt.failure_reason`.
@@ -92,6 +94,7 @@ struct Due {
     id: Uuid,
     state: String,
     has_db_board: bool,
+    has_board_result: bool,
     start_at: i64,
     end_at: i64,
     threshold: i16,
@@ -182,8 +185,6 @@ impl Scheduler {
              WHERE a.state = 'finishing' AND e.target = 'none'
                AND EXISTS (SELECT 1 FROM board_entry b WHERE b.attempt_id = a.id
                            AND b.seq = 0 AND b.kind = 'configuration')
-               AND NOT EXISTS (SELECT 1 FROM board_entry b WHERE b.attempt_id = a.id
-                               AND b.kind = 'cipher_tally')
              ORDER BY a.id",
         )
         .fetch_all(&self.db)
@@ -235,6 +236,8 @@ impl Scheduler {
                     EXISTS (SELECT 1 FROM board_entry b
                              WHERE b.attempt_id = a.id AND b.seq = 0 AND b.kind = 'configuration')
                         AS has_db_board,
+                    a.state = 'finishing' AND EXISTS (SELECT 1 FROM board_entry b
+                             WHERE b.attempt_id = a.id AND b.kind = 'result') AS has_board_result,
                     EXTRACT(EPOCH FROM e.start_at)::bigint AS start_at,
                     EXTRACT(EPOCH FROM e.end_at)::bigint AS end_at,
                     e.threshold, e.attestations_required, e.min_counted, e.verification_window_secs,
@@ -279,6 +282,11 @@ impl Scheduler {
             let edge = match d.state.as_str() {
                 "in_progress" => (now > d.end_at).then_some(Edge::Close),
                 "stopped" => self.stopped(&d, now).await?,
+                "finishing" if d.has_db_board && d.has_board_result => {
+                    let id = AttemptId::try_from(d.id).map_err(ApiError::internal)?;
+                    applied += usize::from(self.lifecycle.reconcile(id).await?);
+                    None
+                }
                 "finishing" => self.finishing(&d, now).await?.map(fail),
                 _ => None,
             };

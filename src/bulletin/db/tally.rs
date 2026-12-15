@@ -177,3 +177,51 @@ pub(super) async fn mirror_partial_verification(
     }
     Ok(())
 }
+
+/// Projects a canonical v1 result from its signed bytes [DF-27]. Result admission and terminal
+/// state depend on the attested board entry even when a result has no supported local decoding.
+pub(super) async fn mirror_result(
+    conn: &mut PgConnection,
+    attempt: Uuid,
+    entry: &BoardEntry,
+    config: &protocol::encoding::ElectionConfig,
+    counted: u32,
+) -> BoardResult<()> {
+    use protocol::ballot::Params;
+    use protocol::board::ElectionResult;
+    use protocol::finishing::decode_single_choice_result;
+
+    if config.reportInvalid {
+        return Ok(());
+    }
+    let frozen: Option<Value> = sqlx::query_scalar(
+        "SELECT e.ballot_params FROM election_attempt a JOIN election e ON e.id = a.election_id
+         WHERE a.id = $1 AND e.target = 'none'",
+    )
+    .bind(attempt)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(internal)?;
+    let Some(Ok(Params::SingleChoice(params))) =
+        frozen.map(|params| crate::dkg::frozen_ballot_params(config, params))
+    else {
+        return Ok(());
+    };
+    let posted = ElectionResult::abi_decode(&entry.payload).map_err(internal)?;
+    let Ok(result) = decode_single_choice_result(&posted.result, &params, u64::from(counted))
+    else {
+        return Ok(());
+    };
+    sqlx::query(
+        "INSERT INTO result (attempt_id, result, result_hash, created_at)
+         VALUES ($1, $2, $3, to_timestamp($4))",
+    )
+    .bind(attempt)
+    .bind(sqlx::types::Json(result))
+    .bind(posted.resultHash.as_slice())
+    .bind(i64::try_from(entry.timestamp).map_err(internal)?)
+    .execute(conn)
+    .await
+    .map_err(internal)?;
+    Ok(())
+}

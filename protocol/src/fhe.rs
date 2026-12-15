@@ -24,8 +24,11 @@ use tfhe::zk::{CompactPkeCrs, ZkComputeLoad, ZkPkeV2SupportedHashConfig};
 use tfhe::{CompactPublicKey, ProvenCompactCiphertextList, ServerKey, Unversionize, Versionize};
 
 use tfhe::conformance::ParameterSetConformant;
-use tfhe::integer::ciphertext::IntegerProvenCompactCiphertextListConformanceParams;
+use tfhe::integer::ciphertext::{
+    IntegerCiphertext, IntegerProvenCompactCiphertextListConformanceParams,
+};
 use tfhe::safe_serialization::{DeserializationConfig, SerializationConfig};
+use tfhe::shortint::ciphertext::NoiseLevel;
 use tfhe::shortint::parameters::v1_8::{
     V1_8_PARAM_KEYSWITCH_PKE_TO_SMALL_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128_ZKV2,
     V1_8_PARAM_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128,
@@ -550,24 +553,40 @@ pub fn read_ballot(
 /// Reads one entry of a cipher tally (`ballot::tally::tally_v1`, data formats §2): an
 /// `FheUint<W>` written with [`safe_serialize`], within [`ObjectKind::Ciphertext`]'s size limit
 /// and conformant to the compute parameters of `ctx.tfhe_params` and to `W = ctx.tally_width`
-/// ([DF-01], [DF-02]). [`Error::NotConformant`] also when `Id` is not `ctx.tally_width` bits
-/// wide.
+/// ([DF-01], [DF-02], [DF-25]). Tally blocks have empty carries and bounded noise. They can have
+/// different degrees after homomorphic operations or zero noise with a trivial LWE mask.
+/// [`Error::NotConformant`] also when `Id` is not `ctx.tally_width` bits wide.
 pub fn read_tally_entry<Id: tfhe::FheUintId>(
     ctx: &ElectionContext,
     bytes: &[u8],
 ) -> Result<tfhe::FheUint<Id>, Error>
 where
-    tfhe::FheUint<Id>: DeserializeOwned + Unversionize + Named + ParameterSetConformant,
-    <tfhe::FheUint<Id> as ParameterSetConformant>::ParameterSet: From<ClassicPBSParameters>,
+    tfhe::FheUint<Id>: DeserializeOwned + Unversionize + Named,
 {
     if tfhe::FheUint::<Id>::num_bits() != usize::from(ctx.tally_width) {
         return Err(Error::NotConformant);
     }
     let entry: tfhe::FheUint<Id> = read(bytes, ObjectKind::Ciphertext.size_limit())?;
-    if !entry.is_conformant(&ctx.tfhe_params.compute().into()) {
+    let (radix, id, tag, metadata) = entry.into_raw_parts();
+    let compute = ctx.tfhe_params.compute();
+    let expected = compute.to_shortint_conformance_param();
+    let blocks = radix.blocks();
+    if blocks.len() != Id::num_blocks(expected.message_modulus)
+        || !blocks.iter().all(|block| {
+            let noise = block.noise_level();
+            block.degree.get() <= expected.degree.get()
+                && compute.max_noise_level.validate(noise).is_ok()
+                && block.is_conformant(&tfhe::shortint::parameters::CiphertextConformanceParams {
+                    degree: block.degree,
+                    noise_level: noise,
+                    ..expected
+                })
+                && (noise != NoiseLevel::ZERO || block.is_trivial())
+        })
+    {
         return Err(Error::NotConformant);
     }
-    Ok(entry)
+    Ok(tfhe::FheUint::from_raw_parts(radix, id, tag, metadata))
 }
 
 /// What a host reads from the BBSC about an election attempt (wasm/Design.md §3).
@@ -832,6 +851,43 @@ mod tests {
         assert_eq!(
             read_tally_entry::<FheUint8Id>(&width(8), &vec![0; limit as usize + 1]).err(),
             Some(Error::TooLarge)
+        );
+    }
+
+    /// [DF-25] Accepts bounded tally metadata on a trivial ciphertext and rejects a
+    /// nonzero LWE mask claiming zero noise or a block with a nonempty carry.
+    #[test]
+    fn read_tally_accepts_trivial_blocks_and_checks_their_metadata() {
+        use tfhe::prelude::*;
+        use tfhe::shortint::ciphertext::Degree;
+        use tfhe::{FheUint2, FheUint2Id, with_server_key_as_context};
+
+        let ctx = ElectionContext {
+            tally_width: 2,
+            ..context()
+        };
+        let client = tfhe::ClientKey::generate(PARAMS.config());
+        let trivial = with_server_key_as_context(ServerKey::new(&client), || {
+            FheUint2::try_encrypt_trivial(1u8).unwrap()
+        });
+        let bytes = safe_serialize(&trivial).unwrap();
+        assert!(read_tally_entry::<FheUint2Id>(&ctx, &bytes).is_ok());
+
+        let compute = PARAMS.compute();
+        let (mut radix, id, tag, metadata) = FheUint2::encrypt(1u8, &client).into_raw_parts();
+        radix.blocks_mut()[0].set_noise_level(NoiseLevel::ZERO, compute.max_noise_level);
+        let bytes = safe_serialize(&FheUint2::from_raw_parts(radix, id, tag, metadata)).unwrap();
+        assert_eq!(
+            read_tally_entry::<FheUint2Id>(&ctx, &bytes).err(),
+            Some(Error::NotConformant)
+        );
+
+        let (mut radix, id, tag, metadata) = trivial.into_raw_parts();
+        radix.blocks_mut()[0].degree = Degree::new(compute.message_modulus.0);
+        let bytes = safe_serialize(&FheUint2::from_raw_parts(radix, id, tag, metadata)).unwrap();
+        assert_eq!(
+            read_tally_entry::<FheUint2Id>(&ctx, &bytes).err(),
+            Some(Error::NotConformant)
         );
     }
 

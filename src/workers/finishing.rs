@@ -1,4 +1,4 @@
-//! Canonical tally publication on the signed no-chain board.
+//! Tally publication, gated decryption and result posting on the signed no-chain board.
 
 use std::{fmt, io, panic::catch_unwind, sync::Arc, thread};
 
@@ -15,12 +15,14 @@ use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 use super::scheduler::TallyHook;
-use crate::bulletin::BoardError;
+use crate::bulletin::{BoardError, BulletinBoard, Phase};
 use crate::dkg::Coordinator;
 use crate::elections::transitions::Lifecycle;
 use crate::error::ApiError;
 use crate::registry::freeze::blob;
 use crate::secrets::BoxFuture;
+
+mod decryption;
 
 /// Advances Finishing attempts using the no-chain board.
 pub struct Finishing {
@@ -199,10 +201,26 @@ impl Finishing {
 impl TallyHook for Finishing {
     fn finishing(&self, attempt: AttemptId) -> BoxFuture<'_, ()> {
         Box::pin(async move {
-            if let Err(error) = self.publish(attempt).await {
-                tracing::warn!(attempt_id = %attempt, error = ?error, "could not publish cipher tally");
+            if let Err(error) = self.advance(attempt).await {
+                tracing::warn!(attempt_id = %attempt, ?error, "could not advance Finishing");
             }
         })
+    }
+}
+
+impl Finishing {
+    async fn advance(&self, attempt: AttemptId) -> Result<(), ApiError> {
+        let board = self.coordinator.ballot_board(attempt);
+        match board.phase().await? {
+            Phase::Closed => self.publish(attempt).await?,
+            Phase::Tallying => {
+                if let Some(input) = board.finishing_input().await? {
+                    self.advance_decryption(attempt, &board, input).await?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
     }
 }
 
