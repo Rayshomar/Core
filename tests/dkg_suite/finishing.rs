@@ -90,7 +90,25 @@ struct Attempt {
 
 impl Attempt {
     async fn with_posted_tally(db: &PgPool, counted: usize, wrong_width: bool) -> Self {
-        let mut c = Ceremony::new(db).await;
+        let attempt = Self::prepare(Ceremony::new(db).await, counted, wrong_width).await;
+        attempt.post_tally(counted).await;
+        attempt
+    }
+
+    async fn off_chain_ceremony(db: &PgPool) -> Ceremony {
+        let c = Ceremony::new(db).await;
+        sqlx::query(
+            "UPDATE election SET storage_strategy = 'offchain' WHERE current_attempt_id = $1",
+        )
+        .bind(Uuid::from(c.attempt))
+        .execute(db)
+        .await
+        .unwrap();
+        c
+    }
+
+    async fn prepare(mut c: Ceremony, counted: usize, wrong_width: bool) -> Self {
+        let db = &c.db;
         let probe = Arc::new(OpenProbe {
             inner: c.kek.clone(),
             opens: AtomicUsize::new(0),
@@ -133,10 +151,21 @@ impl Attempt {
         let (_, _, scheduler) = c.process(Arc::new(InsecureDev));
         scheduler.tick().await.unwrap();
         let params = c.params().await;
+        let config = c.configuration().await;
+        let off_chain = config.config.storageStrategy == 3;
         let mut states = Vec::new();
         for who in [Who::P256, Who::K1] {
             let (state, approval) = c.approval(&params, &backend, who);
-            c.post(&params, who, &approval).await;
+            let mut entry = c.entry(&params, &approval, off_chain);
+            if off_chain {
+                entry.data.uri = artifact_uri(entry.data.hash);
+                c.artifacts
+                    .set(&entry.data.uri, vec![approval.board_payload().into()]);
+            }
+            c.board
+                .post_dkg_message(entry.clone(), c.cast.f.by(who, &entry))
+                .await
+                .unwrap();
             states.push((who, state));
         }
         scheduler.tick().await.unwrap();
@@ -151,7 +180,25 @@ impl Attempt {
         for (who, mut state) in states {
             let party = state.party();
             for round in 0..backend.rounds() {
-                let inbox = c.round(&params, &backend, round, party).await;
+                let inbox: Vec<_> = messages(&c.log().await, round)
+                    .into_iter()
+                    .filter(|entry| entry.to == BROADCAST || entry.to == party)
+                    .map(|entry| {
+                        let fetched;
+                        let bytes = if entry.data.strategy == 3 {
+                            fetched = fetch(&ArtifactRef {
+                                hash: entry.data.hash,
+                                size: entry.data.size,
+                                uri: entry.data.uri.clone(),
+                            })
+                            .unwrap();
+                            &fetched[..]
+                        } else {
+                            &entry.payload
+                        };
+                        Message::from_board(&params, &backend, &entry, bytes).unwrap()
+                    })
+                    .collect();
                 dkg_round_with_publisher(
                     &mut state,
                     &backend,
@@ -169,7 +216,6 @@ impl Attempt {
                     .unwrap(),
             });
         }
-        let config = c.configuration().await;
         let ballot = SingleChoice::try_from(SingleChoiceJson {
             candidates: 2,
             allow_blank: false,
@@ -249,21 +295,7 @@ impl Attempt {
             })
         })
         .into();
-        let wire_entries: Vec<_> = entries
-            .iter()
-            .map(|bytes| Bytes::copy_from_slice(bytes))
-            .collect();
-        let payload = tally_wire(&wire_entries);
-        let cipher = reference(&payload, false);
-        let tally_hash = cipher.hash;
-        c.board
-            .post_tally(CipherTally {
-                cipherTally: cipher,
-                cipherTallyBytes: payload,
-                ..rules::tally(counted as u32)
-            })
-            .await
-            .unwrap();
+        let tally_hash = keccak256(tally_payload(&entries));
         assert!(share_is_live(&c).await);
         probe.opens.store(0, Ordering::SeqCst);
         Self {
@@ -277,6 +309,28 @@ impl Attempt {
             posted_at,
             tally_hash,
         }
+    }
+
+    async fn post_tally(&self, counted: usize) {
+        let payload = tally_payload(&self.entries);
+        let off_chain = self.config.config.storageStrategy == 3;
+        let mut cipher = reference(&payload, off_chain);
+        let inline = if off_chain {
+            cipher.uri = artifact_uri(cipher.hash);
+            self.c.artifacts.set(&cipher.uri, vec![payload]);
+            Bytes::new()
+        } else {
+            payload
+        };
+        self.c
+            .board
+            .post_tally(CipherTally {
+                cipherTally: cipher,
+                cipherTallyBytes: inline,
+                ..rules::tally(counted as u32)
+            })
+            .await
+            .unwrap();
     }
 
     fn worker(&self) -> Scheduler {
@@ -380,6 +434,14 @@ impl Attempt {
             )
             .await
     }
+}
+
+fn tally_payload(entries: &[Vec<u8>]) -> Bytes {
+    let wire_entries: Vec<_> = entries
+        .iter()
+        .map(|bytes| Bytes::copy_from_slice(bytes))
+        .collect();
+    tally_wire(&wire_entries)
 }
 
 async fn tick(worker: &Scheduler) {
@@ -743,4 +805,65 @@ async fn finishing_failures_follow_their_distinct_deadlines_and_shred_custody(db
         tick(&worker).await;
         assert_failed(&a.c, reason).await;
     }
+}
+
+/// [TD-11] The running scheduler posts Core's partial within the decryption window while
+/// an earlier attempt is still waiting for its cipher tally upload.
+#[sqlx::test(migrations = "db/migrations")]
+async fn running_worker_posts_core_partial_while_an_earlier_tally_upload_waits(db: PgPool) {
+    let earlier = Attempt::prepare(Attempt::off_chain_ceremony(&db).await, 0, false).await;
+    let mut later = Ceremony::new(&db).await;
+    later.artifacts = earlier.c.artifacts.clone();
+    let later = Attempt::prepare(later, 2, false).await;
+    later.post_tally(2).await;
+    assert!(Uuid::from(earlier.c.attempt) < Uuid::from(later.c.attempt));
+
+    let (coordinator, lifecycle, _) = later.c.process(Arc::new(InsecureDev));
+    let worker = Scheduler::new(
+        db.clone(),
+        lifecycle.clone(),
+        later.c.clock.clone(),
+        Arc::new(
+            Finishing::new(db.clone(), lifecycle, coordinator).with_tally_checks(true, || true),
+        ),
+    );
+    let (entered, release) = earlier.c.artifacts.hold_upload();
+    let (stop, shutdown) = watch::channel(false);
+    let running = tokio::spawn(worker.run(Duration::from_millis(20), shutdown));
+    tokio::time::timeout(Duration::from_secs(30), entered.notified())
+        .await
+        .expect("earlier tally did not reach artifact upload");
+    later
+        .quorum(AttestationSubject::Tally, later.tally_hash)
+        .await;
+    let deadline = later.posted_at + i64::from(later.deadlines().decryptionWindowSecs);
+    later.set_time(deadline);
+    let partial = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if let Some(entry) = later
+                .c
+                .log()
+                .await
+                .into_iter()
+                .find(|e| e.kind == u8::from(BoardEntryKind::PartialDecryption))
+            {
+                break entry;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("later attempt did not post a partial while the earlier upload was held");
+    assert!(partial.timestamp <= deadline as u64);
+    assert_eq!(
+        PartialDecryption::abi_decode(&partial.payload)
+            .unwrap()
+            .leaf,
+        B256::ZERO
+    );
+    assert!(posted_tallies(&earlier.c).await.is_empty());
+
+    stop.send(true).unwrap();
+    release.notify_one();
+    running.await.unwrap();
 }
