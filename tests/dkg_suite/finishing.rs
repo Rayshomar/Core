@@ -955,3 +955,37 @@ async fn managed_admission_refuses_an_oversized_inline_partial(db: PgPool) {
             .unwrap();
     assert_eq!(mirrored, 1);
 }
+
+/// [DF-25] [DF-26] [TD-04] [SM-05] An off-chain tally with a timely quorum must match its
+/// commitment before custody opens. The resulting Core partial uses an off-chain reference.
+#[sqlx::test(migrations = "db/migrations")]
+async fn off_chain_tally_commitment_is_checked_before_core_opens_custody(db: PgPool) {
+    let a = Attempt::prepare(Attempt::off_chain_ceremony(&db).await, 2, false).await;
+    a.post_tally(2).await;
+    let [tally]: [CipherTally; 1] = posted_tallies(&a.c).await.try_into().unwrap();
+    let uri = &tally.cipherTally.uri;
+    let original = tally_payload(&a.entries);
+    let evk = read_evk(&a.ctx, &a.authorities[0].finalized.public.evk).unwrap();
+    let mut alternate_entries = a.entries.clone();
+    alternate_entries[0] = with_server_key_as_context(evk, || {
+        safe_serialize(&FheUint2::try_encrypt_trivial(0).unwrap()).unwrap()
+    });
+    let mismatched = tally_payload(&alternate_entries);
+    assert_eq!(mismatched.len(), original.len());
+    assert_ne!(mismatched, original);
+    a.c.artifacts.set(uri, vec![mismatched]);
+    a.quorum(AttestationSubject::Tally, a.tally_hash).await;
+    let worker = a.worker();
+    a.assert_gated(&worker).await;
+
+    a.c.artifacts.set(uri, vec![original]);
+    tick(&worker).await;
+    assert!(a.probe.opens.load(Ordering::SeqCst) > 0);
+    let [partial]: [PartialDecryption; 1] = a.partials().await.try_into().unwrap();
+    assert_eq!(partial.leaf, B256::ZERO);
+    assert_eq!(partial.data.strategy, 3);
+    assert!(partial.payload.is_empty());
+    assert_eq!(partial.data.uri, artifact_uri(partial.data.hash));
+    let stored = a.c.artifacts.chunks.lock().unwrap();
+    assert!(partial.data.matches(&stored[&partial.data.uri][0]));
+}
