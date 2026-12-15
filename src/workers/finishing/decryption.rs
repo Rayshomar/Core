@@ -84,7 +84,10 @@ impl Finishing {
                 match board.post_partial_verification(leaf, verified).await {
                     Ok(_) | Err(BoardError::Duplicate) => {}
                     Err(BoardError::WrongPhase(_)) => return Ok(()),
-                    Err(error) => return Err(error.into()),
+                    Err(error) => tracing::warn!(
+                        attempt_id = %attempt, party = party + 1, %error,
+                        "could not record informational partial finding"
+                    ),
                 }
             }
             valid.extend(checked);

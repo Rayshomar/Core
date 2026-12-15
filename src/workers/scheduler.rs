@@ -36,17 +36,18 @@
 //!     end + `result_window_secs`: `invalid_partials` ([SM-23], BA-23, ADR-0067). With *q* of
 //!     them the scheduler waits for a posted result.
 //!   - a posted no-chain result triggers lifecycle reconciliation and terminal custody cleanup
-//!     ([SM-08]), independently of the tally and decryption pass.
+//!     ([SM-08]), independently of the Finishing passes. Core's first partial has its own pass
+//!     so tally publication and result processing cannot delay it ([TD-11]).
 //!
 //!   Each outcome is the engine's `fail` edge: board `fail(reason)` and
 //!   `election_attempt.failure_reason`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use futures_util::{StreamExt, stream};
+use futures_util::stream::{self, FuturesUnordered, StreamExt};
 use protocol::ids::AttemptId;
 use sqlx::PgPool;
 use tokio::sync::watch;
@@ -64,8 +65,13 @@ use crate::secrets::BoxFuture;
 /// Advances a Finishing attempt. Implementations for no-chain boards can be called on retry
 /// and after restart.
 pub trait TallyHook: Send + Sync + fmt::Debug {
-    /// The attempt is in `finishing`.
+    /// Publishes the tally for an attempt in `finishing`.
     fn finishing(&self, attempt: AttemptId) -> BoxFuture<'_, ()>;
+
+    /// Posts Core's first partial or processes the posted partials, on separate passes [TD-11].
+    fn decryption(&self, _attempt: AttemptId, _core_posted: bool) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
 }
 
 /// The hook when no tally backend is installed.
@@ -109,12 +115,22 @@ struct Due {
 // Leave capacity for normal lifecycle work and board admissions while ceremonies wait for I/O.
 const STARTING_CONCURRENCY: usize = 2;
 
+// Leave a first-partial slot available when an attempt waits for an off-chain tally [TD-11].
+const CORE_PARTIAL_CONCURRENCY: usize = 2;
+
 #[derive(Clone, Copy, Debug)]
 enum Pass {
     Deadlines,
     Starting,
     DkgDeadlines,
+    Finishing(FinishingWork),
+}
+
+#[derive(Clone, Copy, Debug)]
+enum FinishingWork {
     Tally,
+    CorePartial,
+    Result,
 }
 
 impl Scheduler {
@@ -137,7 +153,13 @@ impl Scheduler {
             self.run_pass(every, shutdown.clone(), Pass::Deadlines),
             self.run_pass(every, shutdown.clone(), Pass::Starting),
             self.run_pass(every, shutdown.clone(), Pass::DkgDeadlines),
-            self.run_pass(every, shutdown, Pass::Tally),
+            self.run_pass(
+                every,
+                shutdown.clone(),
+                Pass::Finishing(FinishingWork::Tally)
+            ),
+            self.run_core_partials(every, shutdown.clone()),
+            self.run_pass(every, shutdown, Pass::Finishing(FinishingWork::Result)),
         );
         tracing::info!("scheduler stopped");
     }
@@ -159,12 +181,46 @@ impl Scheduler {
                 Pass::Deadlines => self.tick_pass(false).await.map(drop),
                 Pass::Starting => self.tick_pass(true).await.map(drop),
                 Pass::DkgDeadlines => self.tick_dkg_deadlines().await.map(drop),
-                Pass::Tally => self.tick_tallies().await,
+                Pass::Finishing(work) => self.tick_finishing(work).await,
             };
             if let Err(error) = result {
                 tracing::warn!(?pass, %error, "scheduler tick failed");
             }
         }
+    }
+
+    async fn run_core_partials(&self, every: Duration, mut shutdown: watch::Receiver<bool>) {
+        let mut interval = tokio::time::interval(every);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut active = HashSet::new();
+        let mut queued = VecDeque::new();
+        let mut jobs = FuturesUnordered::new();
+        loop {
+            tokio::select! {
+                biased;
+                _ = shutdown.changed() => break,
+                Some(attempt) = jobs.next() => {
+                    active.remove(&attempt);
+                }
+                _ = interval.tick(), if queued.is_empty() => {
+                    match self.finishing_attempts(FinishingWork::CorePartial).await {
+                        Ok(attempts) => queued.extend(attempts.into_iter().filter(|id| !active.contains(id))),
+                        Err(error) => tracing::warn!(%error, "could not discover attempts awaiting Core's partial"),
+                    }
+                }
+            }
+            while jobs.len() < CORE_PARTIAL_CONCURRENCY {
+                let Some(attempt) = queued.pop_front() else {
+                    break;
+                };
+                active.insert(attempt);
+                jobs.push(async move {
+                    self.tally.decryption(attempt, false).await;
+                    attempt
+                });
+            }
+        }
+        while jobs.next().await.is_some() {}
     }
 
     /// One pass over every current attempt that is not in a terminal state (module docs); returns
@@ -175,27 +231,49 @@ impl Scheduler {
             self.tick_pass(true),
             self.tick_dkg_deadlines()
         );
-        self.tick_tallies().await?;
+        // A single tick advances each attempt by at most one Finishing stage.
+        self.tick_finishing(FinishingWork::Result).await?;
+        self.tick_finishing(FinishingWork::CorePartial).await?;
+        self.tick_finishing(FinishingWork::Tally).await?;
         Ok(deadlines? + starting? + dkg?)
     }
 
-    async fn tick_tallies(&self) -> Result<(), ApiError> {
+    async fn tick_finishing(&self, work: FinishingWork) -> Result<(), ApiError> {
+        for attempt in self.finishing_attempts(work).await? {
+            match work {
+                FinishingWork::Tally => self.tally.finishing(attempt).await,
+                FinishingWork::CorePartial => self.tally.decryption(attempt, false).await,
+                FinishingWork::Result => self.tally.decryption(attempt, true).await,
+            }
+        }
+        Ok(())
+    }
+
+    async fn finishing_attempts(&self, work: FinishingWork) -> Result<Vec<AttemptId>, ApiError> {
+        let tally_posted = !matches!(work, FinishingWork::Tally);
+        // The signed board admits Core first, so any posted partial moves work to the result pass.
+        // These are scheduling hints. The hook rechecks the signed state for its own pass.
+        let core_posted = matches!(work, FinishingWork::Result);
         let attempts: Vec<Uuid> = sqlx::query_scalar(
             "SELECT a.id FROM election e JOIN election_attempt a ON a.id = e.current_attempt_id
              WHERE a.state = 'finishing' AND e.target = 'none'
                AND EXISTS (SELECT 1 FROM board_entry b WHERE b.attempt_id = a.id
                            AND b.seq = 0 AND b.kind = 'configuration')
+               AND EXISTS (SELECT 1 FROM board_entry b WHERE b.attempt_id = a.id
+                           AND b.kind = 'cipher_tally') = $1
+               AND EXISTS (SELECT 1 FROM board_entry b WHERE b.attempt_id = a.id
+                           AND b.kind = 'partial_decryption') = $2
              ORDER BY a.id",
         )
+        .bind(tally_posted)
+        .bind(core_posted)
         .fetch_all(&self.db)
         .await
         .map_err(ApiError::internal)?;
-        for id in attempts {
-            self.tally
-                .finishing(AttemptId::try_from(id).map_err(ApiError::internal)?)
-                .await;
-        }
-        Ok(())
+        attempts
+            .into_iter()
+            .map(|id| AttemptId::try_from(id).map_err(ApiError::internal))
+            .collect()
     }
 
     async fn tick_dkg_deadlines(&self) -> Result<usize, ApiError> {

@@ -51,6 +51,8 @@ Each payload is the Solidity ABI encoding of the listed arguments as top-level f
 
 Canonical ABI checks include equality to the bytes of the re-encoded fields. The tally and partial payload bytes are the inner object committed by the BlobRef. The board's signed entry and the commitment to the counted list are separate.
 
+The managed development board applies the partial envelope and 64 KiB submitter signature limits at admission ([DF-26]). Finishing checks historical partial row sizes before loading the signed tail. Oversized records remain available through the historical board log.
+
 ## 3. Hashing and domain separation
 
 > **Status:** 🚧 Partly implemented: The shared encodings, including the no-chain ballot signature hash ([DF-20]) and `ElectionConfig` with `config_hash`, live in [`protocol::encoding`](../../protocol/src/encoding.rs) and are tested against Foundry vectors. The development tally and partial digests live in the [native backend](../../wasm/dkg/src/insecure_dev/decryption.rs). The eligibility leaves are in [`protocol::merkle`](../../protocol/src/merkle.rs), tested against OpenZeppelin vectors. Remaining: the replacement hash and the registration statistics (#59), the BBSC side (#26).

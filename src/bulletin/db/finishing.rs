@@ -1,5 +1,9 @@
 use super::*;
 
+// Partial ABI wrapper: tuple offset, four partial fields, four BlobRef fields and
+// the two dynamic lengths. Off-chain references carry a bounded bare CID and no inline bytes.
+const DEV_PARTIAL_ENTRY_LIMIT: usize = DEV_PARTIAL_LIMIT + 11 * 32;
+
 pub(crate) struct FinishingInput {
     pub(crate) config: Configuration,
     pub(crate) tally: CipherTally,
@@ -13,7 +17,10 @@ impl DbBoard {
     /// and replay the approvals of its exact hash before allowing the worker to open custody
     /// [TD-04] [TD-05] [TD-17] [SM-05]. The worker also binds the configuration to the
     /// authenticated DKG history.
-    pub(crate) async fn finishing_input(&self) -> BoardResult<Option<FinishingInput>> {
+    pub(crate) async fn finishing_input(
+        &self,
+        core_already_posted: bool,
+    ) -> BoardResult<Option<FinishingInput>> {
         let mut tx = self.pool.begin().await.map_err(internal)?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             .execute(&mut *tx)
@@ -38,11 +45,33 @@ impl DbBoard {
             .result_attestation_counts
             .values()
             .any(|&count| count >= q);
-        if (!core_posted && now > deadline) || (core_posted && !has_unchecked && !has_result_quorum)
+        if core_posted != core_already_posted
+            || (!core_posted && now > deadline)
+            || (core_posted && !has_unchecked && !has_result_quorum)
         {
             return Ok(None);
         }
         let seq = state.posted_tally()?.seq;
+        // Check lengths in the same snapshot before transferring any historical partial bytes
+        // or signatures into the worker [DF-26]. Public log readers still serve the original rows.
+        let oversized: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM board_entry
+                            WHERE attempt_id = $1 AND seq > $2 AND kind = 'partial_decryption'
+                              AND (octet_length(payload) > $3 OR octet_length(signature) > 65
+                                   OR octet_length(submitter_signature) > $4))",
+        )
+        .bind(self.id())
+        .bind(i64::try_from(seq).map_err(internal)?)
+        .bind(DEV_PARTIAL_ENTRY_LIMIT as i32)
+        .bind(::dkg::MAX_DKG_SIGNATURE_BYTES as i32)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(internal)?;
+        if oversized {
+            return Err(BoardError::InvalidPayload(
+                "historical partial exceeds the Finishing snapshot limit",
+            ));
+        }
         let entries = entries_in(&mut tx, self.id(), seq, None, None).await?;
         tx.commit().await.map_err(internal)?;
         let board = self.clone();

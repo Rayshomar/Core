@@ -15,7 +15,7 @@ use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 use super::scheduler::TallyHook;
-use crate::bulletin::{BoardError, BulletinBoard, Phase};
+use crate::bulletin::{BoardError, BulletinBoard};
 use crate::dkg::Coordinator;
 use crate::elections::transitions::Lifecycle;
 use crate::error::ApiError;
@@ -201,26 +201,26 @@ impl Finishing {
 impl TallyHook for Finishing {
     fn finishing(&self, attempt: AttemptId) -> BoxFuture<'_, ()> {
         Box::pin(async move {
-            if let Err(error) = self.advance(attempt).await {
-                tracing::warn!(attempt_id = %attempt, ?error, "could not advance Finishing");
+            if let Err(error) = self.publish(attempt).await {
+                tracing::warn!(attempt_id = %attempt, ?error, "could not publish tally");
             }
         })
     }
-}
 
-impl Finishing {
-    async fn advance(&self, attempt: AttemptId) -> Result<(), ApiError> {
-        let board = self.coordinator.ballot_board(attempt);
-        match board.phase().await? {
-            Phase::Closed => self.publish(attempt).await?,
-            Phase::Tallying => {
-                if let Some(input) = board.finishing_input().await? {
+    fn decryption(&self, attempt: AttemptId, core_posted: bool) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            let board = self.coordinator.ballot_board(attempt);
+            let result = async {
+                if let Some(input) = board.finishing_input(core_posted).await? {
                     self.advance_decryption(attempt, &board, input).await?;
                 }
+                Ok::<_, ApiError>(())
             }
-            _ => {}
-        }
-        Ok(())
+            .await;
+            if let Err(error) = result {
+                tracing::warn!(attempt_id = %attempt, ?error, "could not advance decryption");
+            }
+        })
     }
 }
 

@@ -35,6 +35,7 @@ use protocol::board::{
 use protocol::encoding::{
     BlobRef, BoardEntryKind, ElectionConfig, Party, board_entry_hash, session_id,
 };
+use protocol::finishing::DEV_PARTIAL_LIMIT;
 use protocol::ids::AttemptId;
 #[cfg(feature = "insecure-dev")]
 use protocol::signature::{eth_signed_message_hash, recover};
@@ -1232,7 +1233,8 @@ impl BulletinBoard for DbBoard {
     /// Enforces the log-derived window ([TD-04], [TD-05]), Core first ([TD-11], [SM-21]),
     /// and one signed partial per configured authority or an operator partial with leaf zero
     /// ([DF-13], [SM-32], [TD-12], [SM-33]). Each party counts once ([TD-13], [SM-34]).
-    /// Inline bytes must match the signed reference ([DF-05]).
+    /// Inline bytes must match the signed reference ([DF-05]). Managed development partials
+    /// and submitter signatures are bounded before encoding and signature verification [DF-26].
     fn post_partial(
         &self,
         partial: PartialDecryption,
@@ -1252,12 +1254,27 @@ impl BulletinBoard for DbBoard {
                     if partial.sessionId != own_session {
                         return Err(BoardError::InvalidPayload("session_id of another board"));
                     }
+                    let config = s.configuration()?;
+                    if config.config.backendId == ::dkg::INSECURE_DEV_BACKEND_ID {
+                        if partial.data.size > DEV_PARTIAL_LIMIT as u64
+                            || partial.payload.len() > DEV_PARTIAL_LIMIT
+                        {
+                            return Err(BoardError::InvalidPayload(
+                                "partial exceeds the development backend limit",
+                            ));
+                        }
+                        if signature
+                            .as_ref()
+                            .is_some_and(|sig| sig.len() > ::dkg::MAX_DKG_SIGNATURE_BYTES)
+                        {
+                            return Err(BoardError::InvalidSignature);
+                        }
+                    }
                     let payload = partial.abi_encode();
                     match (partial.leaf.is_zero(), signature) {
                         (true, None) => {}
                         (false, Some(signature)) => {
-                            let party = s
-                                .configuration()?
+                            let party = config
                                 .parties
                                 .iter()
                                 .find(|p| p.leaf == partial.leaf)
@@ -1278,7 +1295,7 @@ impl BulletinBoard for DbBoard {
                     if s.partial_parties.contains(&partial.leaf) {
                         return Err(BoardError::Duplicate);
                     }
-                    if partial.data.strategy != s.configuration()?.config.storageStrategy {
+                    if partial.data.strategy != config.config.storageStrategy {
                         return Err(BoardError::InvalidPayload("partial storage strategy"));
                     }
                     if !partial.has_valid_data() {
