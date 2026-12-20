@@ -35,6 +35,7 @@ use protocol::board::{
 use protocol::encoding::{
     BlobRef, BoardEntryKind, ElectionConfig, Party, board_entry_hash, session_id,
 };
+use protocol::finishing::DEV_PARTIAL_LIMIT;
 use protocol::ids::AttemptId;
 #[cfg(feature = "insecure-dev")]
 use protocol::signature::{eth_signed_message_hash, recover};
@@ -52,6 +53,10 @@ use crate::secrets::{BoxFuture, OperatorSigner};
 mod ballots;
 mod dkg;
 pub(crate) use dkg::{RoundState, RoundWindow};
+#[cfg(feature = "insecure-dev")]
+mod finishing;
+#[cfg(feature = "insecure-dev")]
+pub(crate) use finishing::FinishingInput;
 mod tally;
 #[cfg(test)]
 mod test_support;
@@ -138,6 +143,8 @@ impl fmt::Debug for DbBoard {
 struct PostedTally {
     guard: Option<tally::Guard>,
     timestamp: u64,
+    #[cfg(feature = "insecure-dev")]
+    seq: u64,
 }
 
 /// What the guards of an append need, derived from the log.
@@ -158,6 +165,7 @@ struct State {
     decryption_deadline: Option<u64>,
     /// Partials counted by configured party leaf, including Core's zero leaf ([TD-13], [SM-34]).
     partial_parties: HashSet<B256>,
+    partial_findings: HashMap<B256, bool>,
     /// Distinct verifiers of results and their counts by attested hash ([SM-22], [SM-23]).
     result_attesters: HashSet<Address>,
     result_attestation_counts: HashMap<B256, usize>,
@@ -278,12 +286,12 @@ impl State {
     /// Reads non-ballot guards from the log. Tally windows use the admission metadata on the
     /// immutable entry, so this read never loads the inline count list or cipher tally.
     async fn read(conn: &mut PgConnection, attempt: Uuid) -> BoardResult<Self> {
-        let rows: Vec<(String, Vec<u8>, i64)> = sqlx::query_as(
+        let rows: Vec<(String, Vec<u8>, i64, i64)> = sqlx::query_as(
             "SELECT kind, CASE WHEN kind = 'partial_decryption' THEN substring(payload FROM $2 FOR $3)
                                WHEN kind = 'dkg_message' THEN substring(payload FROM $4 FOR $5)
                                WHEN kind = 'cipher_tally' THEN coalesce(tally_guard, ''::bytea)
                                WHEN kind = 'result' THEN ''::bytea
-                               ELSE payload END, extract(epoch FROM created_at)::bigint
+                               ELSE payload END, extract(epoch FROM created_at)::bigint, seq
              FROM board_entry WHERE attempt_id = $1 AND kind IN
                  ('configuration', 'transition', 'dkg_message', 'cipher_tally',
                   'tally_attestation', 'partial_decryption', 'result')
@@ -309,10 +317,11 @@ impl State {
             tally_attesters: HashSet::new(),
             decryption_deadline: None,
             partial_parties: HashSet::new(),
+            partial_findings: HashMap::new(),
             result_attesters: HashSet::new(),
             result_attestation_counts: HashMap::new(),
         };
-        for (kind, payload, timestamp) in rows {
+        for (kind, payload, timestamp, _seq) in rows {
             match kind.as_str() {
                 "configuration" => {
                     state.configuration =
@@ -331,7 +340,11 @@ impl State {
                         TransitionAction::Abort | TransitionAction::Fail => {
                             state.phase = Phase::Failed
                         }
-                        TransitionAction::PartialVerification => {}
+                        TransitionAction::PartialVerification => {
+                            let finding = PartialVerification::abi_decode(&transition.data)
+                                .map_err(internal)?;
+                            state.partial_findings.insert(finding.leaf, finding.valid);
+                        }
                         action @ (TransitionAction::OpenDkgRound
                         | TransitionAction::CloseDkgRound) => {
                             let duration = state.configuration()?.config.deadlines.dkgRoundSecs;
@@ -351,6 +364,8 @@ impl State {
                     state.tally = Some(PostedTally {
                         guard: tally::Guard::decode(&payload)?,
                         timestamp: u64::try_from(timestamp).map_err(internal)?,
+                        #[cfg(feature = "insecure-dev")]
+                        seq: u64::try_from(_seq).map_err(internal)?,
                     });
                     state.phase = Phase::Tallying;
                 }
@@ -593,6 +608,27 @@ impl DbBoard {
         Ok(ballot)
     }
 
+    /// Reads the finalized list under the same board guards as `post_tally` [BT-15].
+    /// Releases the append lock before the worker reads ciphertexts or computes the tally.
+    #[cfg(feature = "insecure-dev")]
+    pub(crate) async fn tally_indices(&self) -> BoardResult<Option<Vec<u64>>> {
+        let attempt = self.id();
+        let mut tx = self.pool.begin().await.map_err(internal)?;
+        Self::lock_appends(&mut tx, attempt).await?;
+        let state = State::read(&mut tx, attempt).await?;
+        if state.phase != Phase::Closed || state.configuration()?.config.revotePolicy != SINGLE {
+            return Ok(None);
+        }
+        ballots::refresh(&mut tx, attempt).await?;
+        let indices = if ballots::has_pending(&mut tx, attempt).await? {
+            None
+        } else {
+            Some(ballots::counted_indices(&mut tx, attempt).await?)
+        };
+        tx.commit().await.map_err(internal)?;
+        Ok(indices)
+    }
+
     fn check_ballot_window(config: &ElectionConfig, timestamp: u64) -> BoardResult<()> {
         if !(config.startTime..config.endTime).contains(&timestamp) {
             return Err(BoardError::OutsideWindow);
@@ -797,6 +833,18 @@ impl DbBoard {
             BoardEntryKind::PartialDecryption => {
                 tally::mirror_partial(tx, self.id(), &entry, &state.configuration()?.parties)
                     .await?
+            }
+            BoardEntryKind::Result => {
+                if let Some(guard) = state.posted_tally()?.guard.as_ref() {
+                    tally::mirror_result(
+                        tx,
+                        self.id(),
+                        &entry,
+                        &state.configuration()?.config,
+                        guard.count,
+                    )
+                    .await?;
+                }
             }
             BoardEntryKind::DkgMessage if state.managed_dkg()? => {
                 dkg::mirror_message(tx, self.id(), state.configuration()?, &entry).await?;
@@ -1185,7 +1233,8 @@ impl BulletinBoard for DbBoard {
     /// Enforces the log-derived window ([TD-04], [TD-05]), Core first ([TD-11], [SM-21]),
     /// and one signed partial per configured authority or an operator partial with leaf zero
     /// ([DF-13], [SM-32], [TD-12], [SM-33]). Each party counts once ([TD-13], [SM-34]).
-    /// Inline bytes must match the signed reference ([DF-05]).
+    /// Inline bytes must match the signed reference ([DF-05]). Managed development partials
+    /// and submitter signatures are bounded before encoding and signature verification [DF-26].
     fn post_partial(
         &self,
         partial: PartialDecryption,
@@ -1205,12 +1254,27 @@ impl BulletinBoard for DbBoard {
                     if partial.sessionId != own_session {
                         return Err(BoardError::InvalidPayload("session_id of another board"));
                     }
+                    let config = s.configuration()?;
+                    if config.config.backendId == ::dkg::INSECURE_DEV_BACKEND_ID {
+                        if partial.data.size > DEV_PARTIAL_LIMIT as u64
+                            || partial.payload.len() > DEV_PARTIAL_LIMIT
+                        {
+                            return Err(BoardError::InvalidPayload(
+                                "partial exceeds the development backend limit",
+                            ));
+                        }
+                        if signature
+                            .as_ref()
+                            .is_some_and(|sig| sig.len() > ::dkg::MAX_DKG_SIGNATURE_BYTES)
+                        {
+                            return Err(BoardError::InvalidSignature);
+                        }
+                    }
                     let payload = partial.abi_encode();
                     match (partial.leaf.is_zero(), signature) {
                         (true, None) => {}
                         (false, Some(signature)) => {
-                            let party = s
-                                .configuration()?
+                            let party = config
                                 .parties
                                 .iter()
                                 .find(|p| p.leaf == partial.leaf)
@@ -1231,7 +1295,7 @@ impl BulletinBoard for DbBoard {
                     if s.partial_parties.contains(&partial.leaf) {
                         return Err(BoardError::Duplicate);
                     }
-                    if partial.data.strategy != s.configuration()?.config.storageStrategy {
+                    if partial.data.strategy != config.config.storageStrategy {
                         return Err(BoardError::InvalidPayload("partial storage strategy"));
                     }
                     if !partial.has_valid_data() {
@@ -1258,6 +1322,9 @@ impl BulletinBoard for DbBoard {
                 s.expect(&[Phase::Tallying])?;
                 if !s.partial_parties.contains(&leaf) {
                     return Err(BoardError::InvalidPayload("no partial for this party"));
+                }
+                if s.partial_findings.get(&leaf) == Some(&valid) {
+                    return Err(BoardError::Duplicate);
                 }
                 Ok(())
             },

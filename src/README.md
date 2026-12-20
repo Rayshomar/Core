@@ -33,6 +33,8 @@ All variables are checked at start-up and every problem is reported together; no
 
 Build with `cargo run --features insecure-dev` and set both DKG variables, `OPERATOR_KEY_REF` and `KEK_REF`. Install `curl` and use a Kubo RPC endpoint on a trusted network. Core uses `add` for uploads and `cat` for bounded downloads. HTTP and scheduled starts use the same coordinator and record `insecure-dev/v1` in the signed configuration. This backend is for development and tests only.
 
+To publish a cipher tally, run Core-API in a Linux VM configured with the **x86-64-v2-AES** CPU model. Core checks the CPU flags and recomputes a pinned reference vector before publication. See [Ballot Types §1.6](../docs/protocols/ballot-types.md#16-tally-platforms).
+
 The native integration test runs two authorities in process. Run it with the PostgreSQL test environment.
 
 ```sh

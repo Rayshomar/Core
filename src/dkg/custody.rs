@@ -136,6 +136,28 @@ impl Custody {
         Ok(share)
     }
 
+    /// Reads Core's authenticated share only while the already-validated tally still needs
+    /// the operator partial and the decryption window is open [TD-04] [TD-11] [SM-05].
+    #[cfg(feature = "insecure-dev")]
+    pub(super) async fn load_tally_share(
+        &self,
+        binding: &Binding,
+        board: &DbBoard,
+        tally_hash: B256,
+    ) -> Result<Option<Zeroizing<Vec<u8>>>, ApiError> {
+        let _turn = turn().await?;
+        let mut tx = self.db.begin().await.map_err(ApiError::internal)?;
+        let share = if matches!(context(&mut tx, binding).await?, Context::Live)
+            && board.can_open_partial_share(&mut tx, tally_hash).await?
+        {
+            self.read_share(&mut tx, binding).await?
+        } else {
+            None
+        };
+        tx.commit().await.map_err(ApiError::internal)?;
+        Ok(share)
+    }
+
     /// Persists the local DKG restart state before any share is durable. The coordinator
     /// serializes its round advancement and keeps the serialized state in zeroizing memory.
     pub async fn save_snapshot(&self, binding: &Binding, snapshot: &[u8]) -> Result<(), ApiError> {

@@ -35,7 +35,7 @@ Requirements:
 
 ### 2.1 Finishing payloads
 
-> **Status:** 📐 Designed in [ADR-0075](../adr/0075-fix-finishing-wire-formats-and-empty-tally.md). The outer board entries and their hash checks already exist in no-chain mode (§6). The shared inner codecs and Finishing producer are tracked in #42.
+> **Status:** ✅ Shared v1 readers, writers and commitments are implemented in [`protocol::finishing`](../../protocol/src/finishing.rs) and covered by the [payload conformance tests](../../protocol/tests/finishing_payloads.rs). The outer board entries and their hash checks are described in §6. The [no-chain Finishing worker](../../src/workers/finishing.rs) uses the canonical tally, partial and result payloads. The agent and verifier integrations are tracked in #44 and #45.
 
 Each payload is the Solidity ABI encoding of the listed arguments as top-level fields. The first field is a literal `string` tag.
 
@@ -50,6 +50,8 @@ Each payload is the Solidity ABI encoding of the listed arguments as top-level f
 - **[DF-27]** Result producers and readers MUST use the result layout and commitment in the table for unweighted `single_choice/v1` with `report_invalid = false`. The count array has one element per candidate, in candidate order. The flag equals the frozen `allow_blank`. When the flag is false, the encoded blank count is zero. When it is true, the blank count is the counted-list length minus the sum of the candidate counts. Readers MUST reject the wrong tag, noncanonical ABI and fields inconsistent with this configured shape and decoded result. Apply the shape-derived envelope bound before decoding.
 
 Canonical ABI checks include equality to the bytes of the re-encoded fields. The tally and partial payload bytes are the inner object committed by the BlobRef. The board's signed entry and the commitment to the counted list are separate.
+
+The managed development board applies the partial envelope and 64 KiB submitter signature limits at admission ([DF-26]). Finishing checks historical partial row sizes before loading the signed tail. Oversized records remain available through the historical board log.
 
 ## 3. Hashing and domain separation
 

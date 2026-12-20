@@ -33,6 +33,8 @@ pub mod credential;
 pub mod encoding;
 #[cfg(feature = "client")]
 pub mod fhe;
+#[cfg(feature = "client")]
+pub mod finishing;
 pub mod ids;
 pub mod merkle;
 pub mod sealed_secret;

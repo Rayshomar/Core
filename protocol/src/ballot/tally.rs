@@ -203,6 +203,18 @@ fn one_thread<R: Send>(key: &ServerKey, f: impl FnOnce() -> R + Send) -> R {
         .install(|| tfhe::with_server_key_as_context(key.clone(), f))
 }
 
+/// One safely serialized, width-specific zero under the approved EvK [TD-16].
+pub(crate) fn zero_entry<Id: FheUintId>(key: &ServerKey) -> Result<Vec<u8>, Error>
+where
+    FheUint<Id>: crate::fhe::TfheObject,
+{
+    one_thread(key, || {
+        let zero = FheUint::<Id>::try_encrypt_trivial(0u8)
+            .map_err(|_| Error::Fhe(crate::fhe::Error::NotConformant))?;
+        crate::fhe::safe_serialize(&zero).map_err(Error::Fhe)
+    })
+}
+
 /// Steps 1–3 of [`tally_v1`] for one ballot, in one one-thread pool.
 fn ballot_stages<Id: FheUintId>(
     ctx: &ElectionContext,

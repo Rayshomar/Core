@@ -374,7 +374,7 @@ For inline development ceremonies, Core can rebuild the EK, CRS and VK rows from
 
 **Life cycle:** Finishing; kept forever.
 
-**Proposed** for no-chain mode. The kind-5 append writes `tally` in its transaction, with the entry's timestamp as `computed_at` (the scheduler's post time) and a null `posted_tx_id`. A kind-7 append writes one `partial_decryption` row with the configuration's one-based party index, the BlobRef and share hash, and status `posted`. The entry determines its UUID and both timestamps. Action 8 of kind 9 updates its status to `valid` or `invalid` and sets `updated_at` from that entry. The log and its configuration can rebuild the mirror. Decryption guards read the log.
+**Proposed** for no-chain mode. The kind-5 append writes `tally` in its transaction, with the entry's timestamp as `computed_at` (the scheduler's post time) and a null `posted_tx_id`. A kind-7 append writes one `partial_decryption` row with the configuration's one-based party index, the BlobRef and share hash, and status `posted`. The entry determines its UUID and both timestamps. Action 8 of kind 9 updates its status to `valid` or `invalid` and sets `updated_at` from that entry. A kind-8 append writes the decoded JSON of a supported canonical single-choice result, with its attested hash and the entry timestamp ([DF-27]). The log and its configuration supply the data for rebuilding the mirrors. Decryption guards read the log.
 
 ### 4.12 `chain_tx` (Core-owned) — transaction outbox
 Every transaction Core sends, so work survives crashes and nonces stay consistent.
