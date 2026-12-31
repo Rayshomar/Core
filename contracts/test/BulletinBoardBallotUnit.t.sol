@@ -20,6 +20,18 @@ contract BulletinBoardBallotUnitTest is BallotFixture {
         assertFalse(published);
     }
 
+    /// @notice The fixed setup code only initializes the deploying board's storage.
+    function test_setupRejectsStandaloneInitialization() public {
+        BulletinBoard board = newBoard(DSC);
+        address setup = vm.computeCreateAddress(address(board), 1);
+        assertGt(setup.code.length, 0);
+        assertLe(setup.code.length, 24_576);
+        vm.expectRevert(IBulletinBoard.Unauthorized.selector);
+        initialize(BulletinBoard(setup), exampleConfig(1), exampleParties(), 2);
+        initialize(board, exampleConfig(1), exampleParties(), 2);
+        assertEq(uint8(board.phase()), uint8(IBulletinBoard.Phase.Locked));
+    }
+
     /// @notice [BS-16] An unsupported policy cannot admit ballots through either route.
     function test_unsupportedPolicyFailsClosed() public {
         BulletinBoard board = ballotBoard(1, 0, 2, true);

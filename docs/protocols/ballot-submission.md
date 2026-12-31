@@ -131,7 +131,7 @@ The voter pays gas. Everything after submission is the same as on the aided path
 
 ## 4. Re-voting and rejections
 
-> **Status:** 🚧 Partly implemented. The [BBSC](../../contracts/src/BulletinBoard.sol) enforces the cap and re-voting policies, including retries after rejection and write-once statuses with a witness for `skipped`. The no-chain worker posts write-once verdicts under `single`, with [status and rejection reason available by attempt and leaf](../../src/http/ballots.rs). The tally and counted-list publication are #28. No-chain `last_counts` is #61.
+> **Status:** 🚧 Partly implemented. The [BBSC](../../contracts/src/BulletinBoard.sol) enforces the cap and re-voting policies, including retries after rejection and write-once statuses with a witness for `skipped`. The no-chain worker posts write-once verdicts under `single`, with [status and rejection reason available by attempt and leaf](../../src/http/ballots.rs). The BBSC checks the posted counted list against the newest verified index of each verified leaf. No-chain `last_counts` is #61.
 
 The BBSC keeps, per leaf, the list of that credential's ballot indices and the index of the latest one.
 
@@ -148,7 +148,7 @@ Re-votes are visible per credential on chain. A coercer who learns the credentia
 
 ## 5. Verification and inclusion
 
-> **Status:** 🚧 The [no-chain worker](../../src/workers/verifier.rs) wakes on committed intake and polls independently of the scheduler. Attempts can progress while another attempt is waiting for public keys. The worker reads pending indices from the mirror, verifies the committed bytes using [`protocol::fhe::verify_ballot`](../../protocol/src/fhe.rs), and flushes ready batches of final statuses under `single`. The worker documents the no-chain rejection codes. The [BBSC](../../contracts/src/BulletinBoard.sol) accepts operator verification batches in step 4. The on-chain verification timeout is #28. [`encryption::check_inclusion`](../../wasm/encryption/src/lib.rs) reports included, mismatch or missing for the saved hash and requested leaf. The [CLI](../../cli/src/lib.rs) checks the no-chain log and reports the signed verdict. Browser and EVM worker integration follow.
+> **Status:** 🚧 The [no-chain worker](../../src/workers/verifier.rs) wakes on committed intake and polls independently of the scheduler. Attempts can progress while another attempt is waiting for public keys. The worker reads pending indices from the mirror, verifies the committed bytes using [`protocol::fhe::verify_ballot`](../../protocol/src/fhe.rs), and flushes ready batches of final statuses under `single`. The worker documents the no-chain rejection codes. The [BBSC](../../contracts/src/BulletinBoard.sol) accepts operator verification batches in step 4. It enforces the verification deadline and timeout. [`encryption::check_inclusion`](../../wasm/encryption/src/lib.rs) reports included, mismatch or missing for the saved hash and requested leaf. The [CLI](../../cli/src/lib.rs) checks the no-chain log and reports the signed verdict. Browser and EVM worker integration follow.
 
 **Core-API verification** (state `InProgress`, continuing in `Stopped`):
 1. The chain indexer sees `BallotSubmitted(leaf, index, payload_hash, …)`.
@@ -161,8 +161,8 @@ When the ballot came through Core-API's bundler endpoint, step 3 already ran bef
 
 **Order and deadline** ([BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap), [BA-16](../adr/Base_Architecture.md#ba-16-deadline-schedule)):
 - Under `last_counts`, Core verifies each leaf's ballots from newest to oldest. Once one is verified, the leaf's older pending ballots are marked `skipped` without verification, each with the newer verified ballot's index as witness.
-- **[BS-19]** Every ballot MUST have a final status within `verification_window_secs` after the end time. 🚧 The no-chain board accepts verification through the deadline. The scheduler moves a stopped attempt to `Finishing` once every status is final or calls `fail(verification_timeout)` if a ballot is still pending after the window ([`workers::scheduler`](../../src/workers/scheduler.rs), [BS-24]).
-- **[BS-24]** If a ballot is still `pending` when the verification window ends, the BBSC MUST allow the operator's `fail()` from `Closed` with reason `verification_timeout` ([ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md)). 🚧 `DbBoard` accepts this failure from `Closed` strictly after the deadline if the log still has a pending ballot. The BBSC is #28.
+- **[BS-19]** Every ballot MUST have a final status within `verification_window_secs` after the end time. ✅ Both boards accept verification through the deadline. The scheduler moves a stopped attempt to `Finishing` once every status is final or calls `fail(verification_timeout)` if a ballot is still pending after the window ([`workers::scheduler`](../../src/workers/scheduler.rs), [BS-24]).
+- **[BS-24]** If a ballot is still `pending` when the verification window ends, the BBSC MUST allow the operator's `fail()` from `Closed` with reason `verification_timeout` ([ADR-0067](../adr/0067-bulletin-board-and-life-cycle.md)). ✅ Both boards accept this failure strictly after the deadline if a ballot is still pending. [BBSC tests](../../contracts/test/BulletinBoardFinishing.t.sol)
 
 **Re-verification.** Before attesting the tally, every verifier repeats steps 2–3 for every ballot that can affect the counted list, and does not rely on Core's flags ([BA-22](../adr/Base_Architecture.md#ba-22-tally-attestations)). Anyone else can do the same with the CLI.
 
