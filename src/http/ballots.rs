@@ -1,10 +1,13 @@
 //! Voting support for signed no-chain ballots (ballot submission §7).
 
 use alloy_primitives::{B256, Bytes};
+use alloy_sol_types::SolValue;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use protocol::board::{BallotInputs, BallotSubmission};
+use axum::http::header::CONTENT_TYPE;
+use axum::response::IntoResponse;
+use protocol::board::BallotSubmission;
 use protocol::ids::AttemptId;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -16,7 +19,7 @@ use crate::error::{ApiError, ApiJson, ApiPath, ErrorBody};
 /// JSON space for hex ciphertext at the largest supported shape and the signed envelope.
 pub(super) const MAX_BODY: usize = 96 * 1024;
 
-/// Public no-chain encryption inputs in lowercase hex. Verify against the signed board
+/// Public no-chain encryption inputs as `abi.encode(BallotInputs)`. Verify against the signed board
 /// configuration and unlocked key publication before encryption [DF-05].
 #[utoipa::path(
     get,
@@ -25,7 +28,7 @@ pub(super) const MAX_BODY: usize = 96 * 1024;
     params(("attempt_id" = String, Path, description = "The no-chain attempt's UUID v7")),
     security(("bearer" = [])),
     responses(
-        (status = 200, description = "Public ballot parameters, EK and CRS", body = BallotInputs),
+        (status = 200, description = "ABI tuple of ballot parameters, EK and CRS (bytes, bytes, bytes)", content_type = "application/octet-stream"),
         (status = 400, description = "Invalid attempt ID", body = ErrorBody),
         (status = 401, description = "Missing or invalid token", body = ErrorBody),
         (status = 404, description = "No such no-chain attempt", body = ErrorBody),
@@ -35,12 +38,16 @@ pub(super) const MAX_BODY: usize = 96 * 1024;
 pub(super) async fn inputs(
     State(state): State<AppState>,
     ApiPath(attempt): ApiPath<AttemptId>,
-) -> Result<Json<BallotInputs>, ApiError> {
+) -> Result<impl IntoResponse, ApiError> {
     record_attempt_id(attempt);
     let lifecycle = state
         .lifecycle
         .ok_or_else(|| ApiError::ServiceUnavailable("ballot inputs are unavailable".into()))?;
-    Ok(Json(lifecycle.ballot_inputs(attempt).await?))
+    let inputs = lifecycle.ballot_inputs(attempt).await?;
+    Ok((
+        [(CONTENT_TYPE, "application/octet-stream")],
+        inputs.abi_encode(),
+    ))
 }
 
 /// Receipt from the committed no-chain board append.

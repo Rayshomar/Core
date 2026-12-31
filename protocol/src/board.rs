@@ -114,6 +114,16 @@ mod sol_types {
             bytes32 transcriptHash;
         }
 
+        /// Public no-chain ballot inputs. Check each against its signed reference [DF-05].
+        struct BallotInputs {
+            /// Canonical ballot parameter bytes [BT-14].
+            bytes params;
+            /// Serialized compact public key.
+            bytes ek;
+            /// Serialized common reference string.
+            bytes crs;
+        }
+
         /// Payload of a transition entry (kind 9).
         #[derive(Debug, Default, PartialEq, Eq, Hash)]
         struct Transition {
@@ -242,8 +252,9 @@ mod sol_types {
     }
 }
 pub use sol_types::{
-    Attestation, Ballot, BallotVerification, CipherTally, Configuration, DkgMessage, DkgRound,
-    ElectionResult, Eligibility, PartialDecryption, PartialVerification, PublishedKeys, Transition,
+    Attestation, Ballot, BallotInputs, BallotVerification, CipherTally, Configuration, DkgMessage,
+    DkgRound, ElectionResult, Eligibility, PartialDecryption, PartialVerification, PublishedKeys,
+    Transition,
 };
 
 /// The `to` of a DKG message sent to every party.
@@ -453,25 +464,6 @@ impl Ballot {
                 )
         })
     }
-}
-
-/// Public bytes for a no-chain voter. Check against the signed configuration and publication
-/// before use [DF-05]. No evaluation key or private key material is needed.
-#[derive(Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub struct BallotInputs {
-    /// Canonical ballot parameter bytes [BT-14].
-    #[cfg_attr(feature = "openapi", schema(value_type = String))]
-    #[serde(with = "crate::ids::strict_hex")]
-    pub params: Bytes,
-    /// Serialized compact public key.
-    #[cfg_attr(feature = "openapi", schema(value_type = String))]
-    #[serde(with = "crate::ids::strict_hex")]
-    pub ek: Bytes,
-    /// Serialized common reference string.
-    #[cfg_attr(feature = "openapi", schema(value_type = String))]
-    #[serde(with = "crate::ids::strict_hex")]
-    pub crs: Bytes,
 }
 
 /// One entry of a served no-chain board log, with both signatures (data formats §6, [DF-14]).

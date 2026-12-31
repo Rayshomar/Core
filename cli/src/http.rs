@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use alloy_primitives::{Address, B256, Bytes};
+use alloy_sol_types::SolValue;
 use anyhow::{Result, ensure};
 use protocol::board::{BallotInputs, BallotSubmission, BoardEntry};
 use protocol::ids::AttemptId;
@@ -146,9 +147,9 @@ impl BoardClient for HttpBoard {
     }
 
     fn inputs(&self) -> Result<BallotInputs> {
-        Ok(serde_json::from_slice(
-            &self.get("ballot-inputs", 12 << 20)?,
-        )?)
+        // 1 MiB EK, 4.5 MiB CRS, plus canonical parameters and ABI framing.
+        let bytes = self.get("ballot-inputs", 6 << 20)?;
+        Ok(BallotInputs::abi_decode_validate(&bytes)?)
     }
 
     fn leaves(&self) -> Result<Vec<u8>> {
