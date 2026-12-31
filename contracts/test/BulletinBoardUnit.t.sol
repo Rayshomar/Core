@@ -26,6 +26,7 @@ contract BulletinBoardUnitTest is Test {
         config.verifierPolicy.verifiers[0] = address(0x101);
         config.verifierPolicy.verifiers[1] = address(0x102);
         config.verifierPolicy.q = 2;
+        config.verifierPolicy.minCounted = 1;
         Party[] memory parties = new Party[](2);
         parties[0] = Party(keccak256("authority"), 2, abi.encodePacked(operator));
         parties[1] = Party(0, 2, abi.encodePacked(operator));

@@ -100,7 +100,6 @@ contract BulletinBoardFinishingTest is BallotFixture {
 
     /// @notice [BS-19] [BS-24] A late close cannot extend verification or bypass a pending ballot.
     function test_verificationTimeout() public {
-        vm.skip(true); // pending #28
         open(1, 1, 2);
         submit(board, false, false);
         vm.expectRevert(IBulletinBoard.InvalidPhase.selector);
@@ -120,7 +119,6 @@ contract BulletinBoardFinishingTest is BallotFixture {
 
     /// @notice [BS-19] [BS-24] [TD-05] [DF-05] Only the complete, ordered newest verified set can be posted.
     function test_countedListAndCommitment() public {
-        vm.skip(true); // pending #28
         open(1, 2, 2);
         submit(board, false, false);
         verified(true, 1);
@@ -160,7 +158,6 @@ contract BulletinBoardFinishingTest is BallotFixture {
 
     /// @notice [TD-04] [TD-05] [TD-17] Quorum cannot open an empty or undersized tally.
     function test_belowMinimum() public {
-        vm.skip(true); // pending #28
         for (uint64 n; n < 2; ++n) {
             vm.warp(1000);
             open(1, 2, 2);
@@ -183,7 +180,6 @@ contract BulletinBoardFinishingTest is BallotFixture {
 
     /// @notice [TD-04] [TD-15] Unapproved, duplicate, late and mismatched votes never open the gate.
     function test_missingQuorum() public {
-        vm.skip(true); // pending #28
         startTally(2);
         vm.expectRevert(IBulletinBoard.Unauthorized.selector);
         vote(OPERATOR);
@@ -204,7 +200,6 @@ contract BulletinBoardFinishingTest is BallotFixture {
 
     /// @notice [TD-04] [TD-11] [TD-12] [TD-13] [SM-21] [SM-32] [SM-33] [SM-34] One SAC can represent two distinct parties.
     function test_partyIdentityAndDeadlines() public {
-        vm.skip(true); // pending #28
         startTally(3);
         vote(V1);
         vm.warp(1019);
@@ -250,7 +245,6 @@ contract BulletinBoardFinishingTest is BallotFixture {
 
     /// @notice [SM-23] [SM-34] Missing parties permit only the threshold failure strictly after decryption.
     function test_missingPartials() public {
-        vm.skip(true); // pending #28
         window(3);
         contribute(OPERATOR, 0);
         contribute(SAC, AUTHORITY);
@@ -266,7 +260,6 @@ contract BulletinBoardFinishingTest is BallotFixture {
 
     /// @notice [TD-15] [SM-22] [SM-23] Findings cannot erase contributions. Votes cannot be pooled across hashes.
     function test_splitResult() public {
-        vm.skip(true); // pending #28
         window(2);
         vm.prank(OPERATOR);
         vm.expectRevert(IFinishing.InvalidFinding.selector);
@@ -299,7 +292,6 @@ contract BulletinBoardFinishingTest is BallotFixture {
 
     /// @notice [SM-22] [SM-23] [DF-27] A quorum blocks failure even if nobody has posted the result yet.
     function test_publicResultAfterDeadline() public {
-        vm.skip(true); // pending #28
         window(2);
         contribute(OPERATOR, 0);
         contribute(SAC, AUTHORITY);
@@ -328,7 +320,6 @@ contract BulletinBoardFinishingTest is BallotFixture {
 
     /// @notice [DF-05] [DF-25] [DF-26] The counted list stays inline even when tally and partial use IPFS.
     function test_storageAndOffchain() public {
-        vm.skip(true); // pending #28
         for (uint8 strategy = 2; strategy <= 3; ++strategy) {
             open(strategy, 1, 2);
             verified(false, 0);
@@ -359,7 +350,6 @@ contract BulletinBoardFinishingTest is BallotFixture {
 
     /// @notice [TD-05] [TD-17] A zero minimum must never let an empty election open decryption.
     function test_positiveMinimum() public {
-        vm.skip(true); // pending #28
         board = newBoard(DSC);
         ElectionConfig memory config = exampleConfig(1);
         config.verifierPolicy.minCounted = 0;
@@ -369,7 +359,6 @@ contract BulletinBoardFinishingTest is BallotFixture {
 
     /// @notice [TD-04] [TD-05] Single counts a successful retry. The development quorum may be one.
     function test_singleRetry() public {
-        vm.skip(true); // pending #28
         board = newBoard(DSC);
         finishing = IFinishing(address(board));
         ElectionConfig memory config = exampleConfig(1);

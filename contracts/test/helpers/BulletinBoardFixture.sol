@@ -50,6 +50,7 @@ abstract contract BulletinBoardFixture is EncodingVectorReader {
         config.verifierPolicy.verifiers[0] = address(0x501);
         config.verifierPolicy.verifiers[1] = address(0x502);
         config.verifierPolicy.q = 2;
+        config.verifierPolicy.minCounted = 1;
         config.wasmDigests = new WasmDigest[](0);
     }
 

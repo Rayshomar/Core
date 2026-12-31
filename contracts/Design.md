@@ -1,6 +1,6 @@
 # Smart Contracts — Design
 
-> **Status:** 🚧 BBSC configuration, DKG, ballot submission, verification statuses and voting closure implemented · **Scope:** BBSC, SAC, PSC, DSC and their use of ERC-4337 · **Last updated:** 2026-12-12
+> **Status:** 🚧 BBSC implemented through Finishing · **Scope:** BBSC, SAC, PSC, DSC and their use of ERC-4337 · **Last updated:** 2026-12-31
 >
 > Read [docs/overview.md](../docs/overview.md) first. Protocols used here: [eligibility](../docs/protocols/eligibility.md), [ballot submission](../docs/protocols/ballot-submission.md), [key generation](../docs/protocols/key-generation.md), [threshold decryption](../docs/protocols/threshold-decryption.md), [data formats](../docs/protocols/data-formats.md). The function reference lives in NatSpec (`forge doc`).
 
@@ -52,7 +52,7 @@ flowchart TB
 
 ## 2. BBSC: Bulletin Board Smart Contract
 
-> **Status:** 🚧 The board freezes configuration, eligibility and parties, records DKG messages and key references, accepts ballots, records their final statuses and closes voting. Tally and decryption are #28.
+> **Status:** ✅ The board records the attempt from initialization through an attested result, cancellation or failure. [Finishing conformance tests](test/BulletinBoardFinishing.t.sol)
 
 **Role.** The authoritative, public record of one election attempt ([P2](../docs/overview.md#10-design-principles)). Everything needed to verify the election is stored here or referenced from here by hash.
 
@@ -86,34 +86,38 @@ The BBSC mirrors the attempt's state ([overview §8](../docs/overview.md#8-elect
 | `Cancelled` | Cancelled | `cancel()` by the operator from `Locked` or `Open` only, never after voting ends ([BA-15](../docs/adr/Base_Architecture.md#ba-15-election-attempts-and-transitions)) |
 | `Failed` | Failed | `abort(reason)` by the operator from `Locked` when the DKG cannot complete ([BA-15](../docs/adr/Base_Architecture.md#ba-15-election-attempts-and-transitions)); `fail(reason)` by the operator from `Tallying` after the attestation deadline, or after the decryption deadline if fewer than *t* partials were posted ([BA-15](../docs/adr/Base_Architecture.md#ba-15-election-attempts-and-transitions), [BA-23](../docs/adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results)). `fail(verification_timeout)` from `Closed` when a ballot is still pending at the end of the verification window, and `fail(invalid_partials)` from `Tallying` when *t* or more partials were posted but no result has *q* attestations at the end of the result window ([BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule), [ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)) |
 
-[ADR-0075](../docs/adr/0075-fix-finishing-wire-formats-and-empty-tally.md) applies `attestation_timeout` after the tally attestation deadline when the count is below `min_counted`, even with *q* attestations. An empty counted list enters `Tallying` through the normal `postTally` call with the canonical zero tally. The tally and partial BlobRefs and result hash commit to the shared [Finishing payloads](../docs/protocols/data-formats.md#21-finishing-payloads). The BBSC implementation is tracked in #28.
+[ADR-0075](../docs/adr/0075-fix-finishing-wire-formats-and-empty-tally.md) applies `attestation_timeout` after the tally attestation deadline when the count is below `min_counted`, even with *q* attestations. An empty counted list enters `Tallying` through the normal `postTally` call with the canonical zero tally. The tally and partial BlobRefs and result hash commit to the shared [Finishing payloads](../docs/protocols/data-formats.md#21-finishing-payloads).
 
 ### 2.3 Functions
 
-See [`IBulletinBoard` NatSpec](src/interfaces/IBulletinBoard.sol) for implemented signatures, events, getters and errors. The planned tally and decryption functions are listed by their conceptual signatures.
+See [`IBulletinBoard`](src/interfaces/IBulletinBoard.sol) and its [`IFinishing` interface](src/interfaces/IFinishing.sol) for signatures, events, getters and errors.
 
 | Function | Caller | Phase | Effect |
 |---|---|---|---|
-| [`initialize`](src/interfaces/IBulletinBoard.sol#L167) | DSC | — | Sets configuration, eligibility and key holders; phase `Locked`. The configuration has no setter |
-| [`configHash`](src/interfaces/IBulletinBoard.sol#L178) | Anyone (view) | any | `config_hash` of the configuration, which every authority signs in DKG round 0 ([BA-21](../docs/adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)) |
-| [`postDkgMessage`](src/interfaces/IBulletinBoard.sol#L224) | Key holders (authorities via SAC with their leaf, Core via operator) | `Locked` | Appends a transcript message from the leaf's party; the leaf must be in the party list ([BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)) |
-| [`publishKeys`](src/interfaces/IBulletinBoard.sol#L242) | Operator | `Locked` | Records key BlobRefs |
-| [`abort`](src/interfaces/IBulletinBoard.sol#L261) | Operator | `Locked → Failed` | The DKG cannot complete; records the reason and blame ([BA-15](../docs/adr/Base_Architecture.md#ba-15-election-attempts-and-transitions)) |
-| [`unlock`](src/interfaces/IBulletinBoard.sol#L254) | Operator | `Locked → Open` | Requires keys published |
-| [`submitBallot`](src/interfaces/IBulletinBoard.sol#L329) | Registered SAC | `Open`, inside window | Records a `pending` ballot per the re-voting policy, if the leaf is not in the party list ([BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)) and is below `max_ballots_per_leaf` ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)); under `single` a new ballot is accepted only if all earlier ones of the leaf were rejected ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)) |
-| [`submitBallotDirect`](src/interfaces/IBulletinBoard.sol#L337) | EOA voter | `Open`, inside window | Verifies `leaf(voter, EOA, msg.sender, weight)`, then the same as above |
-| [`postVerification`](src/interfaces/IBulletinBoard.sol#L348) | Operator | `Open`, `Closed` | Sets each `pending` ballot's final status: `verified`, `rejected(reason)`, or `skipped` with the index of a newer `verified` ballot of the same leaf as witness (`last_counts` only). A final status never changes ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)) |
-| [`stop`](src/interfaces/IBulletinBoard.sol#L352) / [`close`](src/interfaces/IBulletinBoard.sol#L355) | Operator | `Open → Closed` | Stops accepting ballots |
-| `postTally(countedList, cipherTally)` | Operator | `Closed → Tallying` | Requires no pending ballot |
-| `attestTally(tallyHash)` | Verifier of the approved set (never the operator), as `msg.sender` in a plain transaction ([ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)) | `Tallying` | Records an attestation for the posted counted list and tally, made after re-verifying the ballots ([BA-22](../docs/adr/Base_Architecture.md#ba-22-tally-attestations)); *q* distinct ones open the decryption window if the counted list has at least `min_counted` entries |
-| `postPartialDecryption(leaf, data)` | Key holders: the operator first, then authorities via SAC with their leaf | `Tallying`, window open | Records the party's partial, at most one per party; authority partials are accepted only after the operator's ([BA-23](../docs/adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results), [BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)) |
-| `postPartialVerification(party, valid)` | Operator | `Tallying` | Records Core's verification result (informational) |
-| `attestResult(resultHash)` | Verifier of the approved set, as `msg.sender` in a plain transaction | `Tallying` | Records that the verifier checked the partials and combined them into this result ([BA-23](../docs/adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results)) |
-| `postResult(result)` | Anyone | `Tallying → Finished` | Requires *q* distinct result attestations for `keccak256(result)` |
-| [`cancel`](src/interfaces/IBulletinBoard.sol#L271) | Operator | `Locked` or `Open` → `Cancelled` | Requires the chain timestamp to be earlier than the voting end |
-| `fail(reason)` | Operator | see §2.2 | Terminal under the conditions in §2.2 |
+| [`initialize`](src/interfaces/IBulletinBoard.sol#L169) | DSC | — | Sets configuration, eligibility and key holders; phase `Locked`. The configuration has no setter |
+| [`configHash`](src/interfaces/IBulletinBoard.sol#L180) | Anyone (view) | any | `config_hash` of the configuration, which every authority signs in DKG round 0 ([BA-21](../docs/adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)) |
+| [`postDkgMessage`](src/interfaces/IBulletinBoard.sol#L226) | Key holders (authorities via SAC with their leaf, Core via operator) | `Locked` | Appends a transcript message from the leaf's party; the leaf must be in the party list ([BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)) |
+| [`publishKeys`](src/interfaces/IBulletinBoard.sol#L244) | Operator | `Locked` | Records key BlobRefs |
+| [`abort`](src/interfaces/IBulletinBoard.sol#L263) | Operator | `Locked → Failed` | The DKG cannot complete; records the reason and blame ([BA-15](../docs/adr/Base_Architecture.md#ba-15-election-attempts-and-transitions)) |
+| [`unlock`](src/interfaces/IBulletinBoard.sol#L256) | Operator | `Locked → Open` | Requires keys published |
+| [`submitBallot`](src/interfaces/IBulletinBoard.sol#L331) | Registered SAC | `Open`, inside window | Records a `pending` ballot per the re-voting policy, if the leaf is not in the party list ([BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)) and is below `max_ballots_per_leaf` ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)); under `single` a new ballot is accepted only if all earlier ones of the leaf were rejected ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)) |
+| [`submitBallotDirect`](src/interfaces/IBulletinBoard.sol#L339) | EOA voter | `Open`, inside window | Verifies `leaf(voter, EOA, msg.sender, weight)`, then the same as above |
+| [`postVerification`](src/interfaces/IBulletinBoard.sol#L350) | Operator | `Open`, `Closed` | Sets each `pending` ballot's final status: `verified`, `rejected(reason)`, or `skipped` with the index of a newer `verified` ballot of the same leaf as witness (`last_counts` only). A final status never changes ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)) |
+| [`stop`](src/interfaces/IBulletinBoard.sol#L354) / [`close`](src/interfaces/IBulletinBoard.sol#L357) | Operator | `Open → Closed` | Stops accepting ballots |
+| [`postTally`](src/interfaces/IFinishing.sol#L49) | Operator | `Closed → Tallying` | Requires no pending ballot and the complete counted list in ascending index order |
+| [`attestTally`](src/interfaces/IFinishing.sol#L52) | Verifier of the approved set (never the operator), as `msg.sender` in a plain transaction ([ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)) | `Tallying` | Records an attestation for the posted counted list and tally, made after re-verifying the ballots ([BA-22](../docs/adr/Base_Architecture.md#ba-22-tally-attestations)); *q* distinct ones open the decryption window if the counted list has at least `min_counted` entries |
+| [`postPartialDecryption`](src/interfaces/IFinishing.sol#L56) | Key holders: the operator first, then authorities via SAC with their leaf | `Tallying`, window open | Records the party's partial, at most one per party; authority partials are accepted only after the operator's ([BA-23](../docs/adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results), [BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)) |
+| [`postPartialVerification`](src/interfaces/IFinishing.sol#L59) | Operator | `Tallying` | Records Core's verification result (informational) |
+| [`attestResult`](src/interfaces/IFinishing.sol#L62) | Verifier of the approved set, as `msg.sender` in a plain transaction | `Tallying` | Records that the verifier checked the partials and combined them into this result ([BA-23](../docs/adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results)) |
+| [`postResult`](src/interfaces/IFinishing.sol#L65) | Anyone | `Tallying → Finished` | Requires *q* distinct result attestations for `keccak256(result)` |
+| [`cancel`](src/interfaces/IBulletinBoard.sol#L273) | Operator | `Locked` or `Open` → `Cancelled` | Requires the chain timestamp to be earlier than the voting end |
+| [`fail`](src/interfaces/IFinishing.sol#L69) | Operator | see §2.2 | Terminal under the conditions in §2.2 |
 
 State-changing functions emit events carrying everything an indexer needs, including the data itself when a BlobRef uses `calldata` ([data formats §4](../docs/protocols/data-formats.md#4-large-data-and-blob-references)). Under `storage`, corresponding getters return the bytes. The DSC identity is fixed by the board's constructor and checked during initialization.
+
+The board indexes each leaf's highest verified index and counts distinct verified leaves as batches arrive. Checking the length, strict order and each index against that lookup proves the list complete without scanning rejected or superseded ballots. The list stays inline even for off-chain tallies. Its commitment covers `abi.encode(uint64[])`.
+
+Verification runs through the configured end time plus the verification window, including after an early stop. Tally attestations run from publication through the attestation deadline. The qualifying *q*-th vote fixes the decryption deadline once. Result votes run from that opening through the decryption deadline plus the result window. Failure requires a strictly missed deadline. Publication of an attested result has no time limit.
 
 **Proposed:** The DKG transcript closes when the operator commits its hash with the key publication. Party indices start at 1 and the broadcast value is `0xffff`, matching the no-chain board. The EVM coordinator tracks round progress and off-chain availability.
 
@@ -220,24 +224,25 @@ The [Foundry gas snapshot](.gas-snapshot) measures the first ballot for a leaf w
 |---|---|---:|---:|
 | Calldata | `submitBallot` | 784,434 | 1,521,207 |
 | Calldata | `submitBallotDirect` | 786,088 | 1,522,463 |
-| Contract storage | `submitBallot` | 13,469,616 | 26,378,315 |
-| Contract storage | `submitBallotDirect` | 13,471,871 | 26,380,769 |
+| Contract storage | `submitBallot` | 13,469,667 | 26,378,366 |
+| Contract storage | `submitBallotDirect` | 13,472,124 | 26,381,022 |
 
 A dense ballot at the provisional limit in contract storage exceeds Ethereum's 16,777,216 gas per-transaction limit. The `calldata` and `offchain` strategies emit the ballot bytes. Benchmark #66 will use these measurements to set storage and payload limits for target chains. [EIP-7825](https://eips.ethereum.org/EIPS/eip-7825)
 
 ### 8.2 BBSC verification measurements
 
-The [Foundry gas snapshot](.gas-snapshot) also measures batches of pending ballots finalized as `verified`.
+The [Foundry gas snapshot](.gas-snapshot) also measures batches of pending ballots from one leaf finalized as `verified`, including the verification index updates.
 
 | Entries | Gas |
 |---|---:|
-| 1 | 72,436 |
-| 100 | 1,023,485 |
+| 1 | 124,019 |
+| 100 | 1,372,860 |
 
 ## 9. Repository layout and conventions
 ```
 contracts/
   src/BulletinBoard.sol      BBSC
+  src/BoardSetup.sol         shared storage and fixed setup code
   src/interfaces/           public interfaces and shared ABI types
   test/                      forge tests (incl. the cross-implementation vectors of ../test-vectors/)
   script/                    deployment scripts; encoding-vectors.sh and ballot-type-vectors.sh generate ../test-vectors/
@@ -245,7 +250,7 @@ contracts/
 - Toolchain and dependencies ([ADR-0064](../docs/adr/0064-development-conventions-and-toolchain.md)): the newest stable Solidity 0.8.x, pinned to one exact version; OpenZeppelin Contracts 5.x (`MerkleProof`, `P256`, `WebAuthn`, `Create2`); Safe for the DSC ([BA-14](../docs/adr/Base_Architecture.md#ba-14-deployer-contract)). The ERC-4337 base contracts follow the EntryPoint version (§10).
 - Future contract paths (**Proposed**): `src/SmartAccount.sol`, `src/Paymaster.sol`, `src/Deployer.sol`, with shared libraries under `src/libraries/` as needed.
 - EVM target (**Proposed**): `osaka`, the Solidity 0.8.37 default. Verify support on each deployment chain (§7).
-- The BBSC uses a size-optimized IR compiler profile. Its deployed runtime is 24,021 bytes, 555 bytes below the [EIP-170 limit](https://eips.ethereum.org/EIPS/eip-170).
+- The BBSC uses a size-optimized IR compiler profile. Its deployed runtime is 24,096 bytes, 480 bytes below the [EIP-170 limit](https://eips.ethereum.org/EIPS/eip-170). The constructor deploys [fixed setup code](src/BoardSetup.sol) to keep the board within this limit. Only `initialize` and `publishKeys` delegate to that immutable address. Both contracts inherit the same storage prefix, and all writes and events belong to the board. No separate linking or setup transaction is needed.
 - Every external function, event and error carries **NatSpec** (`@notice`, `@dev`, `@param`, `@return`); `forge doc` generates the reference.
 
 ## 10. Open questions
