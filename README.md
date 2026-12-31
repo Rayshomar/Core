@@ -19,7 +19,7 @@ Start with **[docs/overview.md](docs/overview.md)**: what Rayshomar and Rayshoma
 | [docs/adr/](docs/adr/README.md) | Why things are the way they are: the [base architecture](docs/adr/Base_Architecture.md) and later decision records (ADRs) |
 | [docs/protocols/](docs/protocols/) | Ballot types, eligibility, ballot submission, key generation, threshold decryption, data formats |
 | [wasm/Design.md](wasm/Design.md) | Client-side WASM modules and their native crate interfaces |
-| [cli/Design.md](cli/Design.md) | Native CLI and key-holder agent |
+| [cli/Design.md](cli/Design.md) | Native CLI and key-holder agent · [Run the CLI](cli/README.md) |
 | [contracts/Design.md](contracts/Design.md) | BBSC, SAC, PSC and DSC smart contracts |
 | [src/Design.md](src/Design.md) | Core-API service |
 | [db/Design.md](db/Design.md) | Database schema and data life cycle |
@@ -29,9 +29,9 @@ Start with **[docs/overview.md](docs/overview.md)**: what Rayshomar and Rayshoma
 ```
 docs/        overview, security model, base architecture and ADRs, protocol specs
 src/         Core-API (Rust, axum) — skeleton today
-protocol/    shared Rust crate used by the WASM modules, the CLI and Core-API (empty)
-cli/         rayshomar-cli, the native CLI and key-holder agent (stub)
-wasm/        client-side WebAssembly modules: signing, dkg, encryption, decryption (empty crates)
+protocol/    shared Rust crate used by the WASM modules, the CLI and Core-API
+cli/         rayshomar-cli, native registration and no-chain voting
+wasm/        client-side WebAssembly modules: signing, dkg, encryption, decryption
 contracts/   Solidity smart contracts (Foundry)
 db/          PostgreSQL dev stack, schema and migrations
 scripts/     repository tooling (requirement-ID check)

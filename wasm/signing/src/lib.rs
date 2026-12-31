@@ -55,12 +55,8 @@ pub fn generate_keypair(
     loop {
         getrandom::fill(&mut bytes[2..]).map_err(|_| Error::Randomness)?;
         if let Ok(key) = SigningKey::decode(&bytes[..]) {
-            let sealed = SealedSecret::seal(
-                Kind::SigningKey,
-                Default::default(),
-                passphrase,
-                &bytes[..],
-            )?;
+            let sealed =
+                SealedSecret::seal(Kind::SigningKey, Default::default(), passphrase, &bytes[..])?;
             return Ok((key.credential, sealed));
         }
     }
@@ -100,12 +96,17 @@ impl SigningKey {
         let scalar = &bytes[2..];
         let (secret, spk) = match kind {
             CredentialKind::P256 => {
-                let key = p256::ecdsa::SigningKey::from_slice(scalar).map_err(|_| Error::InvalidKey)?;
+                let key =
+                    p256::ecdsa::SigningKey::from_slice(scalar).map_err(|_| Error::InvalidKey)?;
                 let point = key.verifying_key().to_encoded_point(false);
-                (Secret::P256(key), Credential::new(kind, &point.as_bytes()[1..]))
+                (
+                    Secret::P256(key),
+                    Credential::new(kind, &point.as_bytes()[1..]),
+                )
             }
             CredentialKind::Secp256k1 => {
-                let key = k256::ecdsa::SigningKey::from_slice(scalar).map_err(|_| Error::InvalidKey)?;
+                let key =
+                    k256::ecdsa::SigningKey::from_slice(scalar).map_err(|_| Error::InvalidKey)?;
                 let point = key.verifying_key().to_encoded_point(false);
                 let hash = keccak256(&point.as_bytes()[1..]);
                 (Secret::Secp256k1(key), Credential::new(kind, &hash[12..]))

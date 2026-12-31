@@ -5,6 +5,7 @@ mod cli;
 mod client;
 mod finishing;
 mod intake;
+mod receipt;
 mod worker;
 
 // Share the protocol's key fixture without enabling its test-keys feature in the default

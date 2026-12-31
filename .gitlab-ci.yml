@@ -164,12 +164,6 @@ release-features:
       paths: [.cargo/registry, .cargo/git]
   script:
     - scripts/release-features.sh
-    # Temporary branch artifact for a workstation without the pinned Rust toolchain.
-    - cargo fmt --all
-    - git diff -- Cargo.lock cli wasm/signing protocol/src/board.rs src tests/dkg_suite/ballots > cli-toolchain.patch
-  artifacts:
-    paths: [cli-toolchain.patch]
-    expire_in: 1 day
 
 # sqlx-cli is installed once into a cached dir (version of db/README.md section 2).
 sqlx-check:

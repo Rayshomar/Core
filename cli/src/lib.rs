@@ -15,12 +15,13 @@ use protocol::credential::Credential;
 use protocol::fhe::{ElectionContext, TfheParams};
 use protocol::ids::{ElectionId, ExternalId};
 use protocol::merkle::{self, EligibilityProof, MerkleTree, Role};
+use protocol::signature::{eth_signed_message_hash, recover};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use signing::SigningKey;
 
-use http::{Api, BoardClient};
 pub use http::HttpBoard;
+use http::{Api, BoardClient};
 
 /// Create a new private file, refusing to overwrite an existing key or pending commitment.
 pub fn save_new(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -31,7 +32,9 @@ pub fn save_new(path: &Path, bytes: &[u8]) -> Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut file = options.open(path).with_context(|| format!("creating {}", path.display()))?;
+    let mut file = options
+        .open(path)
+        .with_context(|| format!("creating {}", path.display()))?;
     file.write_all(bytes)?;
     file.sync_all()?;
     Ok(())
@@ -84,7 +87,8 @@ pub fn register(url: &str, key: &SigningKey, token: &str) -> Result<Value> {
         participant_id: protocol::ids::Uuid7,
     }
     let api = Api::new(url)?;
-    let context: Registration = api.post("/v1/registration/context", &json!({"token": token}), 200)?;
+    let context: Registration =
+        api.post("/v1/registration/context", &json!({"token": token}), 200)?;
     let mut body = context.proof(key)?;
     body["token"] = json!(token);
     let registered: Registered = api.post("/v1/registration", &body, 201)?;
@@ -93,7 +97,10 @@ pub fn register(url: &str, key: &SigningKey, token: &str) -> Result<Value> {
 
 /// Prepare the Interface upload body for a voter only [EL-02] [EL-03].
 pub fn voter_upload(key: &SigningKey, context: &[u8]) -> Result<Value> {
-    ensure!(key.role() == Role::Voter, "authorities must register with a token");
+    ensure!(
+        key.role() == Role::Voter,
+        "authorities must register with a token"
+    );
     let context: Registration = serde_json::from_slice(context)?;
     let mut body = context.proof(key)?;
     body["role"] = json!("voter");
@@ -129,21 +136,73 @@ pub fn check_ballot(board: &HttpBoard, leaf: B256, hash: B256) -> Result<Value> 
     Ok(result)
 }
 
+/// Check the pre-submit file or the full printed receipt [BS-20] [CO-22].
+/// A signature authenticates the entry hash. Only the log binds it to this ballot.
+pub fn check_saved(board: &HttpBoard, bytes: &[u8]) -> Result<Value> {
+    #[derive(Deserialize)]
+    struct Saved {
+        attempt: protocol::ids::AttemptId,
+        leaf: B256,
+        payload_hash: B256,
+        #[serde(flatten)]
+        extra: serde_json::Map<String, Value>,
+    }
+    let mut saved: Saved = serde_json::from_slice(bytes)?;
+    ensure!(saved.attempt == board.attempt(), "wrong saved attempt");
+    let mut result = check_ballot(board, saved.leaf, saved.payload_hash)?;
+    saved.extra.remove("test_election");
+    if !saved.extra.is_empty() {
+        let receipt: http::Receipt = serde_json::from_value(Value::Object(saved.extra))?;
+        let digest = eth_signed_message_hash(receipt.entry_hash);
+        ensure!(
+            receipt.head_hash == receipt.entry_hash
+                && recover(digest, &receipt.signature) == Some(board.operator()),
+            "invalid operator receipt"
+        );
+        result["receipt_matches"] = json!(
+            result["entry_hash"] == json!(receipt.entry_hash) && result["seq"] == receipt.seq
+        );
+    }
+    Ok(result)
+}
+
 /// Build the proof locally from the committed leaf list [DF-05] [EL-10].
 fn membership(state: &board::Snapshot, bytes: &[u8], spk: &Credential) -> Result<EligibilityProof> {
     let eligibility = &state.config.eligibility;
-    ensure!(eligibility.leafList.matches(bytes), "leaf list commitment mismatch");
+    ensure!(
+        eligibility.leafList.matches(bytes),
+        "leaf list commitment mismatch"
+    );
     let entries = merkle::decode_leaf_list(bytes)?;
-    let leaves = entries.iter().map(|e| {
-        Ok(merkle::leaf(e.role.try_into()?, e.kind.try_into()?, &e.credential, e.weight))
-    }).collect::<Result<Vec<_>>>()?;
+    let leaves = entries
+        .iter()
+        .map(|e| {
+            Ok(merkle::leaf(
+                e.role.try_into()?,
+                e.kind.try_into()?,
+                &e.credential,
+                e.weight,
+            ))
+        })
+        .collect::<Result<Vec<_>>>()?;
     let tree = MerkleTree::new(&leaves)?;
     ensure!(tree.root() == eligibility.root, "eligibility root mismatch");
-    let index = entries.iter().position(|e| {
-        e.role == u8::from(Role::Voter) && e.kind == u8::from(spk.kind()) && e.credential.as_ref() == spk.value()
-    }).context("voter key is not eligible")?;
-    EligibilityProof::new(Role::Voter, spk.clone(), entries[index].weight, &tree, index)
-        .context("invalid voter proof")
+    let index = entries
+        .iter()
+        .position(|e| {
+            e.role == u8::from(Role::Voter)
+                && e.kind == u8::from(spk.kind())
+                && e.credential.as_ref() == spk.value()
+        })
+        .context("voter key is not eligible")?;
+    EligibilityProof::new(
+        Role::Voter,
+        spk.clone(),
+        entries[index].weight,
+        &tree,
+        index,
+    )
+    .context("invalid voter proof")
 }
 
 /// Encrypt locally and persist the commitment before sending [BS-02] [CO-21].
@@ -154,7 +213,10 @@ pub fn vote(board: &HttpBoard, key: &SigningKey, choices: &[u16], save: &Path) -
     ensure!(state.phase == "open", "board is not open");
     let config = &state.config.config;
     let keys = state.keys.as_ref().context("missing published keys")?;
-    ensure!(config.tfheVersion == "1.8.1" && config.zkComputeLoad == 2, "unsupported proof parameters");
+    ensure!(
+        config.tfheVersion == "1.8.1" && config.zkComputeLoad == 2,
+        "unsupported proof parameters"
+    );
     let proof = membership(&state, &board.leaves()?, key.credential())?;
     let BallotInputs { params, ek, crs } = board.inputs()?;
     ensure!(
@@ -178,7 +240,15 @@ pub fn vote(board: &HttpBoard, key: &SigningKey, choices: &[u16], save: &Path) -
         storage_strategy: config.storageStrategy,
         tally_width: config.tallyWidth,
     };
-    let ballot = encryption::encrypt_ballot(&context, &params, &ek, &crs, proof.leaf, proof.weight, choices)?;
+    let ballot = encryption::encrypt_ballot(
+        &context,
+        &params,
+        &ek,
+        &crs,
+        proof.leaf,
+        proof.weight,
+        choices,
+    )?;
     let request = BallotSubmission {
         role: proof.role,
         kind: proof.credential.kind(),
@@ -188,7 +258,9 @@ pub fn vote(board: &HttpBoard, key: &SigningKey, choices: &[u16], save: &Path) -
         bytes: ballot.ct,
         signature: Bytes::new(),
     };
-    let signed = encryption::no_chain_submission(attempt, request, |digest| key.sign(digest).unwrap_or_default());
+    let signed = encryption::no_chain_submission(attempt, request, |digest| {
+        key.sign(digest).unwrap_or_default()
+    });
     ensure!(!signed.signature.is_empty(), "ballot signing failed");
     let hash = ballot.payload_hash;
     let mut result = json!({

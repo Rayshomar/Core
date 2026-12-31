@@ -1,6 +1,6 @@
 # WASM Modules — Design
 
-> **Status:** 🚧 Partly implemented · **Scope:** client-side cryptography modules and their native crate interfaces · **Last updated:** 2026-12-23
+> **Status:** 🚧 Partly implemented · **Scope:** client-side cryptography modules and their native crate interfaces · **Last updated:** 2026-12-31
 >
 > Read [docs/overview.md](../docs/overview.md) first. Protocols used here: [ballot types](../docs/protocols/ballot-types.md), [eligibility](../docs/protocols/eligibility.md), [ballot submission](../docs/protocols/ballot-submission.md), [key generation](../docs/protocols/key-generation.md), [threshold decryption](../docs/protocols/threshold-decryption.md), [data formats](../docs/protocols/data-formats.md).
 
@@ -26,7 +26,7 @@ The WASM modules are the parts of Rayshomar-Core that run **on participants' dev
 
 | Module | Used by | Life-cycle state | Secrets handled | Status |
 |---|---|---|---|---|
-| [**signing**](#4-module-signing) | Aided voters, authorities | Ready (keygen, registration); later to sign UserOps | SSK | 📐 |
+| [**signing**](#4-module-signing) | Aided voters, authorities | Ready (keygen, registration); later to sign UserOps | SSK | 🚧 Local keys (§4) |
 | [**dkg**](#5-module-dkg) | Authorities, natively in the key-holder agent ([BA-08](../docs/adr/Base_Architecture.md#ba-08-native-key-holder-agent)); Core-API natively | Starting | Ephemeral HPKE key, $\mathrm{DSK}_k$ | 🚧 Signed rounds and HPKE (§5) |
 | [**encryption**](#6-module-encryption) | Voters | InProgress | Plaintext choices | 🚧 Rust ballot encryption and inclusion checks (§6) |
 | [**decryption**](#7-module-decryption) | Authorities, natively in the key-holder agent; Core-API natively | Finishing | $\mathrm{DSK}_k$ | 📐 (dev backend, [BA-06](../docs/adr/Base_Architecture.md#ba-06-threshold-key-backend)) |
@@ -72,6 +72,8 @@ Conventions:
 
 ## 4. Module: signing
 
+> **Status:** 🚧 The [local Rust backend](signing/src/lib.rs) generates and seals both SPK kinds, derives the registration message and signs digests and PoPs. See [conformance tests](signing/tests/conformance.rs). Browser bindings, WebAuthn and UserOps remain planned.
+
 **Purpose.** Create and use the participant's signing key pair (SSK/SPK) for registration ([eligibility](../docs/protocols/eligibility.md)) and for authenticating UserOps on the SAC ([ballot submission §2](../docs/protocols/ballot-submission.md#2-aided-path-erc-4337)).
 
 **Key backends** ([BA-12](../docs/adr/Base_Architecture.md#ba-12-signature-schemes)):
@@ -83,10 +85,12 @@ Conventions:
 
 | Function | Inputs | Output |
 |---|---|---|
-| `generate_keypair` | `kind` (`p256` / `secp256k1`), `wrapping_key` | `{ spk, sealed_ssk }` |
+| `generate_keypair` | `kind` (`p256` / `secp256k1`), role, passphrase | `{ spk, sealed_ssk }` |
 | `spk_from_webauthn` | WebAuthn attestation (COSE public key) | `spk` (P-256 `x‖y`) |
 | `registration_message` | `core_instance_id`, `election_id`, `attempt_no`, `external_id`, `kind`, `credential` | `reg_msg` (bytes32, [eligibility §2](../docs/protocols/eligibility.md#2-registration-state-ready)) |
-| `prove_possession` | `sealed_ssk`, `unlock_key`, `reg_msg` | `pop` |
+| `SigningKey::unlock` | `sealed_ssk`, passphrase | local signing key |
+| `SigningKey::prove_possession` | `reg_msg` | `pop` |
+| `SigningKey::sign` | digest | signature bytes |
 | `pop_from_webauthn` | WebAuthn assertion with `reg_msg` as the challenge | `pop` |
 | `user_op_hash` | UserOp, EntryPoint address, `chain_id` | `user_op_hash` (bytes32) |
 | `sign_user_op` | `sealed_ssk`, `unlock_key`, `user_op_hash` | signature bytes |
@@ -212,7 +216,7 @@ wasm-dist/                 build output (git-ignored)
 
 ## 9. Local use: `rayshomar-cli`
 
-See the [native CLI design](../cli/Design.md) for command flows and the key-holder agent.
+See the [CLI guide](../cli/README.md) for registration and no-chain voting and the [native CLI design](../cli/Design.md) for command flows and the key-holder agent.
 
 ## 10. Testing
 - **Unit tests** run natively on the `rlib`s (fast; no browser).

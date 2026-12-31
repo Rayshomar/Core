@@ -46,7 +46,13 @@ fn encrypted_files_are_create_only_and_roles_are_bound() {
         SealedSecret::from_bytes(&bytes).unwrap();
         assert!(!run(&dir, &args).status.success());
         assert_eq!(std::fs::read(dir.join(role)).unwrap(), bytes);
-        let args = ["register", "--key", role, "--upload-context", "context.json"];
+        let args = [
+            "register",
+            "--key",
+            role,
+            "--upload-context",
+            "context.json",
+        ];
         let export = run(&dir, &args);
         if role == "authority" {
             assert!(!export.status.success());

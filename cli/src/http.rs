@@ -42,11 +42,17 @@ impl Api {
         status: u16,
     ) -> Result<T> {
         let body = Zeroizing::new(serde_json::to_vec(request)?);
-        let response = self.agent.post(format!("{}{path}", self.base))
+        let response = self
+            .agent
+            .post(format!("{}{path}", self.base))
             .header("Content-Type", "application/json")
             .send(body.as_slice())?;
         ensure!(response.status() == status, "unexpected POST status");
-        let bytes = response.into_body().with_config().limit(16384).read_to_vec()?;
+        let bytes = response
+            .into_body()
+            .with_config()
+            .limit(16384)
+            .read_to_vec()?;
         Ok(serde_json::from_slice(&bytes)?)
     }
 }
@@ -62,7 +68,10 @@ pub struct HttpBoard {
 impl HttpBoard {
     /// Connect to the supplied Core-API origin. Board reads require its Main API bearer.
     pub fn new(base: &str, token: &str, attempt: AttemptId, operator: Address) -> Result<Self> {
-        ensure!(!token.is_empty() && !operator.is_zero(), "missing board credentials");
+        ensure!(
+            !token.is_empty() && !operator.is_zero(),
+            "missing board credentials"
+        );
         Ok(Self {
             api: Api::new(base)?,
             token: Zeroizing::new(token.to_owned()),
@@ -72,12 +81,21 @@ impl HttpBoard {
     }
 
     fn get(&self, path: &str, limit: u64) -> Result<Vec<u8>> {
-        let response = self.api.agent
-            .get(format!("{}/v1/attempts/{}/{path}", self.api.base, self.attempt))
+        let response = self
+            .api
+            .agent
+            .get(format!(
+                "{}/v1/attempts/{}/{path}",
+                self.api.base, self.attempt
+            ))
             .header("Authorization", format!("Bearer {}", self.token.as_str()))
             .call()?;
         ensure!(response.status() == 200, "unexpected GET status");
-        Ok(response.into_body().with_config().limit(limit).read_to_vec()?)
+        Ok(response
+            .into_body()
+            .with_config()
+            .limit(limit)
+            .read_to_vec()?)
     }
 }
 
@@ -128,7 +146,9 @@ impl BoardClient for HttpBoard {
     }
 
     fn inputs(&self) -> Result<BallotInputs> {
-        Ok(serde_json::from_slice(&self.get("ballot-inputs", 12 << 20)?)?)
+        Ok(serde_json::from_slice(
+            &self.get("ballot-inputs", 12 << 20)?,
+        )?)
     }
 
     fn leaves(&self) -> Result<Vec<u8>> {
@@ -136,6 +156,10 @@ impl BoardClient for HttpBoard {
     }
 
     fn submit(&self, ballot: &BallotSubmission) -> Result<Receipt> {
-        self.api.post(&format!("/v1/attempts/{}/ballots", self.attempt), ballot, 201)
+        self.api.post(
+            &format!("/v1/attempts/{}/ballots", self.attempt),
+            ballot,
+            201,
+        )
     }
 }

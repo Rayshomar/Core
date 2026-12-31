@@ -9,11 +9,11 @@ use alloy_primitives::{B256, Bytes, keccak256};
 use alloy_sol_types::SolValue;
 use dkg::{Backend, BoardMessages, Message, Params, State};
 use futures_util::{StreamExt, stream};
-#[cfg(feature = "insecure-dev")]
-use protocol::board::{BallotInputs, BallotSubmission};
 use protocol::board::{
     BROADCAST, BoardEntry, Configuration, DkgMessage, Transition, TransitionAction, inline_strategy,
 };
+#[cfg(feature = "insecure-dev")]
+use protocol::board::{BallotInputs, BallotSubmission};
 use protocol::encoding::{BlobRef, BoardEntryKind, ElectionConfig, session_id};
 use protocol::fhe::{BallotShape, TfheParams, crs_max_bits};
 use protocol::ids::AttemptId;

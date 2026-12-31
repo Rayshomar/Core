@@ -57,10 +57,15 @@ pub(crate) fn read(board: &impl BoardClient, target: Option<(B256, B256)>) -> Re
         ensure!(!page.entries.is_empty(), "empty or truncated board");
         let end = head.get_or_insert(page.head);
         for entry in page.entries {
-            verifier.verify_entry(&entry).map_err(|err| anyhow::anyhow!("invalid board {err:?}"))?;
+            verifier
+                .verify_entry(&entry)
+                .map_err(|err| anyhow::anyhow!("invalid board {err:?}"))?;
             if entry.seq == 0 {
                 let config = Configuration::abi_decode_validate(&entry.payload)?;
-                ensure!(config.testElection && config.config.coreOperator == operator, "invalid board configuration");
+                ensure!(
+                    config.testElection && config.config.coreOperator == operator,
+                    "invalid board configuration"
+                );
                 snapshot = Some(Snapshot {
                     config,
                     keys: None,
@@ -91,10 +96,15 @@ impl Snapshot {
                 let transition = Transition::abi_decode_validate(&entry.payload)?;
                 match Action::try_from(transition.action)? {
                     Action::PublishKeys => {
-                        ensure!(self.keys.is_none() && self.phase == "locked", "unexpected publication");
+                        ensure!(
+                            self.keys.is_none() && self.phase == "locked",
+                            "unexpected publication"
+                        );
                         self.keys = Some(PublishedKeys::abi_decode_validate(&transition.data)?);
                     }
-                    Action::Unlock if self.phase == "locked" && self.keys.is_some() => self.phase = "open",
+                    Action::Unlock if self.phase == "locked" && self.keys.is_some() => {
+                        self.phase = "open"
+                    }
                     Action::Unlock => bail!("unexpected unlock"),
                     Action::Stop | Action::Close => self.phase = "closed",
                     Action::Cancel => self.phase = "cancelled",
@@ -108,8 +118,12 @@ impl Snapshot {
                 let ballot = Ballot::abi_decode_validate(&entry.payload)?;
                 ensure!(ballot.index == self.ballots, "nonconsecutive ballot index");
                 self.ballots += 1;
-                if let Some((leaf, hash)) = target && self.found.is_none() && ballot.leaf == leaf {
-                    self.inclusion = encryption::check_inclusion(leaf, hash, std::slice::from_ref(&ballot));
+                if let Some((leaf, hash)) = target
+                    && self.found.is_none()
+                    && ballot.leaf == leaf
+                {
+                    self.inclusion =
+                        encryption::check_inclusion(leaf, hash, std::slice::from_ref(&ballot));
                     if self.inclusion == Inclusion::Included {
                         self.found = Some(Record {
                             index: ballot.index,
@@ -127,7 +141,9 @@ impl Snapshot {
                     ensure!(index < self.ballots, "unknown ballot index");
                     let status = BallotStatus::try_from(status)?;
                     ensure!(status != BallotStatus::Pending, "invalid verdict");
-                    if let Some(record) = &mut self.found && record.index == index {
+                    if let Some(record) = &mut self.found
+                        && record.index == index
+                    {
                         ensure!(record.status == BallotStatus::Pending, "repeated verdict");
                         record.status = status;
                     }

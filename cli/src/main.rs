@@ -16,7 +16,10 @@ use signing::SigningKey;
 use zeroize::Zeroizing;
 
 #[derive(Parser)]
-#[command(version, about = "Rayshomar native client. No-chain voting is for tests only.")]
+#[command(
+    version,
+    about = "Rayshomar native client. No-chain voting is for tests only."
+)]
 struct Cli {
     /// Core-API origin (HTTPS or loopback HTTP).
     #[arg(long, global = true, default_value = "http://127.0.0.1:4591")]
@@ -49,8 +52,10 @@ struct Board {
 
 impl Board {
     fn connect(&self, api: &str) -> Result<HttpBoard> {
-        let token = Zeroizing::new(std::env::var("RAYSHOMAR_BOARD_TOKEN")
-            .context("set RAYSHOMAR_BOARD_TOKEN for development board reads")?);
+        let token = Zeroizing::new(
+            std::env::var("RAYSHOMAR_BOARD_TOKEN")
+                .context("set RAYSHOMAR_BOARD_TOKEN for development board reads")?,
+        );
         HttpBoard::new(api, &token, self.attempt, self.operator)
     }
 }
@@ -88,10 +93,13 @@ enum Command {
     CheckBallot {
         #[command(flatten)]
         board: Board,
-        #[arg(long, value_parser = B256::from_strict_hex)]
-        leaf: B256,
-        #[arg(long, value_parser = B256::from_strict_hex)]
-        payload_hash: B256,
+        /// File created by vote --save or the full JSON receipt printed by vote.
+        #[arg(long, conflicts_with_all = ["leaf", "payload_hash"])]
+        receipt: Option<PathBuf>,
+        #[arg(long, required_unless_present = "receipt", value_parser = B256::from_strict_hex)]
+        leaf: Option<B256>,
+        #[arg(long, required_unless_present = "receipt", value_parser = B256::from_strict_hex)]
+        payload_hash: Option<B256>,
     },
     /// Print the verified no-chain election state.
     Inspect {
@@ -115,9 +123,14 @@ fn secret(prompt: &str) -> Result<Zeroizing<String>> {
 
 fn unlock(path: &Path) -> Result<SigningKey> {
     let mut bytes = Vec::new();
-    std::fs::File::open(path)?.take(256).read_to_end(&mut bytes)?;
+    std::fs::File::open(path)?
+        .take(256)
+        .read_to_end(&mut bytes)?;
     let sealed = SealedSecret::from_bytes(&bytes)?;
-    Ok(SigningKey::unlock(&sealed, secret("Passphrase: ")?.as_bytes())?)
+    Ok(SigningKey::unlock(
+        &sealed,
+        secret("Passphrase: ")?.as_bytes(),
+    )?)
 }
 
 fn run(cli: Cli) -> Result<Value> {
@@ -139,7 +152,10 @@ fn run(cli: Cli) -> Result<Value> {
             client::save_new(&key, &sealed.to_bytes())?;
             Ok(client::public_key(&spk))
         }
-        Command::Register { key, upload_context } => {
+        Command::Register {
+            key,
+            upload_context,
+        } => {
             let key = unlock(&key)?;
             if let Some(path) = upload_context {
                 return client::voter_upload(&key, &std::fs::read(path)?);
@@ -153,12 +169,27 @@ fn run(cli: Cli) -> Result<Value> {
             let choices = if choice.as_str() == "blank" {
                 vec![]
             } else {
-                vec![choice.parse::<u16>().context("expected an index or blank")?]
+                vec![
+                    choice
+                        .parse::<u16>()
+                        .context("expected an index or blank")?,
+                ]
             };
             client::vote(&board, &key, &choices, &save)
         }
-        Command::CheckBallot { board, leaf, payload_hash } => {
-            client::check_ballot(&board.connect(&cli.api)?, leaf, payload_hash)
+        Command::CheckBallot {
+            board,
+            receipt,
+            leaf,
+            payload_hash,
+        } => {
+            let board = board.connect(&cli.api)?;
+            if let Some(path) = receipt {
+                return client::check_saved(&board, &std::fs::read(path)?);
+            }
+            let leaf = leaf.context("missing leaf")?;
+            let hash = payload_hash.context("missing payload hash")?;
+            client::check_ballot(&board, leaf, hash)
         }
         Command::Inspect { board } => client::inspect(&board.connect(&cli.api)?),
     }

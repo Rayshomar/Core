@@ -1,6 +1,6 @@
 # Client Obligations
 
-> **Status:** 📐 Designed · **Scope:** what Core requires of every client that uses it: the Interface, third-party web or mobile clients, and other tools · **Last updated:** 2026-10-20
+> **Status:** 🚧 Partly implemented · **Scope:** what Core requires of every client that uses it: the Interface, third-party web or mobile clients, and other tools · **Last updated:** 2026-12-31
 >
 > Decisions: [BA-02 P5](../adr/Base_Architecture.md#ba-02-design-principles) (clients follow Core), [BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets) (hosting), [BA-19](../adr/Base_Architecture.md#ba-19-credential-life-cycle) (mapping retention, register early), [BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest) (release manifest), [BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability) (this document, bundlers, receipts, portability), [BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations) (privacy guidance), [ADR-0068](../adr/0068-v1-scope-archive-and-retention.md) (allowed origins deferred, log retention), [ADR-0070](../adr/0070-external-id-format-and-untagged-no-chain-signature-hash.md) (external IDs). Terms: [overview §12](../overview.md#12-notation-and-glossary). MUST/SHOULD/MAY per [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Each requirement starts with an ID `CO-nn` ([BA-01](../adr/Base_Architecture.md#ba-01-decision-records-and-documentation) point 4).
 
@@ -40,6 +40,9 @@ Key-holder agents and verifier tools are covered by their own protocols ([key ge
 - **[CO-17]** A client SHOULD encourage voters to vote well before the end time. Under `single`, a ballot still pending or rejected after the end cannot be retried ([BA-27](../adr/Base_Architecture.md#ba-27-accepted-v1-limitations)).
 
 ## 5. Receipts and inclusion
+
+> **Status:** 🚧 The [native CLI](../../cli/README.md) saves the no-chain commitment before submission and displays the operator-signed receipt ([CO-21], [CO-22]). The entry hash identifies the append in place of a transaction hash on this test board. The EVM and bundler paths remain planned.
+
 - **[CO-18]** A client that submits through Core-API's bundler endpoint MUST keep the signed submission receipt ([BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability)).
 - **[CO-19]** A client that submits through Core-API's bundler endpoint MUST include it in the voter's receipt ([BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability)).
 - **[CO-20]** If the endpoint gives none, the client SHOULD submit through another bundler ([BA-26](../adr/Base_Architecture.md#ba-26-client-obligations-and-portability)).
