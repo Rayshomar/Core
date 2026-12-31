@@ -72,7 +72,7 @@ We will compute the cipher tally in one canonical computation, `tally/v1`. It is
 
 - **Docs and requirements:**
   - [Ballot types §1](../protocols/ballot-types.md#1-the-ballot-type-framework): [BT-06] points to the report and this ADR; §1.5 with **[BT-15]** (the canonical computation) and **[BT-16]** (the self-test); new §1.6 with the platform list and **[BT-17]** (Core-API and verifiers on a listed platform).
-  - [Threshold decryption §3](../protocols/threshold-decryption.md#3-tally-attestations) step 4 and the last item of §6; [src/Design.md §6, §9 and §13](../../src/Design.md#6-background-workers) (the Tally worker's tree and pools, the platform); [wasm/Design.md §9](../../wasm/Design.md#9-local-use-rayshomar-cli) (`verify-tally`).
+  - [Threshold decryption §3](../protocols/threshold-decryption.md#3-tally-attestations) step 4 and the last item of §6; [src/Design.md §6, §9 and §13](../../src/Design.md#6-background-workers) (the Tally worker's tree and pools, the platform); [CLI proposed commands](../../cli/Design.md#1-proposed-commands) (`verify-tally`).
   - [Overview §12.1](../overview.md#121-abbreviations): *FFT*, *SIMD* and *x86-64-v2-AES*.
   - Status lines of BA-04 and BA-22.
 - **Built code affected:** none. The research harness in `research/tally-determinism/` stays as it is.

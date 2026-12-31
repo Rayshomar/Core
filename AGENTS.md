@@ -14,7 +14,8 @@ Start any design or implementation task by reading `docs/overview.md`, which als
 
 | Part | Dir | Role | Design doc |
 |---|---|---|---|
-| WASM modules | `wasm/` | Client-side crypto on participants' devices: `signing`, `dkg`, `encryption`, `decryption` (+ shared crate `protocol/` and native `rayshomar-cli` in `cli/`, BA-25). Authorities run `dkg`/`decryption` natively in the CLI's key-holder agent (BA-08) | `wasm/Design.md` |
+| WASM modules | `wasm/` | Client-side crypto crates (`signing`, `dkg`, `encryption`, `decryption`) using the shared crate in `protocol/` | `wasm/Design.md` |
+| Native CLI | `cli/` | Direct participation, verification, attestation and testing (BA-25). The key-holder agent runs `dkg` and `decryption` natively for authorities (BA-08) | `cli/Design.md` |
 | Smart contracts | `contracts/` (Foundry) | BBSC (bulletin board per election attempt), SAC (shared ERC-4337 account), PSC (paymaster), DSC (multisig deployer/treasury) | `contracts/Design.md` |
 | Core-API | `src/` (Rust, axum) | Orchestrates the election state machine, chain access via a `BulletinBoard` abstraction (EVM or DB), verifies ballots, sanitizes and tallies homomorphically, coordinates DKG and holds one key share, serves WASM | `src/Design.md` |
 | Core DB | `db/` (PostgreSQL) | Staging, cache of on-chain data, Core-owned state (outbox, jobs, registrations) | `db/Design.md` |
@@ -96,7 +97,7 @@ rustup target add wasm32-unknown-unknown && cargo install wasm-pack
 wasm-pack build wasm/<module> --target web --dev --out-dir ../../wasm-dist/<module>
 ```
 
-The repo builds against crates.io. A private mirror is configured per user in `~/.cargo/config.toml` (CI: `$CARGO_HOME/config.toml`), never in the repo; see the README.
+The repo builds against crates.io by default. A private mirror can be configured in the git-ignored `.cargo/config.toml` at the repository root or in the user's Cargo home config. CI uses `$CARGO_HOME/config.toml`. See [CONTRIBUTING.md](CONTRIBUTING.md#package-mirror).
 
 ## Key Dependencies
 

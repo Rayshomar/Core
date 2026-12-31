@@ -1008,7 +1008,7 @@ The [2026-10-11 review](../reviews/2026-10-11-security-ux-review.md) then found:
 
 ### Related
 
-- [ballot-submission.md §4–5](../protocols/ballot-submission.md#4-re-voting-and-rejections), [contracts/Design.md §2.3–2.4](../../contracts/Design.md#23-functions-conceptual), [security model S3, T10, T12, T22, T25](../security-model.md#4-threats-and-mitigations)
+- [ballot-submission.md §4–5](../protocols/ballot-submission.md#4-re-voting-and-rejections), [contracts/Design.md §2.3–2.4](../../contracts/Design.md#23-functions), [security model S3, T10, T12, T22, T25](../security-model.md#4-threats-and-mitigations)
 
 ## BA-21: Approval of the election parameters
 
@@ -1133,7 +1133,7 @@ Options considered: Core posts first, with open, attested result posting; Core p
 
 ### Related
 
-- [threshold-decryption.md](../protocols/threshold-decryption.md), [contracts/Design.md §2.3](../../contracts/Design.md#23-functions-conceptual), [security model T24](../security-model.md#4-threats-and-mitigations)
+- [threshold-decryption.md](../protocols/threshold-decryption.md), [contracts/Design.md §2.3](../../contracts/Design.md#23-functions), [security model T24](../security-model.md#4-threats-and-mitigations)
 
 ## BA-24: Signed release manifest
 
@@ -1207,7 +1207,7 @@ Participants and auditors must be able to take part in, or verify, an election w
 
 ### Related
 
-- [wasm/Design.md §8–9](../../wasm/Design.md#8-building-and-serving)
+- [WASM builds and serving](../../wasm/Design.md#8-building-and-serving), [native CLI design](../../cli/Design.md)
 
 ## BA-26: Client obligations and portability
 

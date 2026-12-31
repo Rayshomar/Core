@@ -2,6 +2,8 @@
 
 How to build the client-side modules. **Design:** [Design.md](Design.md). **Function reference:** rustdoc, which also ends up in the generated TypeScript `.d.ts` files.
 
+The native client and key-holder agent are described in the [CLI design](../cli/Design.md).
+
 > The DKG crate supports a native development ceremony. Browser packaging follows the setup in [Design.md §8](Design.md#8-building-and-serving).
 
 ## Requirements

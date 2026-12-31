@@ -144,11 +144,11 @@ In **no-chain mode**, which is for development and tests only, the EVM box is re
 
 | Part | Directory | Role | Design doc | Status |
 |---|---|---|---|---|
-| WASM modules | [`wasm/`](../wasm/) | Client-side cryptography run on participants' devices: in the browser for voters, natively in the key-holder agent for authorities | [wasm/Design.md](../wasm/Design.md) | 📐 |
+| WASM modules | [`wasm/`](../wasm/) | Cryptography crates for the browser and native callers | [wasm/Design.md](../wasm/Design.md) | 📐 |
 | Smart contracts | [`contracts/`](../contracts/) | On-chain bulletin board, accounts, paymaster and deployer | [contracts/Design.md](../contracts/Design.md) | 🚧 (BBSC configuration, early phases and DKG) |
 | Core-API | [`src/`](../src/) | Orchestrates elections, talks to chains, verifies and tallies | [src/Design.md](../src/Design.md) | 🚧 (configuration, errors, auth and the `dev` secret backend built) |
 | Core DB | [`db/`](../db/) | Election state, staging, internal job state | [db/Design.md](../db/Design.md) | 📐 |
-| CLI | `cli/` ([BA-25](adr/Base_Architecture.md#ba-25-native-cli-and-repository-layout)) | Native tool for direct participation, the authorities' key-holder agent ([BA-08](adr/Base_Architecture.md#ba-08-native-key-holder-agent)), testing, verification and attestation | [wasm/Design.md](../wasm/Design.md#9-local-use-rayshomar-cli) | 📐 |
+| CLI | [`cli/`](../cli/) ([BA-25](adr/Base_Architecture.md#ba-25-native-cli-and-repository-layout)) | Native tool for direct participation, the authorities' key-holder agent ([BA-08](adr/Base_Architecture.md#ba-08-native-key-holder-agent)), testing, verification and attestation | [cli/Design.md](../cli/Design.md) | 📐 |
 | Protocol specs | [`docs/protocols/`](protocols/) | Cross-cutting protocol definitions shared by all parts | see [doc map](#13-documentation-map-and-conventions) | 🚧 (data formats §3–6 in `protocol/`) |
 
 ### 5.1 WASM modules
@@ -158,7 +158,7 @@ Rust crates compiled to WebAssembly, or used natively by the CLI, and run on the
 3. **Encryption.** Encodes the voter's choices according to the ballot type, encrypts them under the EK with a ZK proof bound to the election, hashes the payload, and builds and signs the UserOp. After submission it checks that the hash recorded on chain matches.
 4. **Decryption.** Lets each key holder produce a partial decryption of the encrypted tally, with a proof that it was done correctly. It refuses unless the approved verifiers have attested on chain that the tally is genuine and it counts enough ballots ([BA-22](adr/Base_Architecture.md#ba-22-tally-attestations)).
 
-Authorities run the DKG and decryption crates natively in the **key-holder agent**, part of `rayshomar-cli`, never in a page served by the Interface ([BA-08](adr/Base_Architecture.md#ba-08-native-key-holder-agent)). Until a production key backend is chosen, development uses an insecure test backend ([BA-06](adr/Base_Architecture.md#ba-06-threshold-key-backend)).
+Authorities run the DKG and decryption crates natively in the [key-holder agent](../cli/Design.md#2-key-holder-agent), part of `rayshomar-cli`, never in a page served by the Interface ([BA-08](adr/Base_Architecture.md#ba-08-native-key-holder-agent)). Until a production key backend is chosen, development uses an insecure test backend ([BA-06](adr/Base_Architecture.md#ba-06-threshold-key-backend)).
 
 ### 5.2 Smart contracts
 1. **BBSC — Bulletin Board Smart Contract.** One per election attempt. It holds the configuration, the eligibility root, keys and their hashes, the DKG transcript, ballots and their verification flags, the encrypted tally, partial decryptions with proofs, and the final result. It enforces the voting time window.
@@ -536,7 +536,8 @@ Symbols are written as LaTeX math (`$…$`); Mermaid diagrams use plain text suc
 | [docs/protocols/threshold-decryption.md](protocols/threshold-decryption.md) | Partial decryption, proofs and combining |
 | [docs/protocols/data-formats.md](protocols/data-formats.md) | Serialization, hashing and large-blob references |
 | [docs/protocols/client-obligations.md](protocols/client-obligations.md) | What Core requires of the Interface and other clients |
-| [wasm/Design.md](../wasm/Design.md) | Each WASM module, its functions and local use |
+| [wasm/Design.md](../wasm/Design.md) | Module interfaces, WASM builds and serving |
+| [cli/Design.md](../cli/Design.md) | Native CLI commands, key-holder agent and end-to-end testing |
 | [contracts/Design.md](../contracts/Design.md) | Each contract's role, state and access control |
 | [src/Design.md](../src/Design.md) | Core-API's internal structure and relationships |
 | [db/Design.md](../db/Design.md) | Every table and column, and its life cycle |

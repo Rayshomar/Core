@@ -10,7 +10,7 @@ Thank you for your interest in contributing to this project.
 
 ## Development Setup
 
-1. Install [rustup](https://rustup.rs/), Docker, [Foundry](https://book.getfoundry.sh/) and Python 3. rustup installs the toolchain pinned in `rust-toolchain.toml` (with `rustfmt`, `clippy` and the `wasm32-unknown-unknown` target) on the first `cargo` call.
+1. Install [rustup](https://rustup.rs/), Docker, [Foundry](https://book.getfoundry.sh/) and Python 3. rustup installs the toolchain pinned in `rust-toolchain.toml` (with the `wasm32-unknown-unknown` target) on the first `cargo` call.
 2. Start the database and point the tests at it ([db/README.md](db/README.md)):
    ```bash
    (cd db && docker compose up -d)
@@ -21,7 +21,7 @@ Thank you for your interest in contributing to this project.
 
 ### Package mirror
 
-The repository builds against crates.io. To use a private registry mirror, put the source replacement in your own `~/.cargo/config.toml` (or `$CARGO_HOME/config.toml`), never in the repository:
+The repository builds against crates.io by default. To use a private registry mirror for this checkout, put the source replacement in the ignored `.cargo/config.toml` at the repository root. To use it across projects, put it in your Cargo home config (`~/.cargo/config.toml` by default):
 
 ```toml
 [source.crates-io]
@@ -31,12 +31,12 @@ replace-with = "mirror"
 registry = "sparse+https://nexus.example.com/repository/crates-proxy/"
 ```
 
-The CI runner gets the same file through the `CARGO_CONFIG_TOML` variable (see [CI](#ci)).
+CI can supply its own Cargo config through the `CARGO_CONFIG_TOML` variable (see [CI](#ci)). The local config is excluded from the Docker build context. For Docker builds that use a mirror, pass the config explicitly as the [`cargo_config` build secret](src/README.md#run-in-docker).
 
 ## Making Changes
 
 - Keep changes focused and related to the issue. Commit messages follow `#<issue> <Type>(<scope>): <summary>` (see `git log`).
-- Follow the existing code style and the conventions and the "When you change X, update Y" table in [CLAUDE.md](CLAUDE.md): cite requirement IDs, update status markers and docs in the same MR.
+- Follow the existing code style and the conventions and the "When you change X, update Y" table in [AGENTS.md](AGENTS.md): cite requirement IDs, update status markers and docs in the same MR.
 - Add or update tests for behavioral changes. Security-critical work is test-first: conformance tests are committed to the issue branch before the implementation, disabled with `#[ignore = "pending #<issue>"]` / `vm.skip(true)` ([ADR-0073](docs/adr/0073-conformance-tests-on-the-issue-branch-and-reviews-in-the-issue-mr.md)).
 - Review findings are fixed in the same MR; they are not filed as separate issues.
 - Do not commit generated files, local configuration, build artifacts or credentials.
