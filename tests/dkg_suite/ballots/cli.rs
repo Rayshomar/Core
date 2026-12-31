@@ -8,7 +8,6 @@ use super::*;
 /// [BS-02] [BS-20] [CO-21] [CO-22] [DF-05] [DF-14] [DF-20] [EL-10]
 /// Follow the signed log, encrypt and submit, then independently check the saved commitment.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #43"]
 async fn native_vote_and_inclusion(db: PgPool) {
     let e = ElectionFixture::open(&db, 2).await;
     let attempt = e.ceremony.attempt;

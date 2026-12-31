@@ -87,6 +87,8 @@ getrandom = "0.4.1"
 tfhe = { version = "=1.8.1", default-features = false }
 
 [dev-dependencies]
+rayshomar-cli = { path = "cli" }
+signing = { path = "wasm/signing" }
 # The WebAuthn challenges of the registration conformance tests.
 base64 = "0.22.1"
 cid = { version = "0.11.3", default-features = false, features = ["alloc"] }

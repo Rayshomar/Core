@@ -52,7 +52,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use alloy_primitives::{Address, B256};
-use protocol::board::BallotSubmission;
+use protocol::board::{BallotInputs, BallotSubmission};
 use protocol::encoding::BlobRef;
 use protocol::ids::AttemptId;
 use serde::Serialize;
@@ -301,6 +301,15 @@ pub trait DkgHook: Send + Sync + fmt::Debug {
         None
     }
 
+    /// Public encryption inputs from the signed publication [DF-05].
+    fn ballot_inputs(&self, _: AttemptId) -> BoxFuture<'_, Result<BallotInputs, ApiError>> {
+        Box::pin(async {
+            Err(ApiError::ServiceUnavailable(
+                "ballot inputs are unavailable".into(),
+            ))
+        })
+    }
+
     /// Admits a signed voter submission using the coordinator's published key material.
     fn submit_no_chain_ballot(
         self: Arc<Self>,
@@ -439,6 +448,10 @@ impl Lifecycle {
     #[cfg(feature = "insecure-dev")]
     pub(crate) fn ballot_board(&self, attempt: AttemptId) -> Arc<dyn BulletinBoard> {
         (self.boards)(attempt)
+    }
+
+    pub(crate) async fn ballot_inputs(&self, attempt: AttemptId) -> Result<BallotInputs, ApiError> {
+        self.dkg.ballot_inputs(attempt).await
     }
 
     pub(crate) async fn submit_no_chain_ballot(

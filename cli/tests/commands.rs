@@ -28,7 +28,6 @@ fn run(dir: &Path, args: &[&str]) -> Output {
 
 /// [DF-09] [EL-02] [EL-03] Only voter keys can produce an Interface registration.
 #[test]
-#[ignore = "pending #43"]
 fn encrypted_files_are_create_only_and_roles_are_bound() {
     let dir = std::env::temp_dir().join(format!("rayshomar-43-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();

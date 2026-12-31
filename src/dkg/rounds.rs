@@ -10,7 +10,7 @@ use alloy_sol_types::SolValue;
 use dkg::{Backend, BoardMessages, Message, Params, State};
 use futures_util::{StreamExt, stream};
 #[cfg(feature = "insecure-dev")]
-use protocol::board::BallotSubmission;
+use protocol::board::{BallotInputs, BallotSubmission};
 use protocol::board::{
     BROADCAST, BoardEntry, Configuration, DkgMessage, Transition, TransitionAction, inline_strategy,
 };
@@ -93,6 +93,11 @@ fn internal(message: &'static str) -> ApiError {
 impl DkgHook for Coordinator {
     fn backend_id(&self) -> Option<&str> {
         Some(self.backend.backend_id())
+    }
+
+    #[cfg(feature = "insecure-dev")]
+    fn ballot_inputs(&self, attempt: AttemptId) -> BoxFuture<'_, Result<BallotInputs, ApiError>> {
+        Box::pin(self.public_ballot_inputs(attempt))
     }
 
     #[cfg(feature = "insecure-dev")]

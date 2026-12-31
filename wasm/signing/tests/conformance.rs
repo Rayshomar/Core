@@ -11,7 +11,6 @@ const PASS: &[u8] = b"local test passphrase";
 
 /// [EL-02] [EL-04] [EL-05] [DF-17] [DF-20] [DF-21] Both SPKs sign the actual prehash.
 #[test]
-#[ignore = "pending #43"]
 fn local_credentials_interoperate_with_core() {
     let election: ElectionId = "0192f4a8-7b3c-7d2e-8f1a-3b4c5d6e7f80".parse().unwrap();
     let external = ExternalId::try_from("participant".to_owned()).unwrap();
@@ -55,7 +54,6 @@ fn local_credentials_interoperate_with_core() {
 
 /// [DF-09] The sealed form alone restores the role and key. Reject tampering and wrong unlocks.
 #[test]
-#[ignore = "pending #43"]
 fn keystore_authenticates_before_use() {
     let new = |pass: &[u8]| generate_keypair(CredentialKind::P256, Role::Voter, pass);
     assert!(new(b"").is_err());

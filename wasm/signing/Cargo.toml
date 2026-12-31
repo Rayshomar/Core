@@ -11,3 +11,12 @@ crate-type = ["cdylib", "rlib"]
 
 [lints]
 workspace = true
+
+[dependencies]
+alloy-primitives = "1.7.3"
+getrandom = { version = "0.4.1", features = ["wasm_js"] }
+k256 = { version = "0.13.4", default-features = false, features = ["ecdsa"] }
+p256 = { version = "0.13.2", default-features = false, features = ["ecdsa"] }
+protocol = { path = "../../protocol", default-features = false }
+thiserror = "2.0.21"
+zeroize = "1.8.2"

@@ -455,8 +455,27 @@ impl Ballot {
     }
 }
 
+/// Public bytes for a no-chain voter. Check against the signed configuration and publication
+/// before use [DF-05]. No evaluation key or private key material is needed.
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct BallotInputs {
+    /// Canonical ballot parameter bytes [BT-14].
+    #[cfg_attr(feature = "openapi", schema(value_type = String))]
+    #[serde(with = "crate::ids::strict_hex")]
+    pub params: Bytes,
+    /// Serialized compact public key.
+    #[cfg_attr(feature = "openapi", schema(value_type = String))]
+    #[serde(with = "crate::ids::strict_hex")]
+    pub ek: Bytes,
+    /// Serialized common reference string.
+    #[cfg_attr(feature = "openapi", schema(value_type = String))]
+    #[serde(with = "crate::ids::strict_hex")]
+    pub crs: Bytes,
+}
+
 /// One entry of a served no-chain board log, with both signatures (data formats §6, [DF-14]).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct BoardEntry {
     /// Position in the attempt's log, from 0.
     pub seq: u64,
