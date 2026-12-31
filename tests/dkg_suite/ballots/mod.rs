@@ -1,6 +1,7 @@
 //! Pending #41 ballot conformance in the optimized Core test job.
 //! Run `cargo test -p rayshomar-core --release --features insecure-dev --test scheduler dkg_suite::ballots`.
 
+mod cli;
 mod client;
 mod finishing;
 mod intake;
