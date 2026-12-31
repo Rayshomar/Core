@@ -150,6 +150,8 @@ Verification runs through the configured end time plus the verification window, 
 
 **`execute`** only accepts calls from the EntryPoint, to a registered BBSC, with the allowed selectors. The SAC can never send value or call anything else, so it cannot be drained ([security model T12](../docs/security-model.md#4-threats-and-mitigations)).
 
+**P-256 deployment.** `SharedAccount` uses OpenZeppelin’s native check with automatic Solidity fallback. When the chain or bundler disallows even a probe of `0x100` during validation, deploy `SolidityP256Account` from the same source. It has the same ABI and verifies the same signatures entirely in Solidity. Budget for the higher verification gas and confirm the route against the provider matrix (§7).
+
 **ERC-7562 notes.** Validation reads only the SAC's own storage and precompiles. A shared sender submits many UserOps concurrently, and bundlers limit unstaked senders, so the DSC stakes the SAC at the EntryPoint. Voters are spread over SACs of a batch size set by benchmarks ([BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)).
 
 ## 4. PSC: Paymaster Smart Contract

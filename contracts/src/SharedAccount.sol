@@ -105,9 +105,18 @@ contract SharedAccount is ISharedAccount {
         if (kind == 1 && credential.length == 64 && sig.length == 64) {
             (bytes32 x, bytes32 y) = abi.decode(credential, (bytes32, bytes32));
             (bytes32 r, bytes32 s) = abi.decode(sig, (bytes32, bytes32));
-            return P256.verify(digest, r, s, x, y);
+            return _verifyP256(digest, r, s, x, y);
         }
         return false;
+    }
+
+    function _verifyP256(bytes32 digest, bytes32 r, bytes32 s, bytes32 x, bytes32 y)
+        internal
+        view
+        virtual
+        returns (bool)
+    {
+        return P256.verify(digest, r, s, x, y);
     }
 
     /// @dev [BS-05] Every allowed board function takes the signer's leaf as its first argument.
@@ -142,5 +151,20 @@ contract SharedAccount is ISharedAccount {
     /// @inheritdoc ISharedAccount
     function withdrawStake() external onlyOwner {
         entryPoint.withdrawStake(payable(owner));
+    }
+}
+
+/// @notice [BS-04] [DF-21] SAC for routes where validation cannot access the P-256 precompile.
+/// @dev P256.verify probes 0x100 even when absent. Some bundlers reject that call under ERC-7562 OP-041.
+contract SolidityP256Account is SharedAccount {
+    constructor(address dsc, IEntryPoint ep) SharedAccount(dsc, ep) {}
+
+    function _verifyP256(bytes32 digest, bytes32 r, bytes32 s, bytes32 x, bytes32 y)
+        internal
+        view
+        override
+        returns (bool)
+    {
+        return P256.verifySolidity(digest, r, s, x, y);
     }
 }

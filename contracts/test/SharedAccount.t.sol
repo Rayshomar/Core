@@ -228,7 +228,6 @@ contract SharedAccountTest is BallotFixture {
 
     /// @notice [BS-04] [DF-21] SAC-01: a bundler can reject even a probe of the P-256 precompile.
     function test_solidityOnlyValidation() public {
-        vm.skip(true); // pending #29
         setupAccount();
         account = ISharedAccount(vm.deployCode("SharedAccount.sol:SolidityP256Account", abi.encode(DSC, ep)));
         vm.prank(DSC);
