@@ -226,6 +226,20 @@ contract SharedAccountTest is BallotFixture {
         assertStorage(op, ep.getUserOpHash(op));
     }
 
+    /// @notice [BS-04] [DF-21] SAC-01: a bundler can reject even a probe of the P-256 precompile.
+    function test_solidityOnlyValidation() public {
+        vm.skip(true); // pending #29
+        setupAccount();
+        account = ISharedAccount(vm.deployCode("SharedAccount.sol:SolidityP256Account", abi.encode(DSC, ep)));
+        vm.prank(DSC);
+        account.register(board);
+        PackedUserOperation memory op = operation(address(board), party, dkg(party));
+        sign(op, true);
+        vm.expectCall(address(0x100), bytes(""), 0);
+        assertStorage(op, ep.getUserOpHash(op));
+        assertEq(validate(op, keccak256("wrong digest")), 1);
+    }
+
     function assertStorage(PackedUserOperation memory op, bytes32 hash) private {
         vm.record();
         assertEq(validate(op, hash), 0);
