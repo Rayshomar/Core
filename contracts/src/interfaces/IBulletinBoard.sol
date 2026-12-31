@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.37;
 
+import {IFinishing} from "./IFinishing.sol";
 import {BlobRef, ElectionConfig, Party} from "./ElectionConfig.sol";
 
 /// @notice Eligibility data committed at deployment.
@@ -86,7 +87,7 @@ struct BallotRecord {
 /// @notice Freezes election parameters and records the attempt's DKG and lifecycle on chain.
 /// @dev **Proposed** ABI, event layouts, and error selectors. The shared ElectionConfig encoding
 /// follows ADR-0065. A DSC deploys and initializes the board atomically (contracts/Design.md §6).
-interface IBulletinBoard {
+interface IBulletinBoard is IFinishing {
     /// @notice Lifecycle phases in contracts/Design.md §2.2.
     /// @dev **Proposed** Uninitialized sentinel and numeric codes.
     enum Phase {
@@ -108,7 +109,7 @@ interface IBulletinBoard {
     error InvalidPhase();
     /// @notice The party threshold or party list is invalid.
     error InvalidParties();
-    /// @notice The verifier threshold or verifier set is invalid.
+    /// @notice The verifier threshold, counted minimum or verifier set is invalid.
     error InvalidVerifiers();
     /// @notice The reference, storage strategy or inline bytes are invalid for the object.
     error InvalidBlob();
@@ -150,7 +151,7 @@ interface IBulletinBoard {
     /// @notice Records a phase change (board entry kind 9).
     /// @param from The former phase.
     /// @param to The new phase.
-    /// @param reason The failure reason for an abort, empty otherwise.
+    /// @param reason The failure reason for abort or fail, empty otherwise.
     /// @param blame The blame reference for an abort, an empty reference otherwise.
     /// @param payload The blame bytes when their strategy is calldata, empty otherwise.
     event PhaseChanged(Phase indexed from, Phase indexed to, string reason, BlobRef blame, bytes payload);
@@ -159,6 +160,7 @@ interface IBulletinBoard {
     /// @dev [SM-01] [SM-16] [TD-02] [TD-03] The deploying DSC alone can initialize. It must
     /// match config.dsc. The operator address is excluded from the verifier set and from authority
     /// credentials. The development backend insecure-dev/v1 alone permits a single verifier attestation.
+    /// [TD-17] The counted minimum must be positive.
     /// @param config The election configuration.
     /// @param parties The one-based ordered party list, with Core-API last.
     /// @param t The decryption threshold, at least two and at most the party count.
@@ -337,8 +339,8 @@ interface IBulletinBoard {
     function submitBallotDirect(uint64 weight, bytes32[] calldata proof, bytes calldata data) external;
 
     /// @notice Posts final ballot statuses in array order, atomically, in Open or Closed.
-    /// @dev [SM-36] Only the operator can change an existing Pending status. Skipped requires
-    /// last_counts and a newer, already Verified ballot of the same leaf, including one set earlier in this call.
+    /// @dev [BS-19] [SM-36] Through the verification deadline, only the operator can change a Pending status.
+    /// Skipped requires last_counts and a newer, already Verified ballot of the same leaf, including one set earlier in this call.
     /// @param indices The zero-based ballot indices.
     /// @param statuses The final status codes (1 Verified, 2 Rejected, 3 Skipped).
     /// @param witnesses Zero for Verified, a reason code for Rejected, or a verified index for Skipped.

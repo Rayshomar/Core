@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.37;
 
+import {IFinishing} from "./interfaces/IFinishing.sol";
+import {BoardSetup, BoardState} from "./BoardSetup.sol";
+import {Address} from "@openzeppelin/contracts/utils/Address.sol";
 import {MerkleProof} from "@openzeppelin/contracts/utils/cryptography/MerkleProof.sol";
 
 import {
@@ -16,46 +19,15 @@ import {
     PublishedKeys
 } from "./interfaces/IBulletinBoard.sol";
 
-/// @notice On-chain configuration, DKG transcript and ballots for one election attempt.
+/// @notice On-chain record for one election attempt.
 /// @dev The deploying DSC initializes this instance in the deployment transaction (BA-14).
-contract BulletinBoard is IBulletinBoard {
-    uint8 private constant CALLDATA = 1;
-    uint8 private constant STORAGE = 2;
-    uint8 private constant OFFCHAIN = 3;
-    uint16 private constant BROADCAST = type(uint16).max;
-    uint8 private constant SINGLE = 1;
-    uint8 private constant LAST_COUNTS = 2;
-
+contract BulletinBoard is IBulletinBoard, BoardState {
     address private immutable _deployer = msg.sender;
-    Phase private _phase;
-    address private _operator;
-    uint8 private _storageStrategy;
-    uint8 private _revotePolicy;
-    uint16 private _maxBallotsPerLeaf;
-    uint64 private _startTime;
-    uint64 private _endTime;
-
-    // Keep the immutable configuration as ABI bytes and mirror only the frequently read fields.
-    // This avoids compiling deep storage copies for its nested arrays and strings.
-    bytes private _encodedConfiguration;
-    bytes32 private _paramsHash;
-    string private _ballotTypeId;
-    bytes32 private _configHash;
-    Eligibility private _eligibility;
-    ConfigurationPayloads private _storedConfiguration;
-    Party[] private _parties;
-    uint8 private _threshold;
-    mapping(bytes32 leaf => uint16 index) private _partyIndices;
-    mapping(address account => bool registered) private _sacs;
-    mapping(address account => bool registered) private _verifiers;
+    // Keep the two large setup routines outside the EIP-170 runtime limit. No fallback or upgrade path.
+    address private immutable _setup = address(new BoardSetup());
 
     DkgRecord[] private _transcript;
     mapping(uint256 index => bytes payload) private _storedMessages;
-    // Published references use the same ABI encoding as their getter.
-    bytes private _encodedKeys;
-    KeyPayloads private _storedKeys;
-    bool private _keysPublished;
-
     string private _abortReason;
     BlobRef private _blame;
     bytes private _storedBlame;
@@ -66,110 +38,55 @@ contract BulletinBoard is IBulletinBoard {
     mapping(bytes32 leaf => uint64[] indices) private _leafBallots;
     mapping(BallotStatus status => uint64 count) private _statusCounts;
 
+    // Secondary index of verified statuses. Verification batches can arrive out of ballot order.
+    mapping(bytes32 leaf => uint64) private _latestVerifiedPlusOne;
+    uint64 private _verifiedLeaves;
+    BlobRef private _countedList;
+    BlobRef private _cipherTally;
+    bytes private _storedIndices;
+    bytes private _storedTally;
+    uint256 private _attestationDeadline;
+    uint256 private _decryptionDeadline;
+    uint256 private _resultDeadline;
+
+    struct Contribution {
+        BlobRef data;
+        bytes payload;
+        uint8 finding;
+    }
+
+    struct Vote {
+        bool attested;
+        bytes32 digest;
+    }
+
+    mapping(uint16 party => Contribution) private _partials;
+    /// @inheritdoc IFinishing
+    mapping(address => bool) public override tallyAttested;
+    /// @inheritdoc IFinishing
+    uint256 public override tallyAttestationCount;
+    /// @inheritdoc IFinishing
+    uint256 public override partialCount;
+    /// @inheritdoc IFinishing
+    mapping(address => Vote) public override resultAttestation;
+    /// @inheritdoc IFinishing
+    mapping(bytes32 => uint256) public override resultAttestationCount;
+    bool private _resultQuorum;
+    bytes private _result;
+    bytes32 private _resultHash;
+    /// @inheritdoc IFinishing
+    string public override failureReason;
+
     /// @inheritdoc IBulletinBoard
-    /// @dev [SM-01] [SM-16] [TD-02] [TD-03] [DF-07] The DSC identity is bound at deployment,
-    /// and all three frozen groups are written here before the board enters Locked.
     function initialize(
-        ElectionConfig calldata config,
-        Party[] calldata parties,
-        uint8 t,
-        Eligibility calldata eligibilityData,
-        ConfigurationPayloads calldata payloads
+        ElectionConfig calldata,
+        Party[] calldata,
+        uint8,
+        Eligibility calldata,
+        ConfigurationPayloads calldata
     ) external override {
-        if (msg.sender != _deployer || msg.sender != config.dsc) revert Unauthorized();
-        if (_phase != Phase.Uninitialized) revert AlreadyInitialized();
-        if (config.storageStrategy < CALLDATA || config.storageStrategy > OFFCHAIN) revert InvalidBlob();
-
-        _freezeParties(parties, t, config.coreOperator);
-        _registerVerifiers(config);
-        for (uint256 i; i < config.sacs.length; ++i) {
-            _sacs[config.sacs[i]] = true;
-        }
-
-        _checkBlob(config.ballotParams, payloads.ballotParams);
-        _checkBlob(eligibilityData.leafList, payloads.leafList);
-        _checkBlob(eligibilityData.registrationStats, payloads.registrationStats);
-        if (config.ballotParams.strategy == STORAGE) _storedConfiguration.ballotParams = payloads.ballotParams;
-        if (eligibilityData.leafList.strategy == STORAGE) _storedConfiguration.leafList = payloads.leafList;
-        if (eligibilityData.registrationStats.strategy == STORAGE) {
-            _storedConfiguration.registrationStats = payloads.registrationStats;
-        }
-
-        _encodedConfiguration = abi.encode(config);
-        _operator = config.coreOperator;
-        _storageStrategy = config.storageStrategy;
-        _revotePolicy = config.revotePolicy;
-        _maxBallotsPerLeaf = config.maxBallotsPerLeaf;
-        _startTime = config.startTime;
-        _endTime = config.endTime;
-        _paramsHash = config.ballotParams.hash;
-        _ballotTypeId = config.ballotTypeId;
-        _eligibility = eligibilityData;
-        _configHash = keccak256(abi.encode("rayshomar/config/v1", config, parties, t));
-        emit ConfigurationInitialized(
-            config,
-            parties,
-            t,
-            eligibilityData,
-            ConfigurationPayloads(
-                _eventPayload(config.ballotParams, payloads.ballotParams),
-                _eventPayload(eligibilityData.leafList, payloads.leafList),
-                _eventPayload(eligibilityData.registrationStats, payloads.registrationStats)
-            )
-        );
-        _transition(Phase.Locked);
-    }
-
-    function _freezeParties(Party[] calldata parties, uint8 t, address operator) private {
-        uint256 count = parties.length;
-        if (t < 2 || t > count || count >= BROADCAST || operator == address(0)) revert InvalidParties();
-
-        bytes32 operatorCredential = keccak256(abi.encodePacked(operator));
-        for (uint256 i; i < count - 1; ++i) {
-            Party calldata party = parties[i];
-            bool p256 = party.kind == 1 && party.credential.length == 64;
-            bool independentAddress =
-                party.kind == 2 && party.credential.length == 20 && keccak256(party.credential) != operatorCredential;
-            // Reject an invalid member or an operator credential presented through a SAC.
-            // forge-lint: disable-next-item(require-revert-in-loop)
-            if (party.leaf == 0 || _partyIndices[party.leaf] != 0 || !(p256 || independentAddress)) {
-                revert InvalidParties();
-            }
-            // The count above is below the uint16 broadcast sentinel.
-            // forge-lint: disable-next-line(unsafe-typecast)
-            _partyIndices[party.leaf] = uint16(i + 1);
-            _parties.push(party);
-        }
-
-        Party calldata core = parties[count - 1];
-        if (
-            core.leaf != 0 || core.kind != 2 || core.credential.length != 20
-                || keccak256(core.credential) != operatorCredential
-        ) {
-            revert InvalidParties();
-        }
-        // The count above is below the uint16 broadcast sentinel.
-        // forge-lint: disable-next-line(unsafe-typecast)
-        _partyIndices[0] = uint16(count);
-        _parties.push(core);
-        _threshold = t;
-    }
-
-    function _registerVerifiers(ElectionConfig calldata config) private {
-        uint256 q = config.verifierPolicy.q;
-        address[] calldata verifiers = config.verifierPolicy.verifiers;
-        uint256 minQuorum = keccak256(bytes(config.backendId)) == keccak256("insecure-dev/v1") ? 1 : 2;
-        if (q < minQuorum || q > verifiers.length) revert InvalidVerifiers();
-
-        for (uint256 i; i < verifiers.length; ++i) {
-            address verifier = verifiers[i];
-            // The quorum counts distinct, usable verifier addresses.
-            // forge-lint: disable-next-item(require-revert-in-loop)
-            if (verifier == address(0) || verifier == config.coreOperator || _verifiers[verifier]) {
-                revert InvalidVerifiers();
-            }
-            _verifiers[verifier] = true;
-        }
+        if (msg.sender != _deployer) revert Unauthorized();
+        Address.functionDelegateCall(_setup, msg.data);
     }
 
     /// @inheritdoc IBulletinBoard
@@ -230,21 +147,29 @@ contract BulletinBoard is IBulletinBoard {
         if (_phase != Phase.Locked) revert InvalidPhase();
         if (_keysPublished) revert KeysAlreadyPublished();
 
-        uint16 sender = _partyIndices[leaf];
-        if (msg.sender == _operator) {
-            if (leaf != 0) revert Unauthorized();
-        } else if (!_sacs[msg.sender] || leaf == 0 || sender == 0) {
-            revert Unauthorized();
-        }
+        uint16 sender = _senderParty(leaf);
         if (to != BROADCAST && (to == 0 || to > _parties.length)) revert InvalidRecipient();
-        if (data.strategy != _storageStrategy) revert InvalidBlob();
-        _checkBlob(data, payload);
+        _checkElectionBlob(data, payload);
 
         uint256 index = _transcript.length;
         DkgRecord memory message = DkgRecord(round, sender, to, data);
         _transcript.push(message);
         if (data.strategy == STORAGE) _storedMessages[index] = payload;
         emit DkgMessagePosted(index, leaf, message, _eventPayload(data, payload));
+    }
+
+    function _senderParty(bytes32 leaf) private view returns (uint16 sender) {
+        sender = _partyIndices[leaf];
+        if (msg.sender == _operator) {
+            if (leaf != 0) revert Unauthorized();
+        } else if (!_sacs[msg.sender] || leaf == 0 || sender == 0) {
+            revert Unauthorized();
+        }
+    }
+
+    function _checkElectionBlob(BlobRef calldata data, bytes calldata payload) private view {
+        if (data.strategy != _storageStrategy) revert InvalidBlob();
+        _checkBlob(data, payload);
     }
 
     /// @inheritdoc IBulletinBoard
@@ -258,35 +183,8 @@ contract BulletinBoard is IBulletinBoard {
     }
 
     /// @inheritdoc IBulletinBoard
-    function publishKeys(PublishedKeys calldata keys, KeyPayloads calldata payloads) external override {
-        _requireOperator();
-        if (_phase != Phase.Locked) revert InvalidPhase();
-        if (_keysPublished) revert KeysAlreadyPublished();
-        if (keys.vks.length != _parties.length || payloads.vks.length != keys.vks.length) {
-            revert InvalidVerificationKeyCount();
-        }
-        if (keys.evk.strategy != OFFCHAIN) revert InvalidBlob();
-
-        _checkBlob(keys.ek, payloads.ek);
-        _checkBlob(keys.evk, payloads.ek[:0]);
-        _checkBlob(keys.crs, payloads.crs);
-        if (keys.ek.strategy == STORAGE) _storedKeys.ek = payloads.ek;
-        if (keys.crs.strategy == STORAGE) _storedKeys.crs = payloads.crs;
-
-        KeyPayloads memory eventBytes = KeyPayloads(
-            _eventPayload(keys.ek, payloads.ek), _eventPayload(keys.crs, payloads.crs), new bytes[](keys.vks.length)
-        );
-        for (uint256 i; i < keys.vks.length; ++i) {
-            BlobRef calldata vk = keys.vks[i];
-            bytes calldata payload = payloads.vks[i];
-            _checkBlob(vk, payload);
-            _storedKeys.vks.push();
-            if (vk.strategy == STORAGE) _storedKeys.vks[i] = payload;
-            eventBytes.vks[i] = _eventPayload(vk, payload);
-        }
-        _encodedKeys = abi.encode(keys);
-        _keysPublished = true;
-        emit KeysPublished(keys, eventBytes);
+    function publishKeys(PublishedKeys calldata, KeyPayloads calldata) external override {
+        Address.functionDelegateCall(_setup, msg.data);
     }
 
     /// @inheritdoc IBulletinBoard
@@ -340,34 +238,6 @@ contract BulletinBoard is IBulletinBoard {
         // forge-lint: disable-next-line(block-timestamp)
         if (block.timestamp >= _endTime) revert VotingEnded();
         _transition(Phase.Cancelled);
-    }
-
-    function _requireOperator() private view {
-        if (msg.sender != _operator) revert Unauthorized();
-    }
-
-    function _transition(Phase next) private {
-        Phase previous = _phase;
-        _phase = next;
-        emit PhaseChanged(previous, next, "", BlobRef(0, 0, 0, ""), "");
-    }
-
-    function _checkBlob(BlobRef calldata data, bytes calldata payload) private pure {
-        bytes calldata uri = bytes(data.uri);
-        if (data.strategy == OFFCHAIN) {
-            if (payload.length != 0 || data.hash == 0 || uri.length <= 7 || bytes7(uri[:7]) != "ipfs://") {
-                revert InvalidBlob();
-            }
-        } else if (
-            (data.strategy != CALLDATA && data.strategy != STORAGE) || uri.length != 0 || payload.length != data.size
-                || keccak256(payload) != data.hash
-        ) {
-            revert InvalidBlob();
-        }
-    }
-
-    function _eventPayload(BlobRef calldata data, bytes calldata payload) private pure returns (bytes calldata) {
-        return data.strategy == CALLDATA ? payload : payload[:0];
     }
 
     /// @inheritdoc IBulletinBoard
@@ -431,6 +301,7 @@ contract BulletinBoard is IBulletinBoard {
     {
         _requireOperator();
         if (_phase != Phase.Open && _phase != Phase.Closed) revert InvalidPhase();
+        _checkDeadline(_verificationDeadline());
         uint256 count = indices.length;
         if (count != statuses.length || count != witnesses.length) revert InvalidVerificationBatch();
         for (uint256 i; i < count; ++i) {
@@ -459,6 +330,11 @@ contract BulletinBoard is IBulletinBoard {
             revert InvalidBallotStatus();
         }
 
+        if (status == BallotStatus.Verified) {
+            uint64 previous = _latestVerifiedPlusOne[record.leaf];
+            if (previous == 0) ++_verifiedLeaves;
+            if (index + 1 > previous) _latestVerifiedPlusOne[record.leaf] = index + 1;
+        }
         record.status = status;
         --_statusCounts[BallotStatus.Pending];
         ++_statusCounts[status];
@@ -521,5 +397,174 @@ contract BulletinBoard is IBulletinBoard {
     /// @inheritdoc IBulletinBoard
     function ballotStatusCount(BallotStatus status) external view override returns (uint64 count) {
         return _statusCounts[status];
+    }
+
+    function _verificationDeadline() private view returns (uint256) {
+        return uint256(_endTime) + _windows.verificationWindowSecs;
+    }
+
+    /// @inheritdoc IFinishing
+    function deadlines() external view override returns (uint256, uint256, uint256, uint256) {
+        return (_verificationDeadline(), _attestationDeadline, _decryptionDeadline, _resultDeadline);
+    }
+
+    function _checkDeadline(uint256 deadline) private view {
+        // forge-lint: disable-next-line(block-timestamp)
+        if (block.timestamp > deadline) revert DeadlinePassed();
+    }
+
+    function _requireTallying() private view {
+        if (_phase != Phase.Tallying) revert InvalidPhase();
+    }
+
+    /// @inheritdoc IFinishing
+    function postTally(uint64[] calldata indices, BlobRef calldata cipherTally, bytes calldata payload)
+        external
+        override
+    {
+        _requireOperator();
+        if (_phase != Phase.Closed) revert InvalidPhase();
+        if (_statusCounts[BallotStatus.Pending] != 0) revert PendingBallots();
+        if (indices.length != _verifiedLeaves) revert InvalidCountedList();
+        for (uint256 i; i < indices.length; ++i) {
+            uint64 index = indices[i];
+            if (
+                index >= _ballotCount || (i != 0 && index <= indices[i - 1])
+                    || _latestVerifiedPlusOne[_ballots[index].leaf] != index + 1
+            ) revert InvalidCountedList();
+        }
+        _checkElectionBlob(cipherTally, payload);
+        bytes memory encoded = abi.encode(indices);
+        bool store = _storageStrategy == STORAGE;
+        // ABI arrays contain two header words and one word per index, bounded by transaction calldata.
+        // forge-lint: disable-next-line(unsafe-typecast)
+        _countedList = BlobRef(store ? STORAGE : CALLDATA, keccak256(encoded), uint64(encoded.length), "");
+        _cipherTally = cipherTally;
+        if (store) {
+            _storedIndices = encoded;
+            _storedTally = payload;
+        }
+        _attestationDeadline = block.timestamp + _windows.attestationWindowSecs;
+        emit TallyPosted(
+            _countedList,
+            cipherTally,
+            store ? bytes("") : encoded,
+            _eventPayload(cipherTally, payload),
+            _attestationDeadline
+        );
+        _transition(Phase.Tallying);
+    }
+
+    /// @inheritdoc IFinishing
+    function tally() external view override returns (BlobRef memory, BlobRef memory, bytes memory, bytes memory) {
+        return (_countedList, _cipherTally, _storedIndices, _storedTally);
+    }
+
+    /// @inheritdoc IFinishing
+    function attestTally(bytes32 tallyHash) external override {
+        _requireTallying();
+        if (!_verifiers[msg.sender]) revert Unauthorized();
+        _checkDeadline(_attestationDeadline);
+        if (tallyHash != _cipherTally.hash) revert WrongTally();
+        if (tallyAttested[msg.sender]) revert AlreadyAttested();
+        tallyAttested[msg.sender] = true;
+        emit TallyAttested(msg.sender, tallyHash);
+        if (++tallyAttestationCount == _quorum && _verifiedLeaves >= _minCounted) {
+            _decryptionDeadline = block.timestamp + _windows.decryptionWindowSecs;
+            _resultDeadline = _decryptionDeadline + _windows.resultWindowSecs;
+            emit DecryptionOpened(_decryptionDeadline, _resultDeadline);
+        }
+    }
+
+    /// @inheritdoc IFinishing
+    function postPartialDecryption(bytes32 leaf, BlobRef calldata data, bytes calldata payload) external override {
+        _requireTallying();
+        if (_decryptionDeadline == 0) revert WindowNotOpen();
+        _checkDeadline(_decryptionDeadline);
+        uint16 party = _senderParty(leaf);
+        if (leaf != 0 && partialCount == 0) revert OperatorFirst();
+        Contribution storage contribution = _partials[party];
+        if (contribution.data.strategy != 0) revert DuplicatePartial();
+        _checkElectionBlob(data, payload);
+        contribution.data = data;
+        if (data.strategy == STORAGE) contribution.payload = payload;
+        ++partialCount;
+        emit PartialPosted(party, leaf, data, _eventPayload(data, payload));
+    }
+
+    /// @inheritdoc IFinishing
+    function postPartialVerification(uint16 party, bool valid) external override {
+        _requireOperator();
+        _requireTallying();
+        Contribution storage contribution = _partials[party];
+        uint8 finding = valid ? 1 : 2;
+        if (contribution.data.strategy == 0 || contribution.finding == finding) revert InvalidFinding();
+        contribution.finding = finding;
+        emit PartialVerified(party, valid);
+    }
+
+    /// @inheritdoc IFinishing
+    function partialDecryption(uint16 party) external view override returns (BlobRef memory, bytes memory, uint8) {
+        Contribution storage contribution = _partials[party];
+        return (contribution.data, contribution.payload, contribution.finding);
+    }
+
+    /// @inheritdoc IFinishing
+    function attestResult(bytes32 resultHash) external override {
+        _requireTallying();
+        if (!_verifiers[msg.sender]) revert Unauthorized();
+        if (_decryptionDeadline == 0) revert WindowNotOpen();
+        _checkDeadline(_resultDeadline);
+        if (resultAttestation[msg.sender].attested) revert AlreadyAttested();
+        resultAttestation[msg.sender] = Vote(true, resultHash);
+        if (++resultAttestationCount[resultHash] == _quorum) _resultQuorum = true;
+        emit ResultAttested(msg.sender, resultHash);
+    }
+
+    /// @inheritdoc IFinishing
+    function postResult(bytes calldata data) external override {
+        _requireTallying();
+        bytes32 digest = keccak256(data);
+        if (resultAttestationCount[digest] < _quorum) revert NotAttested();
+        _result = data;
+        _resultHash = digest;
+        emit ResultPosted(digest, data);
+        _transition(Phase.Finished);
+    }
+
+    /// @inheritdoc IFinishing
+    function result() external view override returns (bytes memory, bytes32) {
+        return (_result, _resultHash);
+    }
+
+    /// @inheritdoc IFinishing
+    function fail(string calldata reason) external override {
+        _requireOperator();
+        bytes32 expected;
+        uint256 deadline;
+        if (_phase == Phase.Closed) {
+            if (_statusCounts[BallotStatus.Pending] == 0) revert InvalidFailure();
+            expected = keccak256("verification_timeout");
+            deadline = _verificationDeadline();
+        } else {
+            _requireTallying();
+            if (_decryptionDeadline == 0) {
+                expected = keccak256("attestation_timeout");
+                deadline = _attestationDeadline;
+            } else if (partialCount < _threshold) {
+                expected = keccak256("threshold_not_reached");
+                deadline = _decryptionDeadline;
+            } else {
+                if (_resultQuorum) revert InvalidFailure();
+                expected = keccak256("invalid_partials");
+                deadline = _resultDeadline;
+            }
+        }
+        // forge-lint: disable-next-line(block-timestamp)
+        if (block.timestamp <= deadline || keccak256(bytes(reason)) != expected) revert InvalidFailure();
+        failureReason = reason;
+        Phase previous = _phase;
+        _phase = Phase.Failed;
+        emit PhaseChanged(previous, Phase.Failed, reason, BlobRef(0, 0, 0, ""), "");
     }
 }
