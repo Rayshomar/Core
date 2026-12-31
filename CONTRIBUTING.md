@@ -33,6 +33,12 @@ registry = "sparse+https://nexus.example.com/repository/crates-proxy/"
 
 CI can supply its own Cargo config through the `CARGO_CONFIG_TOML` variable (see [CI](#ci)). The local config is excluded from the Docker build context. For Docker builds that use a mirror, pass the config explicitly as the [`cargo_config` build secret](src/README.md#run-in-docker).
 
+### Graphify
+
+Install the [Graphify CLI](https://github.com/Graphify-Labs/graphify) with `uv tool install graphifyy` or `pipx install graphifyy`. From the repository root, run `graphify extract . --code-only --no-viz` if `graphify-out/graph.json` is missing. This creates a local code graph without an API key. The generated `graphify-out/` directory is Git-ignored.
+
+The repository supplies the `$graphify` skill for Codex. Use `graphify query "<question>"` before broad source searches and `graphify update .` after the final code edits, as described in [AGENTS.md](AGENTS.md#graphify).
+
 ## Making Changes
 
 - Keep changes focused and related to the issue. Commit messages follow `#<issue> <Type>(<scope>): <summary>` (see `git log`).

@@ -109,15 +109,14 @@ The repo builds against crates.io by default. A private mirror can be configured
 
 CI runs the suites on every MR (`.gitlab-ci.yml`, commands in `CONTRIBUTING.md`), except the hour-long `ballot_tally` (`fhe-test-long`): started by hand in an MR, on its own on `main` after a merge that touches its code. Every test that verifies a requirement cites its ID; security-critical requirements get conformance tests first (BA-01 point 4). Planned (see `wasm/Design.md` §10): native unit tests on module rlibs, `wasm-bindgen-test`, cross-implementation vectors (Merkle/hash/ABI between Rust and Solidity), and end-to-end runs with `rayshomar-cli` + Anvil.
 
-## graphify
+## Graphify
 
-This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
+Use Graphify in every session that investigates or changes this repository's code. Run commands from the repository root.
 
-Rules:
-- For codebase questions, first run `graphify query "<question>"` when graphify-out/graph.json exists. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for focused concepts. These return a scoped subgraph, usually much smaller than GRAPH_REPORT.md or raw grep output.
-- If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
-- Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
-- After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
+- Before broad source searches, run `graphify query "<task or codebase question>"`. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for a focused lookup. Verify relevant findings against the source.
+- Use `graphify-out/wiki/index.md` for broad navigation when present. Open `graphify-out/GRAPH_REPORT.md` for an architecture review or when a scoped query gives insufficient context.
+- After the final code edits in a task, run `graphify update .` and check its result before handing off. Run it again if you edit code afterward. This refresh uses the local AST and needs no API key.
+- On a fresh checkout, use the [Graphify setup](CONTRIBUTING.md#graphify) if the CLI or `graphify-out/graph.json` is missing. If setup or a refresh fails, continue with source inspection as needed and report the specific failure at handoff.
 
 ## Local operator notes
 
