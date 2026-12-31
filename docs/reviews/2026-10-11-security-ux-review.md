@@ -167,7 +167,7 @@ Section 6 maps every lead from the handoff to its finding, or to the reason it w
 |---|---|---|
 | Critical | Confirmed | CLI, contract, client |
 
-**Affected:** [threshold decryption §3](../protocols/threshold-decryption.md#3-tally-attestations) ("rebuilds the counted list from the BBSC (verified ballots only …)"); `check_tally_context` in [wasm/Design.md §7](../../wasm/Design.md#7-module-decryption); `postVerification` in [contracts/Design.md §2.3](../../contracts/Design.md#23-functions-conceptual); [BA-22](../adr/Base_Architecture.md#ba-22-tally-attestations); [BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap); security model §2 (Core "not trusted for verification flags (re-checkable)"), T18.
+**Affected:** [threshold decryption §3](../protocols/threshold-decryption.md#3-tally-attestations) ("rebuilds the counted list from the BBSC (verified ballots only …)"); `check_tally_context` in [wasm/Design.md §7](../../wasm/Design.md#7-module-decryption); `postVerification` in [contracts/Design.md §2.3](../../contracts/Design.md#23-functions); [BA-22](../adr/Base_Architecture.md#ba-22-tally-attestations); [BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap); security model §2 (Core "not trusted for verification flags (re-checkable)"), T18.
 
 **Scenario.** A *decryption oracle* is a way to get the key holders to decrypt something they shouldn't, here an individual ballot.
 
@@ -366,7 +366,7 @@ Variants:
 |---|---|---|
 | Medium | Likely | contract, Core |
 
-**Affected:** [overview §8.5](../overview.md#85-stopped) ("when none remain, the attempt moves to Finishing"); `postTally` ("requires no pending ballot") in [contracts/Design.md §2.3](../../contracts/Design.md#23-functions-conceptual); [ballot submission §4](../protocols/ballot-submission.md#4-re-voting-and-rejections) and §8; [BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap); [BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets); security model T4.
+**Affected:** [overview §8.5](../overview.md#85-stopped) ("when none remain, the attempt moves to Finishing"); `postTally` ("requires no pending ballot") in [contracts/Design.md §2.3](../../contracts/Design.md#23-functions); [ballot submission §4](../protocols/ballot-submission.md#4-re-voting-and-rejections) and §8; [BA-20](../adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap); [BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets); security model T4.
 
 **Scenario.**
 - A self-pay voter, or an aided voter using a third-party bundler, submits tens of thousands of ballots. Under `last_counts` each one is accepted; under `single`, each new one is accepted as soon as the previous one is rejected.
@@ -434,7 +434,7 @@ Variants:
 |---|---|---|
 | Medium | Confirmed | CLI, client, process |
 
-**Affected:** [BA-06](../adr/Base_Architecture.md#ba-06-threshold-key-backend) (`backend_id` recorded, `verify` flags it); [wasm/Design.md §8](../../wasm/Design.md#8-building-and-serving) step 4 ("Core-API writes the digests"); `verify` in [wasm/Design.md §9](../../wasm/Design.md#9-local-use-rayshomar-cli) ("flags … unknown WASM digests"); [key generation §2](../protocols/key-generation.md#2-outputs).
+**Affected:** [BA-06](../adr/Base_Architecture.md#ba-06-threshold-key-backend) (`backend_id` recorded, `verify` flags it); [wasm/Design.md §8](../../wasm/Design.md#8-building-and-serving) step 4 ("Core-API writes the digests"); `verify` in [CLI proposed commands](../../cli/Design.md#1-proposed-commands) ("flags … unknown WASM digests"); [key generation §2](../protocols/key-generation.md#2-outputs).
 
 **Scenario.**
 - A self-hosting Core operator builds with `insecure-dev`, serves development modules, pins *their* digests, and records `backend_id = zama-threshold/v1`.
@@ -479,7 +479,7 @@ Variants:
 |---|---|---|
 | Low | Confirmed | contract |
 
-**Affected:** [contracts/Design.md §2.3](../../contracts/Design.md#23-functions-conceptual) and §3; [eligibility §4](../protocols/eligibility.md#4-on-chain-checks); [BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship).
+**Affected:** [contracts/Design.md §2.3](../../contracts/Design.md#23-functions) and §3; [eligibility §4](../protocols/eligibility.md#4-on-chain-checks); [BA-13](../adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship).
 
 **Scenario.**
 - `postDkgMessage(round, to, data)` and `postPartialDecryption(data)` carry no leaf or party index. Calls arrive from the shared SAC, so the BBSC cannot tell *which* authority posted.
@@ -497,7 +497,7 @@ Variants:
 |---|---|---|
 | Low | Confirmed | contract, doc |
 
-**Affected:** `postVerification` ("sets verified / rejected") in [contracts/Design.md §2.3](../../contracts/Design.md#23-functions-conceptual); [ballot submission §4](../protocols/ballot-submission.md#4-re-voting-and-rejections).
+**Affected:** `postVerification` ("sets verified / rejected") in [contracts/Design.md §2.3](../../contracts/Design.md#23-functions); [ballot submission §4](../protocols/ballot-submission.md#4-re-voting-and-rejections).
 
 **Scenario.**
 - Nothing forbids overwriting a flag. Under `single`, Core rejects ballot 1, the voter submits ballot 2, and Core then flips ballot 1 to `verified`. Two countable ballots now exist for one leaf.

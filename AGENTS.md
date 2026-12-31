@@ -14,7 +14,8 @@ Start any design or implementation task by reading `docs/overview.md`, which als
 
 | Part | Dir | Role | Design doc |
 |---|---|---|---|
-| WASM modules | `wasm/` | Client-side crypto on participants' devices: `signing`, `dkg`, `encryption`, `decryption` (+ shared crate `protocol/` and native `rayshomar-cli` in `cli/`, BA-25). Authorities run `dkg`/`decryption` natively in the CLI's key-holder agent (BA-08) | `wasm/Design.md` |
+| WASM modules | `wasm/` | Client-side crypto crates (`signing`, `dkg`, `encryption`, `decryption`) using the shared crate in `protocol/` | `wasm/Design.md` |
+| Native CLI | `cli/` | Direct participation, verification, attestation and testing (BA-25). The key-holder agent runs `dkg` and `decryption` natively for authorities (BA-08) | `cli/Design.md` |
 | Smart contracts | `contracts/` (Foundry) | BBSC (bulletin board per election attempt), SAC (shared ERC-4337 account), PSC (paymaster), DSC (multisig deployer/treasury) | `contracts/Design.md` |
 | Core-API | `src/` (Rust, axum) | Orchestrates the election state machine, chain access via a `BulletinBoard` abstraction (EVM or DB), verifies ballots, sanitizes and tallies homomorphically, coordinates DKG and holds one key share, serves WASM | `src/Design.md` |
 | Core DB | `db/` (PostgreSQL) | Staging, cache of on-chain data, Core-owned state (outbox, jobs, registrations) | `db/Design.md` |
@@ -96,7 +97,7 @@ rustup target add wasm32-unknown-unknown && cargo install wasm-pack
 wasm-pack build wasm/<module> --target web --dev --out-dir ../../wasm-dist/<module>
 ```
 
-The repo builds against crates.io. A private mirror is configured per user in `~/.cargo/config.toml` (CI: `$CARGO_HOME/config.toml`), never in the repo; see the README.
+The repo builds against crates.io by default. A private mirror can be configured in the git-ignored `.cargo/config.toml` at the repository root or in the user's Cargo home config. CI uses `$CARGO_HOME/config.toml`. See [CONTRIBUTING.md](CONTRIBUTING.md#package-mirror).
 
 ## Key Dependencies
 
@@ -108,15 +109,14 @@ The repo builds against crates.io. A private mirror is configured per user in `~
 
 CI runs the suites on every MR (`.gitlab-ci.yml`, commands in `CONTRIBUTING.md`), except the hour-long `ballot_tally` (`fhe-test-long`): started by hand in an MR, on its own on `main` after a merge that touches its code. Every test that verifies a requirement cites its ID; security-critical requirements get conformance tests first (BA-01 point 4). Planned (see `wasm/Design.md` §10): native unit tests on module rlibs, `wasm-bindgen-test`, cross-implementation vectors (Merkle/hash/ABI between Rust and Solidity), and end-to-end runs with `rayshomar-cli` + Anvil.
 
-## graphify
+## Graphify
 
-This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
+Use Graphify in every session that investigates or changes this repository's code. Run commands from the repository root.
 
-Rules:
-- For codebase questions, first run `graphify query "<question>"` when graphify-out/graph.json exists. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for focused concepts. These return a scoped subgraph, usually much smaller than GRAPH_REPORT.md or raw grep output.
-- If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
-- Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
-- After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
+- Before broad source searches, run `graphify query "<task or codebase question>"`. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for a focused lookup. Verify relevant findings against the source.
+- Use `graphify-out/wiki/index.md` for broad navigation when present. Open `graphify-out/GRAPH_REPORT.md` for an architecture review or when a scoped query gives insufficient context.
+- After the final code edits in a task, run `graphify update .` and check its result before handing off. Run it again if you edit code afterward. This refresh uses the local AST and needs no API key.
+- On a fresh checkout, use the [Graphify setup](CONTRIBUTING.md#graphify) if the CLI or `graphify-out/graph.json` is missing. If setup or a refresh fails, continue with source inspection as needed and report the specific failure at handoff.
 
 ## Local operator notes
 

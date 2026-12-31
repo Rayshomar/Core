@@ -45,7 +45,7 @@ Security requirements on any backend:
 
 > **Status:** 🚧 [The crate](../../wasm/dkg/src/lib.rs) implements initialization, round advancement, backend-owned restart state, a shared finalization result and blame for conflicting signed messages, with [finalization](../../wasm/dkg/src/insecure_dev.rs) for `insecure-dev/v1`. Core-API runs its own party, advances authenticated rounds and finalizes published outputs on the no-chain board. The key-holder agent is #44.
 
-Authorities run the [DKG crate](../../wasm/Design.md) natively in their **key-holder agent** (`rayshomar-cli`), never in a page served by the Interface ([BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent)). The agent and Core-API's key service expose the same round-based interface:
+Authorities run the [DKG crate](../../wasm/Design.md#5-module-dkg) natively in their [**key-holder agent**](../../cli/Design.md#2-key-holder-agent) (`rayshomar-cli`), never in a page served by the Interface ([BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent)). The agent and Core-API's key service expose the same round-based interface:
 
 | Function | Input | Output |
 |---|---|---|

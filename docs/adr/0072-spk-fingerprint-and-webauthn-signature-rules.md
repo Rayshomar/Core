@@ -29,7 +29,7 @@ The M1-3 slice (#22) implemented credentials, signature and PoP verification and
 
 ## Implementation impact
 
-- **Docs and requirements:** [data formats §3](../protocols/data-formats.md#3-hashing-and-domain-separation) (the `spk-fingerprint/v1` row is no longer **Proposed**) and [§3.1](../protocols/data-formats.md#31-signature-encodings) (the index rule in the WebAuthn row; adds **[DF-22]**); [key generation §4](../protocols/key-generation.md#4-message-transport) (the fingerprint format next to [KG-07]); [contracts/Design.md §3](../../contracts/Design.md#3-sac-smart-account-contract) (SAC step 3); [wasm/Design.md](../../wasm/Design.md) §5 (agent loop); status line of ADR-0066.
+- **Docs and requirements:** [data formats §3](../protocols/data-formats.md#3-hashing-and-domain-separation) (the `spk-fingerprint/v1` row is no longer **Proposed**) and [§3.1](../protocols/data-formats.md#31-signature-encodings) (the index rule in the WebAuthn row; adds **[DF-22]**); [key generation §4](../protocols/key-generation.md#4-message-transport) (the fingerprint format next to [KG-07]); [contracts/Design.md §3](../../contracts/Design.md#3-sac-smart-account-contract) (SAC step 3); [CLI design §2.1](../../cli/Design.md#21-dkg-and-local-storage) (agent loop); status line of ADR-0066.
 - **Built code affected:** none. `protocol::signature` already rejects out-of-range indices and accepts the re-encodings; its rustdoc now says so. `protocol::credential::Credential::fingerprint` loses its **Proposed** note.
 - **Migration:** none; no SAC is deployed and no fingerprint is stored.
 - **Criticality:** security-critical ([DF-21], [EL-15], [KG-07]); conformance vectors in `test-vectors/signatures.json`.

@@ -44,7 +44,7 @@
   - [Threshold decryption](../protocols/threshold-decryption.md) §2, §3, §4 and §6: adds **[TD-15]** (attestations by `msg.sender`).
   - [Eligibility §2](../protocols/eligibility.md#2-registration-state-ready): adds **[EL-17]** (scheduled start).
   - [Security model](../security-model.md): [SM-23] is edited in place to allow `invalid_partials` after the result window (owner's decision for this ADR); S12 status; the no-chain limitation in §5.
-  - State machine, per CLAUDE.md: [overview §8](../overview.md#8-election-life-cycle) (diagram and §8.1), [contracts/Design.md](../../contracts/Design.md) §2.2–2.4 and §10, [src/Design.md](../../src/Design.md) §4, §5 and §7, [db/Design.md](../../db/Design.md) §4.4 (`failure_reason`) and §4.16; [wasm/Design.md §9](../../wasm/Design.md#9-local-use-rayshomar-cli).
+  - State machine, per CLAUDE.md: [overview §8](../overview.md#8-election-life-cycle) (diagram and §8.1), [contracts/Design.md](../../contracts/Design.md) §2.2–2.4 and §10, [src/Design.md](../../src/Design.md) §4, §5 and §7, [db/Design.md](../../db/Design.md) §4.4 (`failure_reason`) and §4.16; [CLI proposed commands](../../cli/Design.md#1-proposed-commands).
 - **Built code affected:** none.
 - **Migration:** none.
 - **Criticality:** security-critical (board authentication, `fail()` rules, attestation checks); the DB trigger and grants are low-risk.

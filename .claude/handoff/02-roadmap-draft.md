@@ -437,7 +437,7 @@ Each issue below is written in the template of Handoff 02 §9; in GitLab, the bo
 **Goal.** The contracts project has its layout, pinned toolchain and libraries, and a BBSC that is initialized once with its configuration and party list, exposes `configHash()`, records DKG messages per party and the key references, and moves through `Locked`, `Open`, `abort` and `cancel`.
 
 **Scope.**
-- In: the layout of [contracts §9](../../contracts/Design.md#9-repository-layout-and-conventions-proposed); Solidity and libraries (D-18); NatSpec and `forge doc`; the shared `ElectionConfig` from M1-1 and its vectors; `initialize` without setters, refusing *t* < 2, *q* < 2 (except D-10), and an operator inside the verifier set; `configHash()`; the phase machine of [contracts §2.2](../../contracts/Design.md#22-phases) up to `Open`; `postDkgMessage(leaf, …)` for party-list leaves only; `publishKeys`; `unlock`; `abort`; `cancel`; events for the indexer.
+- In: the layout of [contracts §9](../../contracts/Design.md#9-repository-layout-and-conventions); Solidity and libraries (D-18); NatSpec and `forge doc`; the shared `ElectionConfig` from M1-1 and its vectors; `initialize` without setters, refusing *t* < 2, *q* < 2 (except D-10), and an operator inside the verifier set; `configHash()`; the phase machine of [contracts §2.2](../../contracts/Design.md#22-phases) up to `Open`; `postDkgMessage(leaf, …)` for party-list leaves only; `publishKeys`; `unlock`; `abort`; `cancel`; events for the indexer.
 - Requirements: BT-01, SM-01, SM-16, SM-32, TD-02, TD-03 (the on-chain side).
 - Out: ballots (M2-3), tally and decryption (M2-4), SAC, PSC and DSC (M2-5 to M2-8). Tests deploy the BBSC directly; the DSC comes in M2-8.
 
@@ -460,7 +460,7 @@ Each issue below is written in the template of Handoff 02 §9; in GitLab, the bo
 - Requirements: BS-12–BS-16, BS-22, BS-23, SM-09, SM-35, SM-36.
 - Out: SAC validation (M2-5), PSC (M2-7), the eligibility cache (deferred, D-19).
 
-**Read first.** [Ballot submission §2.2, §3, §4, §8](../../docs/protocols/ballot-submission.md#22-what-each-contract-must-check), [contracts §2.3–2.4, §8](../../contracts/Design.md#23-functions-conceptual), [BA-11](../../docs/adr/Base_Architecture.md#ba-11-data-storage-and-availability), [BA-20](../../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap), [eligibility §3–4](../../docs/protocols/eligibility.md#4-on-chain-checks).
+**Read first.** [Ballot submission §2.2, §3, §4, §8](../../docs/protocols/ballot-submission.md#22-what-each-contract-must-check), [contracts §2.3–2.4, §8](../../contracts/Design.md#23-functions), [BA-11](../../docs/adr/Base_Architecture.md#ba-11-data-storage-and-availability), [BA-20](../../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap), [eligibility §3–4](../../docs/protocols/eligibility.md#4-on-chain-checks).
 
 **Criticality.** Security-critical: S2, S3, S6. Low-risk: no.
 
@@ -572,7 +572,7 @@ Each issue below is written in the template of Handoff 02 §9; in GitLab, the bo
 **Goal.** Core-API has typed configuration, structured errors and logs, Bearer authentication for the Main API, and one secret-backend interface (with a development implementation) for the operator signer and the KEK.
 
 **Scope.**
-- In: configuration of [src/Design.md §10](../../src/Design.md#10-configuration-proposed); the conventions of D-05 (`/v1`, typed errors, `tracing` with request and attempt IDs, no secrets or external IDs in logs); Bearer middleware (constant-time comparison, several tokens, rotation); the module layout of [src/Design.md §3](../../src/Design.md#3-internal-modules); a secret-backend trait with a signer (secp256k1: EIP-191 and raw digests) and KEK wrap/unwrap (AEAD), implemented from environment or file; health and readiness endpoints.
+- In: configuration of [src/Design.md §10](../../src/Design.md#10-configuration); the conventions of D-05 (`/v1`, typed errors, `tracing` with request and attempt IDs, no secrets or external IDs in logs); Bearer middleware (constant-time comparison, several tokens, rotation); the module layout of [src/Design.md §3](../../src/Design.md#3-internal-modules); a secret-backend trait with a signer (secp256k1: EIP-191 and raw digests) and KEK wrap/unwrap (AEAD), implemented from environment or file; health and readiness endpoints.
 - Requirements: none with IDs ([BA-07](../../docs/adr/Base_Architecture.md#ba-07-core-api-key-share) point 3, [P1](../../docs/overview.md#10-design-principles) for logs).
 - Out: registration tokens (M3-4), bundler API keys (M7-4), Vault and KMS adapters (M9-5).
 
@@ -775,7 +775,7 @@ Each issue below is written in the template of Handoff 02 §9; in GitLab, the bo
 - Requirements: BS-02, BS-20 and CO-21, CO-22 (the CLI as a client); EL-02 (key kinds for authorities).
 - Out: the agent (M5-2), verifier commands (M5-3), EVM paths (M7-5), WASM bindings (M6-1).
 
-**Read first.** [wasm/Design.md §3–4, §9](../../wasm/Design.md#9-local-use-rayshomar-cli), [eligibility §2](../../docs/protocols/eligibility.md#2-registration-state-ready), [ballot submission §5, §7](../../docs/protocols/ballot-submission.md#7-no-chain-mode), [client obligations §5](../../docs/protocols/client-obligations.md#5-receipts-and-inclusion), [BA-08](../../docs/adr/Base_Architecture.md#ba-08-native-key-holder-agent), [BA-25](../../docs/adr/Base_Architecture.md#ba-25-native-cli-and-repository-layout).
+**Read first.** [WASM conventions and signing](../../wasm/Design.md#3-shared-types-and-conventions), [CLI proposed commands](../../cli/Design.md#1-proposed-commands), [eligibility §2](../../docs/protocols/eligibility.md#2-registration-state-ready), [ballot submission §5, §7](../../docs/protocols/ballot-submission.md#7-no-chain-mode), [client obligations §5](../../docs/protocols/client-obligations.md#5-receipts-and-inclusion), [BA-08](../../docs/adr/Base_Architecture.md#ba-08-native-key-holder-agent), [BA-25](../../docs/adr/Base_Architecture.md#ba-25-native-cli-and-repository-layout).
 
 **Criticality.** Security-critical: key storage and signing. Low-risk: no.
 
@@ -794,7 +794,7 @@ Each issue below is written in the template of Handoff 02 §9; in GitLab, the bo
 - Requirements: KG-06–KG-08, KG-10, KG-13, KG-18, TD-06–TD-10, BT-11, BT-12, SM-10, SM-12, SM-13, SM-15, SM-26, SM-27.
 - Out: EVM routes with bundler fallbacks (M7-6), share backups (M8-6), the unattended mode (D-19).
 
-**Read first.** [wasm/Design.md §5, §7, §9](../../wasm/Design.md#7-module-decryption), [key generation §3–6](../../docs/protocols/key-generation.md#4-message-transport), [threshold decryption §3](../../docs/protocols/threshold-decryption.md#3-tally-attestations), [BA-08](../../docs/adr/Base_Architecture.md#ba-08-native-key-holder-agent), [BA-21](../../docs/adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters), [BA-22](../../docs/adr/Base_Architecture.md#ba-22-tally-attestations), [BA-24](../../docs/adr/Base_Architecture.md#ba-24-signed-release-manifest).
+**Read first.** [DKG crate](../../wasm/Design.md#5-module-dkg), [decryption crate](../../wasm/Design.md#7-module-decryption), [key-holder agent](../../cli/Design.md#2-key-holder-agent), [key generation §3–6](../../docs/protocols/key-generation.md#4-message-transport), [threshold decryption §3](../../docs/protocols/threshold-decryption.md#3-tally-attestations), [BA-08](../../docs/adr/Base_Architecture.md#ba-08-native-key-holder-agent), [BA-21](../../docs/adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters), [BA-22](../../docs/adr/Base_Architecture.md#ba-22-tally-attestations), [BA-24](../../docs/adr/Base_Architecture.md#ba-24-signed-release-manifest).
 
 **Criticality.** Security-critical: the decryption-oracle gate (S1) and parameter approval. Low-risk: no.
 
@@ -813,7 +813,7 @@ Each issue below is written in the template of Handoff 02 §9; in GitLab, the bo
 - Requirements: SM-17, SM-18, KG-15–KG-17, BT-11, BT-12, SM-10.
 - Out: pinning (M7-7), EVM routes (M7-6).
 
-**Read first.** [Threshold decryption §3–5](../../docs/protocols/threshold-decryption.md#5-public-verification), [wasm/Design.md §9](../../wasm/Design.md#9-local-use-rayshomar-cli), [BA-05](../../docs/adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width), [BA-22](../../docs/adr/Base_Architecture.md#ba-22-tally-attestations), [BA-23](../../docs/adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results), [BA-24](../../docs/adr/Base_Architecture.md#ba-24-signed-release-manifest).
+**Read first.** [Threshold decryption §3–5](../../docs/protocols/threshold-decryption.md#5-public-verification), [CLI proposed commands](../../cli/Design.md#1-proposed-commands), [BA-05](../../docs/adr/Base_Architecture.md#ba-05-ballot-types-and-tally-width), [BA-22](../../docs/adr/Base_Architecture.md#ba-22-tally-attestations), [BA-23](../../docs/adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results), [BA-24](../../docs/adr/Base_Architecture.md#ba-24-signed-release-manifest).
 
 **Criticality.** Security-critical: S7, S8. Low-risk: no.
 
@@ -832,7 +832,7 @@ Each issue below is written in the template of Handoff 02 §9; in GitLab, the bo
 - Requirements: cites the IDs the scenarios exercise; implements none.
 - Out: EVM runs (M7-8).
 
-**Read first.** [Overview §8–9](../../docs/overview.md#9-end-to-end-flow-happy-path-aided-mode), [wasm/Design.md §10](../../wasm/Design.md#10-testing).
+**Read first.** [Overview §8–9](../../docs/overview.md#9-end-to-end-flow-happy-path-aided-mode), [CLI end-to-end testing](../../cli/Design.md#3-end-to-end-testing).
 
 **Criticality.** Normal. Low-risk: yes, tests and tooling only.
 
@@ -988,7 +988,7 @@ Each issue below is written in the template of Handoff 02 §9; in GitLab, the bo
 - Requirements: BS-02, BS-20, SM-29, SM-30; CO-11, CO-13, CO-18–CO-22 as clients.
 - Out: key holders and verifiers (M7-6), passkeys (M8-7).
 
-**Read first.** [Ballot submission §2–3, §5](../../docs/protocols/ballot-submission.md#3-self-pay-path), [wasm/Design.md §4, §6, §9](../../wasm/Design.md#6-module-encryption), [client obligations §4–5](../../docs/protocols/client-obligations.md#4-submission-paths).
+**Read first.** [Ballot submission §2–3, §5](../../docs/protocols/ballot-submission.md#3-self-pay-path), [signing crate](../../wasm/Design.md#4-module-signing), [encryption crate](../../wasm/Design.md#6-module-encryption), [CLI proposed commands](../../cli/Design.md#1-proposed-commands), [client obligations §4–5](../../docs/protocols/client-obligations.md#4-submission-paths).
 
 **Criticality.** Security-critical: signing and receipt checks. Low-risk: no.
 

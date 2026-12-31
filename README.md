@@ -6,7 +6,7 @@
 - Only the final tally is decrypted, and only jointly by a threshold of key holders.
 - Everything is recorded on a public blockchain bulletin board, so anyone can verify the result.
 
-> **Project status: implementation starting.** The architecture is documented and decided (see [docs/](docs/overview.md)). The Cargo workspace, CI, Docker setup and requirement-ID check exist; `src/` holds a Core-API skeleton, and the `protocol`, `cli` and `wasm/*` crates and the contracts are still empty.
+> **Project status: implementation starting.** The architecture is documented and decided (see [docs/](docs/overview.md)). The Cargo workspace, CI, Docker setup and requirement-ID check exist; `src/` holds a Core-API skeleton, and the `protocol`, `cli` and `wasm/*` crates and the contracts are also under implementation being started.
 
 ## Documentation
 
@@ -18,7 +18,8 @@ Start with **[docs/overview.md](docs/overview.md)**: what Rayshomar and Rayshoma
 | [docs/security-model.md](docs/security-model.md) | Trust assumptions, threats, guarantees and limits |
 | [docs/adr/](docs/adr/README.md) | Why things are the way they are: the [base architecture](docs/adr/Base_Architecture.md) and later decision records (ADRs) |
 | [docs/protocols/](docs/protocols/) | Ballot types, eligibility, ballot submission, key generation, threshold decryption, data formats |
-| [wasm/Design.md](wasm/Design.md) | Client-side WASM modules and `rayshomar-cli` |
+| [wasm/Design.md](wasm/Design.md) | Client-side WASM modules and their native crate interfaces |
+| [cli/Design.md](cli/Design.md) | Native CLI and key-holder agent |
 | [contracts/Design.md](contracts/Design.md) | BBSC, SAC, PSC and DSC smart contracts |
 | [src/Design.md](src/Design.md) | Core-API service |
 | [db/Design.md](db/Design.md) | Database schema and data life cycle |
@@ -29,7 +30,7 @@ Start with **[docs/overview.md](docs/overview.md)**: what Rayshomar and Rayshoma
 docs/        overview, security model, base architecture and ADRs, protocol specs
 src/         Core-API (Rust, axum) — skeleton today
 protocol/    shared Rust crate used by the WASM modules, the CLI and Core-API (empty)
-cli/         rayshomar-cli, the native CLI and key-holder agent (empty)
+cli/         rayshomar-cli, the native CLI and key-holder agent (stub)
 wasm/        client-side WebAssembly modules: signing, dkg, encryption, decryption (empty crates)
 contracts/   Solidity smart contracts (Foundry)
 db/          PostgreSQL dev stack, schema and migrations
@@ -42,7 +43,7 @@ The [ERC-4337 feasibility harness](research/erc4337/README.md) is a separate Fou
 ## Quick start (development)
 
 Requirements:
-- [rustup](https://rustup.rs/): the first `cargo` call installs the toolchain pinned in `rust-toolchain.toml`, with `rustfmt`, `clippy` and the `wasm32-unknown-unknown` target.
+- [rustup](https://rustup.rs/). The first `cargo` call installs the toolchain pinned in `rust-toolchain.toml`. A fresh installation includes `rustfmt`, Clippy, offline Rust documentation and the `wasm32-unknown-unknown` target.
 - Docker (PostgreSQL, and optionally Core-API).
 - [Foundry](https://book.getfoundry.sh/) for the contracts.
 - Python 3 (standard library only) for the requirement-ID check.
