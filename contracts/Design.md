@@ -1,6 +1,6 @@
 # Smart Contracts — Design
 
-> **Status:** 🚧 BBSC implemented through Finishing · **Scope:** BBSC, SAC, PSC, DSC and their use of ERC-4337 · **Last updated:** 2026-12-31
+> **Status:** 🚧 BBSC through Finishing and SAC with raw signatures · **Scope:** BBSC, SAC, PSC, DSC and their use of ERC-4337 · **Last updated:** 2026-12-31
 >
 > Read [docs/overview.md](../docs/overview.md) first. Protocols used here: [eligibility](../docs/protocols/eligibility.md), [ballot submission](../docs/protocols/ballot-submission.md), [key generation](../docs/protocols/key-generation.md), [threshold decryption](../docs/protocols/threshold-decryption.md), [data formats](../docs/protocols/data-formats.md). The function reference lives in NatSpec (`forge doc`).
 
@@ -135,20 +135,22 @@ Verification runs through the configured end time plus the verification window, 
 
 ## 3. SAC: Smart Account Contract
 
+> **Status:** 🚧 [SharedAccount](src/SharedAccount.sol) implements [BS-03] through [BS-06] for secp256k1 and raw P-256. WebAuthn remains in #30. The [conformance tests](test/SharedAccount.t.sol) use the provisional v0.8 EntryPoint ([ADR-0074](../docs/adr/0074-select-entrypoint-v08-provisionally.md)).
+
 **Role.** An ERC-4337 account shared by a batch of aided voters (and authorities). It authenticates each UserOp with eligibility data instead of a single owner key.
 
-**State.** Owner (its DSC); `roots[bbsc] → eligibility_root`, registered by the DSC per election. Deferred after v1 ([ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)): an `eligible[leaf]` cache, and `origins[bbsc]`, the hashes of the election's allowed client origins, registered with the root (empty = no restriction; [BA-26](../docs/adr/Base_Architecture.md#ba-26-client-obligations-and-portability)).
+**State.** Owner (its DSC); `roots[bbsc] → eligibility_root`, copied once from the initialized BBSC by the DSC. The DSC manages the stake through the [account interface](src/interfaces/ISharedAccount.sol). The account never tops up its gas deposit during validation. A UserOp needs sponsorship or a sufficient existing deposit. Deferred after v1 ([ADR-0068](../docs/adr/0068-v1-scope-archive-and-retention.md)): an `eligible[leaf]` cache, and `origins[bbsc]`, the hashes of the election's allowed client origins, registered with the root (empty = no restriction; [BA-26](../docs/adr/Base_Architecture.md#ba-26-client-obligations-and-portability)).
 
-**`validateUserOp`** MUST check, in order ([ballot submission §2.2](../docs/protocols/ballot-submission.md#22-what-each-contract-must-check)):
+**`validateUserOp`** checks, in order ([ballot submission §2.2](../docs/protocols/ballot-submission.md#22-what-each-contract-must-check)):
 1. decode `signature` = `(role, kind, credential, weight, merkle_proof, sig)` and compute the leaf;
 2. Merkle proof of the leaf against `roots[target BBSC]`;
-3. `sig` over `userOpHash`: P-256 raw or WebAuthn (precompile when available, Solidity fallback), or secp256k1. A WebAuthn assertion needs the UP and UV flags, `type` `webauthn.get` and `userOpHash` as its challenge ([EL-15], [ADR-0066](../docs/adr/0066-cryptographic-building-blocks.md)). Once `WebAuthn.tryDecodeAuth` succeeds, and before `WebAuthn.verify`, the SAC rejects a `typeIndex` or `challengeIndex` not below the `clientDataJSON` length, which OpenZeppelin v5.7.0's type check misses ([DF-21], [ADR-0072](../docs/adr/0072-spk-fingerprint-and-webauthn-signature-rules.md)). After v1: for a WebAuthn assertion, when `origins[target BBSC]` is not empty, the hash of the `clientDataJSON` origin must be in it;
+3. `sig` over `userOpHash`: secp256k1 or raw P-256 (precompile when available, Solidity fallback). **Planned (#30)** WebAuthn assertions need the UP and UV flags, `type` `webauthn.get` and `userOpHash` as its challenge ([EL-15], [ADR-0066](../docs/adr/0066-cryptographic-building-blocks.md)). Once `WebAuthn.tryDecodeAuth` succeeds, and before `WebAuthn.verify`, the SAC rejects a `typeIndex` or `challengeIndex` not below the `clientDataJSON` length, which OpenZeppelin v5.7.0's type check misses ([DF-21], [ADR-0072](../docs/adr/0072-spk-fingerprint-and-webauthn-signature-rules.md)). After v1: for a WebAuthn assertion, when `origins[target BBSC]` is not empty, the hash of the `clientDataJSON` origin must be in it;
 4. `callData` is `execute(BBSC, f(leaf, …))`, where `f` is `submitBallot` for voters, or an authority function for authorities, **with the same leaf** (authority functions take it as their first argument, [BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship));
 5. the nonce key equals `uint192(keccak256(leaf))` (2D nonces let many voters share the account).
 
 **`execute`** only accepts calls from the EntryPoint, to a registered BBSC, with the allowed selectors. The SAC can never send value or call anything else, so it cannot be drained ([security model T12](../docs/security-model.md#4-threats-and-mitigations)).
 
-**ERC-7562 notes.** Validation reads only the SAC's own storage and precompiles. A shared sender submits many UserOps concurrently, and bundlers limit unstaked senders, so the SAC SHOULD be **staked** at the EntryPoint. Voters are spread over SACs of a batch size set by benchmarks ([BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)).
+**ERC-7562 notes.** Validation reads only the SAC's own storage and precompiles. A shared sender submits many UserOps concurrently, and bundlers limit unstaked senders, so the DSC stakes the SAC at the EntryPoint. Voters are spread over SACs of a batch size set by benchmarks ([BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)).
 
 ## 4. PSC: Paymaster Smart Contract
 

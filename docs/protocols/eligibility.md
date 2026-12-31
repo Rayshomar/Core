@@ -10,7 +10,7 @@ The Interface decides **who** is eligible, by opaque external ID. This document 
 
 ## 1. Credentials
 
-> **Status:** 🚧 Partly implemented: the credential kinds and their values ([`protocol::credential::Credential`](../../protocol/src/credential.rs)) and the WebAuthn rule [EL-15] ([`protocol::signature`](../../protocol/src/signature.rs)), tested against the vectors of `test-vectors/signatures.json` (rustdoc: `cargo doc -p protocol`); in Core-API, credential uniqueness per election [EL-01] and authorities registering only a kind 1 or 2 key with a token [EL-02] ([`registration`](../../src/registration.rs), `tests/registration_conformance.rs`). Remaining: the SAC (#29, #30).
+> **Status:** 🚧 Partly implemented: the credential kinds and their values ([`protocol::credential::Credential`](../../protocol/src/credential.rs)) and the WebAuthn rule [EL-15] ([`protocol::signature`](../../protocol/src/signature.rs)), tested against the vectors of `test-vectors/signatures.json` (rustdoc: `cargo doc -p protocol`); in Core-API, credential uniqueness per election [EL-01] and authorities registering only a kind 1 or 2 key with a token [EL-02] ([`registration`](../../src/registration.rs), `tests/registration_conformance.rs`). The [SAC](../../contracts/src/SharedAccount.sol) supports both raw signature schemes. WebAuthn remains in #30.
 
 | Kind | Code | Value stored | Used by | Proves control by |
 |---|---|---|---|---|
@@ -92,7 +92,7 @@ The signature encodings and the exact accept rules are in [data formats §3.1](d
 
 ## 3. The eligibility tree (state `Starting`)
 
-> **Status:** 🚧 Partly implemented: the leaf ([DF-17]), the tree, proofs and `verify_proof` ([EL-10]) are in [`protocol::merkle`](../../protocol/src/merkle.rs), byte-identical to OpenZeppelin's `StandardMerkleTree` on the vectors of `test-vectors/merkle.json`. Core-API freezes the participants with a credential in the start's transaction, writes each leaf, `leaf_index` and proof, the root and the leaf list (the **Proposed** encoding of [data formats §4](data-formats.md#4-large-data-and-blob-references)), records them in the no-chain board's configuration and serves each participant's proof and, in no-chain mode, the leaf-list bytes ([`registry::freeze`](../../src/registry/freeze.rs), `tests/starting_conformance.rs`). The [BBSC](../../contracts/src/BulletinBoard.sol) checks the frozen root with the same tree format for self-pay ballots. Registration statistics ([EL-14], #59), EVM publication (#52) and SAC checks (#29) remain planned.
+> **Status:** 🚧 Partly implemented: the leaf ([DF-17]), the tree, proofs and `verify_proof` ([EL-10]) are in [`protocol::merkle`](../../protocol/src/merkle.rs), byte-identical to OpenZeppelin's `StandardMerkleTree` on the vectors of `test-vectors/merkle.json`. Core-API freezes the participants with a credential in the start's transaction, writes each leaf, `leaf_index` and proof, the root and the leaf list (the **Proposed** encoding of [data formats §4](data-formats.md#4-large-data-and-blob-references)), records them in the no-chain board's configuration and serves each participant's proof and, in no-chain mode, the leaf-list bytes ([`registry::freeze`](../../src/registry/freeze.rs), `tests/starting_conformance.rs`). The [BBSC](../../contracts/src/BulletinBoard.sol) checks self-pay proofs. The [SAC](../../contracts/src/SharedAccount.sol) stores the same frozen root per board and checks aided proofs. Registration statistics ([EL-14], #59) and EVM publication (#52) remain planned.
 
 At Starting step 2 Core-API freezes the participant set and builds one Merkle tree per attempt.
 
@@ -129,7 +129,7 @@ leaf = keccak256( keccak256( abi.encode(uint8 role, uint8 kind, bytes credential
 
 ## 4. On-chain checks
 
-> **Status:** 🚧 Partly implemented. The BBSC verifies self-pay wallet leaves, refuses party-list leaves on ballot submission and checks the operator for lifecycle calls. The SAC verifies aided credentials starting in #29.
+> **Status:** 🚧 Partly implemented. The BBSC verifies self-pay wallet leaves, refuses party-list leaves on ballot submission and checks the operator for lifecycle calls. The SAC verifies secp256k1 and raw P-256 signatures and binds each operation to the proved leaf and its role. WebAuthn remains in #30.
 
 | Path | Checked by | Check |
 |---|---|---|

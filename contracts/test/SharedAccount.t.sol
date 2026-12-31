@@ -115,7 +115,6 @@ contract SharedAccountTest is BallotFixture {
 
     /// @notice [BS-03] [BS-04] [BS-05] [BS-06] EntryPoint v0.8 executes both roles on distinct nonce lanes.
     function test_handleOps() public {
-        vm.skip(true); // pending #29
         setupAccount();
         ep.depositTo{value: 1 ether}(address(account));
         PackedUserOperation memory op = operation(address(board), party, dkg(party));
@@ -137,7 +136,6 @@ contract SharedAccountTest is BallotFixture {
 
     /// @notice [BS-03] Only the DSC can pin a board's actual root, once. No zero roots.
     function test_registration() public {
-        vm.skip(true); // pending #29
         setupAccount();
         assertEq(account.roots(address(board)), board.eligibility().root);
         BulletinBoard other = locked(1);
@@ -156,7 +154,6 @@ contract SharedAccountTest is BallotFixture {
 
     /// @notice [BS-03] [DF-17] A valid signature needs the right board, proof and weight.
     function test_membership() public {
-        vm.skip(true); // pending #29
         setupAccount();
         BulletinBoard other = locked(1);
         PackedUserOperation memory op = operation(address(other), voter, ballot(voter));
@@ -180,7 +177,6 @@ contract SharedAccountTest is BallotFixture {
 
     /// @notice [BS-05] Sign each disallowed call with the correct key, proof and nonce.
     function test_boundCalls() public {
-        vm.skip(true); // pending #29
         setupAccount();
         bytes[] memory calls = new bytes[](7);
         calls[0] = ballot(OTHER_AIDED_LEAF);
@@ -216,7 +212,6 @@ contract SharedAccountTest is BallotFixture {
 
     /// @notice [BS-04] [BS-06] Wrong digest or nonce key fails. Validation reads only account state.
     function test_nonceAndStorage() public {
-        vm.skip(true); // pending #29
         setupAccount();
         PackedUserOperation memory op = operation(address(board), voter, ballot(voter));
         sign(op, false);
@@ -243,7 +238,6 @@ contract SharedAccountTest is BallotFixture {
 
     /// @notice [BS-05] EntryPoint-only, no arbitrary selector, target or value. Bubble board failures.
     function test_executionBoundary() public {
-        vm.skip(true); // pending #29
         setupAccount();
         PackedUserOperation memory op = operation(address(board), voter, ballot(voter));
         sign(op, false);
@@ -274,7 +268,6 @@ contract SharedAccountTest is BallotFixture {
 
     /// @notice [BS-05] Only the DSC can stake, unlock and recover funds, subject to the EntryPoint delay.
     function test_staking() public {
-        vm.skip(true); // pending #29
         setupAccount();
         vm.deal(DSC, 1 ether);
         vm.expectRevert(ISharedAccount.Unauthorized.selector);
@@ -315,7 +308,6 @@ contract SharedAccountTest is BallotFixture {
 
     /// @notice [BS-04] [DF-21] Drive both sets of shared signature vectors through the SAC.
     function test_signatureVectors() public {
-        vm.skip(true); // pending #29
         setupAccount();
         string memory file = vm.readFile(string.concat(vm.projectRoot(), "/../test-vectors/signatures.json"));
         SignatureVectorsTest.P256Case[] memory raw = abi.decode(
@@ -344,7 +336,6 @@ contract SharedAccountTest is BallotFixture {
 
     /// @notice [BS-04] [BS-05] Even a committed leaf cannot use wallet, unknown role or padded credentials.
     function test_invalidCredentials() public {
-        vm.skip(true); // pending #29
         setupAccount();
         bytes32 hash = keccak256("operation");
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(KEY, hash);
