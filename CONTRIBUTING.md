@@ -10,7 +10,7 @@ Thank you for your interest in contributing to this project.
 
 ## Development Setup
 
-1. Install [rustup](https://rustup.rs/), Docker, [Foundry](https://book.getfoundry.sh/) and Python 3. rustup installs the toolchain pinned in `rust-toolchain.toml` (with the `wasm32-unknown-unknown` target) on the first `cargo` call.
+1. Install [rustup](https://rustup.rs/), Docker, [Foundry](https://book.getfoundry.sh/) and Python 3. On the first `cargo` call, rustup ensures the pinned toolchain has Rustfmt, Clippy and the `wasm32-unknown-unknown` target, as requested in `rust-toolchain.toml`.
 2. Start the database and point the tests at it ([db/README.md](db/README.md)):
    ```bash
    (cd db && docker compose up -d)

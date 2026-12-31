@@ -1,4 +1,6 @@
 [toolchain]
 channel = "1.99.0"
 profile = "default"
+# CI starts from a preinstalled minimal toolchain.
+components = ["rustfmt", "clippy"]
 targets = ["wasm32-unknown-unknown"]
