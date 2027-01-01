@@ -82,14 +82,21 @@ Include the following when reporting a bug:
 
 ## CI
 
-`.gitlab-ci.yml` runs on every MR, on `main`, and on pushes to a branch that has no open MR yet (not twice for an MR's branch). All jobs must pass before review.
+`.gitlab-ci.yml` runs on every MR, on `main`, and on pushes to a branch that has no open MR yet (not twice for an MR's branch). All automatic jobs must pass before review. Every pipeline checks requirement IDs. The [job rules](.gitlab-ci.yml) select other checks from the MR diff, the push to `main`, or the full branch diff against the default branch before an MR exists. Skipped checks remain available manually. New commits cancel superseded checks on the same branch or MR. Default-branch pipelines and running research matrices are preserved.
+
+- Documentation alone runs `req-ids`. Solidity and Foundry changes also run `foundry`.
+- Workspace Rust changes run formatting, lint and native tests. Protocol and WASM builds also check the browser target. Optimized tests cover the protocol, key and encryption modules, Core integration paths, migrations and shared fixtures.
+- Cargo manifests, the lockfile, dependency patches and the toolchain select broader checks including dependency bans and release features. SQLx checks cover migrations, query metadata and database-related sources.
+- Shared test vectors select their Rust and Solidity consumers. Changes to the pipeline, resource script or Rust image recipe run all standard checks and the tally platform check.
+
+When adding an input, update the relevant path lists and run `ruby scripts/tests/ci_rules.rb` from the repository root to check representative paths using Ruby's standard library.
 
 | Job | Reproduce locally |
 |---|---|
 | `fmt` | `cargo fmt --all --check` |
 | `clippy` (with [clippy.toml](clippy.toml): `tfhe::safe_serialization` only in `protocol::fhe`) | `cargo clippy --workspace --all-targets -- -D warnings`, then `cargo clippy -p protocol --all-targets --features server,test-keys -- -D warnings` |
 | `test` (PostgreSQL service, runs #74's migration test) | `export DATABASE_URL=postgresql://parsa:parsa@127.0.0.1:5432/crypto_db` (see [db/README.md](db/README.md)), then `cargo test --workspace` |
-| `fhe-test` | `cargo test -p protocol --release --features server,test-keys --lib --test <each file of protocol/tests but ballot_tally>`, then `--doc`. Run the threshold-key command above. |
+| `fhe-test` | `cargo test -p protocol --release --features server,test-keys --lib --test <each file of protocol/tests but ballot_tally>`, then `--doc`. Run the threshold-key command above, then the two optimized Core DKG commands in [the job](.gitlab-ci.yml). |
 | `fhe-test-long` (about an hour, on the runner tagged `long-run`; see below) | `cargo test -p protocol --release --features server,test-keys --test ballot_tally` |
 | `deny` (raw `bincode` banned from workspace code, [DF-04], [deny.toml](deny.toml)) | `cargo install cargo-deny --version '^0.20' --locked --no-default-features`, then `cargo deny --workspace --all-features check bans` |
 | `release-features` (no release build enables `protocol/test-keys` or an `insecure-dev` backend, P3, BA-06) | `scripts/release-features.sh` |
@@ -98,15 +105,24 @@ Include the following when reporting a bug:
 | `foundry` | `cd contracts && forge fmt --check && forge build && forge test` |
 | `req-ids` | `python3 -m unittest discover scripts/tests && python3 scripts/req-ids.py` |
 
-A job that takes an hour or more (today `fhe-test-long`) starts on its own only on `main`, after a merge that changed the code it tests (`protocol`'s ballot or FHE code, the manifests, `Cargo.lock`, `rust-toolchain.toml`, `vendor/` or `.gitlab-ci.yml`), so MR and branch pipelines stay short. In an MR it is a manual job that does not block the pipeline: start it (the job's ▶ button) when the MR changes that code, at the latest before the merge.
+A job that takes an hour or more (today `fhe-test-long`) starts on its own only on `main`, after a merge that changed the code it tests (`protocol`'s ballot, encoding or FHE code, tally vectors, the manifests, `Cargo.lock`, `rust-toolchain.toml`, `vendor/` or `.gitlab-ci.yml`), so MR and branch pipelines stay short. In an MR it is a manual job that does not block the pipeline: start it (the job's ▶ button) when the MR changes that code, at the latest before the merge.
 
 `tally-determinism` (research, #21) is not in the default pipeline: start it by hand, or run a pipeline with the variable `TALLY_DETERMINISM=1`. It runs [the harness's quick matrix](research/tally-determinism/README.md#runbook) with the FFT plan pinned, plus the scalar-SIMD build, on the runner's CPU (one to two hours) and keeps the result JSONs as artifacts. Only the runner tagged `long-run` takes it, as it takes `fhe-test-long`, so neither holds one of the default runner's job slots for hours.
 
 `tally-platform` is the platform check of the canonical tally `tally/v1` ([ADR-0071](docs/adr/0071-canonical-tally-computation.md) point 9, [ballot types §1.6](docs/protocols/ballot-types.md#16-tally-platforms)). It recomputes the reference digests of [`test-vectors/tally-v1.json`](test-vectors/tally-v1.json) on the default runner, a VM with the x86-64-v2-AES CPU model (the job checks the CPU flags) and fails on any difference: `cargo test -p protocol --release --features server,test-keys --test ballot_tally tally_v1_stages_match_the_reference_digests`. It is FHE-heavy, so it runs only when `Cargo.lock`, `rust-toolchain.toml`, `vendor/` (the patched pulp, [vendor/README.md](vendor/README.md)), the tally's code in `protocol` or the vectors change, and by hand; run it by hand before each release. On a difference the test prints the digests it computed in the file's layout. The digests in the file come only from this job's log, never from a developer machine; a new TFHE-rs version or parameter set is a new computation version, not a refresh of the digests.
 
-Jobs without a database run with `SQLX_OFFLINE=true`. Debug builds carry line tables only (`CARGO_PROFILE_DEV_DEBUG=line-tables-only`). Caches: Cargo registry (keyed on `Cargo.lock`), `target/` per job (keyed on `rust-toolchain.toml` only, so each job has one entry that every run overwrites; the job ends with `cargo clean --workspace`, so it keeps dependencies only), `sqlx-cli`, `cargo-deny`. A change to a variable that rebuilds every artifact (a `CARGO_PROFILE_*`, `RUSTFLAGS`) bumps the `-vN` of the `target/` cache keys, so the old artifacts are not carried along. Builds of replaced dependency versions stay in a `target/` entry until the toolchain or the `-vN` changes; bump the `-vN` when the entries have grown large. The runner host deletes cache entries that no job has read for 7 days, and the least recently read ones when its disk passes 80%.
+Jobs without a database run with `SQLX_OFFLINE=true`. Debug builds carry line tables only (`CARGO_PROFILE_DEV_DEBUG=line-tables-only`). Caches: Cargo registry (keyed on `Cargo.lock`), `target/` per job (keyed on `rust-toolchain.toml` only, so each job has one entry that every run overwrites; the job ends with `cargo clean --workspace`, so it keeps dependencies only), `sqlx-cli`, `cargo-deny`. A change to a variable that rebuilds every artifact (a `CARGO_PROFILE_*`, `RUSTFLAGS`) bumps the `-vN` of the `target/` cache keys, so the old artifacts are not carried along. Builds of replaced dependency versions stay in a `target/` entry until the toolchain or the `-vN` changes; bump the `-vN` when the entries have grown large. On failure or cancellation, `after_script` removes unpacked Rust build output. Successful caches remain available. Runner loss or a hard timeout can prevent cleanup. The runner host deletes cache entries that no job has read for 7 days, and the least recently read ones when its disk passes 80%.
 
 Every job logs `CI resources: cpu_time_seconds=… peak_memory_mib=…` after its script, including on failure. These are cgroup counters for the job container: CPU time summed over its processes and peak memory including page cache. PostgreSQL and other service containers are separate and are not included. If the runner does not expose cgroup counters, the log says `unavailable`. Compare these measurements across several pipelines before changing job concurrency or test coverage.
+
+[The optional Rust image](scripts/ci.Dockerfile) includes rustfmt, Clippy, the WASM target, cargo-deny and SQLx CLI. Build it on each runner host with the pinned Rust version. For a private mirror, pass `--secret id=cargo_config,src=.cargo/config.toml`. For a base with the pinned rustup components preinstalled, pass `--build-arg BASE=<prepared-image>`.
+
+```bash
+docker build -f scripts/ci.Dockerfile -t core-ci-rust:1.99.0 .
+docker run --rm --network none core-ci-rust:1.99.0 sh -ec 'cargo fmt --version && cargo clippy --version && rustup target list --installed | grep -x wasm32-unknown-unknown && cargo deny --version && cargo sqlx --version && sqlx --version'
+```
+
+Set `RUST_IMAGE` to the resulting image for all branches. With pull policy `never`, preload it on each Docker host before switching. Plain Rust images fall back to installing the pinned tools in cached directories.
 
 CI/CD variables the owner may set (Settings → CI/CD → Variables), none is required:
 
