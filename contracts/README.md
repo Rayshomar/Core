@@ -4,6 +4,8 @@ How to build and test the contracts. **Design:** [Design.md](Design.md). **Funct
 
 The [BBSC](src/BulletinBoard.sol) implements one-time configuration, an append-only DKG transcript, key publication, ballot submission, verification, tally and result attestations, partial decryption posts and terminal transitions. Its interface lives in [`src/interfaces/IBulletinBoard.sol`](src/interfaces/IBulletinBoard.sol). The board inherits the [Finishing interface](src/interfaces/IFinishing.sol) and deploys its [setup code](src/BoardSetup.sol) automatically. The shared configuration and party types live in [`src/interfaces/ElectionConfig.sol`](src/interfaces/ElectionConfig.sol).
 
+The [SAC](src/SharedAccount.sol) verifies secp256k1 and raw P-256 UserOps. See [§3](Design.md#3-sac-smart-account-contract) for the deployment choice when a bundler rejects the P-256 precompile. Its tests use the [vendored v0.8 EntryPoint](../research/erc4337/vendor/v08) for local execution. They check storage accesses during validation. Hosted bundler admission remains part of the [FEAS-05 matrix](../research/erc4337/results/SUMMARY.md).
+
 ## Requirements
 - [Foundry](https://book.getfoundry.sh/) (`forge`, `cast`, `anvil`)
 - `lib/forge-std` and `lib/openzeppelin-contracts` are committed in the repository (they are not submodules), so no extra step is needed.
@@ -13,6 +15,7 @@ The [BBSC](src/BulletinBoard.sol) implements one-time configuration, an append-o
 ```bash
 forge build                 # compile
 forge test                  # run tests (add -vvv for traces)
+forge test --match-contract SharedAccountTest --evm-version cancun  # P-256 Solidity fallback
 forge fmt                   # format
 forge snapshot              # gas snapshots
 forge doc           # generate the NatSpec reference

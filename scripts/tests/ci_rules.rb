@@ -18,6 +18,7 @@ cases = {
   "docs/overview.md" => [],
   "contracts/Design.md" => [],
   "contracts/src/Example.sol" => %w[foundry],
+  "research/erc4337/vendor/v08/core/EntryPoint.sol" => %w[foundry],
   "cli/src/main.rs" => rust,
   "src/logging.rs" => rust,
   "src/workers/verifier.rs" => rust + %w[fhe-test sqlx-check],

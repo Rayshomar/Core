@@ -323,6 +323,7 @@ foundry:
       changes: &solidity
         - *ci
         - contracts/**/*.sol
+        - research/erc4337/vendor/v08/**/*.sol
         - 'contracts/{foundry.toml,foundry.lock,remappings.txt,ci.Dockerfile,lib/**/*}'
         - 'test-vectors/{ballot-types,merkle,signatures,encodings}.json'
     - if: *branch_diff

@@ -2,7 +2,8 @@
 src = "src"
 out = "out"
 libs = ["lib"]
-remappings = ["@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/"]
+allow_paths = ["../research/erc4337/vendor/v08"]
+remappings = ["entrypoint-v08/=../research/erc4337/vendor/v08/", "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/"]
 solc_version = "0.8.37"
 evm_version = "osaka"
 # OpenZeppelin's P256 verifier does not compile without the optimizer (stack too deep).
