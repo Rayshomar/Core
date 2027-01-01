@@ -78,7 +78,7 @@ sequenceDiagram
 
 ### 2.2 What each contract MUST check
 
-> **Status:** 🚧 Partly implemented. The [BBSC](../../contracts/src/BulletinBoard.sol) enforces the aided submission checks, including the cap and re-voting policy. The [SAC](../../contracts/src/SharedAccount.sol) checks the proof, signature, role, board call, leaf and nonce key for secp256k1, raw P-256 and WebAuthn. The PSC (#31) remains planned.
+> **Status:** ✅ Implemented. The [BBSC](../../contracts/src/BulletinBoard.sol) enforces the aided submission checks, including the cap and re-voting policy. The [SAC](../../contracts/src/SharedAccount.sol) checks the proof, signature, role, board call, leaf and nonce key for secp256k1, raw P-256 and WebAuthn. The [PSC](../../contracts/src/Paymaster.sol) checks the active board and SAC, reads board state and reserves budget and per-leaf allowances before execution ([ADR-0076](../adr/0076-paymaster-settlement.md)).
 
 - **SAC:**
   - **[BS-03]** the Merkle proof of the leaf against the root it holds for the target BBSC;
@@ -187,7 +187,7 @@ For development and tests only ([BA-10](../adr/Base_Architecture.md#ba-10-deploy
 
 ## 8. Limits
 
-> **Status:** 🚧 The no-chain voter route bounds the HTTP body and the decoded ciphertext before TFHE verification. The worker applies the same shape-specific limit through [`read_ballot`](../../protocol/src/fhe.rs). Swagger marks the limit provisional pending #66. The BBSC enforces [BS-22] and the BBSC part of [BS-23], with a **Proposed** 36,864-byte limit at the upper bound of the shape-based limit. The contract also refuses empty payloads. [Contract storage gas measurements](../../contracts/Design.md#81-bbsc-ballot-submission-measurements) show where the target chain's transaction limit can bind first. The PSC's allowance is #31.
+> **Status:** 🚧 The no-chain voter route bounds the HTTP body and the decoded ciphertext before TFHE verification. The worker applies the same shape-specific limit through [`read_ballot`](../../protocol/src/fhe.rs). Swagger marks the limit provisional pending #66. The BBSC enforces [BS-22] and the BBSC part of [BS-23], with a **Proposed** 36,864-byte limit at the upper bound of the shape-based limit. The contract also refuses empty payloads. [Contract storage gas measurements](../../contracts/Design.md#81-bbsc-ballot-submission-measurements) show where the target chain's transaction limit can bind first. The PSC enforces the same voter cap and a separate authority allowance.
 
 - **[BS-21]** Core-API MUST enforce a maximum payload size per ballot type and parameter set.
 - **[BS-22]** The BBSC SHOULD enforce the same limit for `calldata` and `storage`.

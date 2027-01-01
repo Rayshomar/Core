@@ -1,6 +1,6 @@
 # Smart Contracts — Design
 
-> **Status:** 🚧 BBSC through Finishing and SAC with raw signatures · **Scope:** BBSC, SAC, PSC, DSC and their use of ERC-4337 · **Last updated:** 2026-12-31
+> **Status:** 🚧 BBSC through Finishing, SAC including WebAuthn and staked PSC · **Scope:** BBSC, SAC, PSC, DSC and their use of ERC-4337 · **Last updated:** 2027-01-01
 >
 > Read [docs/overview.md](../docs/overview.md) first. Protocols used here: [eligibility](../docs/protocols/eligibility.md), [ballot submission](../docs/protocols/ballot-submission.md), [key generation](../docs/protocols/key-generation.md), [threshold decryption](../docs/protocols/threshold-decryption.md), [data formats](../docs/protocols/data-formats.md). The function reference lives in NatSpec (`forge doc`).
 
@@ -96,14 +96,15 @@ See [`IBulletinBoard`](src/interfaces/IBulletinBoard.sol) and its [`IFinishing` 
 |---|---|---|---|
 | [`initialize`](src/interfaces/IBulletinBoard.sol#L169) | DSC | — | Sets configuration, eligibility and key holders; phase `Locked`. The configuration has no setter |
 | [`configHash`](src/interfaces/IBulletinBoard.sol#L180) | Anyone (view) | any | `config_hash` of the configuration, which every authority signs in DKG round 0 ([BA-21](../docs/adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters)) |
-| [`postDkgMessage`](src/interfaces/IBulletinBoard.sol#L226) | Key holders (authorities via SAC with their leaf, Core via operator) | `Locked` | Appends a transcript message from the leaf's party; the leaf must be in the party list ([BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)) |
-| [`publishKeys`](src/interfaces/IBulletinBoard.sol#L244) | Operator | `Locked` | Records key BlobRefs |
-| [`abort`](src/interfaces/IBulletinBoard.sol#L263) | Operator | `Locked → Failed` | The DKG cannot complete; records the reason and blame ([BA-15](../docs/adr/Base_Architecture.md#ba-15-election-attempts-and-transitions)) |
-| [`unlock`](src/interfaces/IBulletinBoard.sol#L256) | Operator | `Locked → Open` | Requires keys published |
-| [`submitBallot`](src/interfaces/IBulletinBoard.sol#L331) | Registered SAC | `Open`, inside window | Records a `pending` ballot per the re-voting policy, if the leaf is not in the party list ([BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)) and is below `max_ballots_per_leaf` ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)); under `single` a new ballot is accepted only if all earlier ones of the leaf were rejected ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)) |
-| [`submitBallotDirect`](src/interfaces/IBulletinBoard.sol#L339) | EOA voter | `Open`, inside window | Verifies `leaf(voter, EOA, msg.sender, weight)`, then the same as above |
-| [`postVerification`](src/interfaces/IBulletinBoard.sol#L350) | Operator | `Open`, `Closed` | Sets each `pending` ballot's final status: `verified`, `rejected(reason)`, or `skipped` with the index of a newer `verified` ballot of the same leaf as witness (`last_counts` only). A final status never changes ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)) |
-| [`stop`](src/interfaces/IBulletinBoard.sol#L354) / [`close`](src/interfaces/IBulletinBoard.sol#L357) | Operator | `Open → Closed` | Stops accepting ballots |
+| `sponsorshipState` | Anyone (view) | any | Returns key publication, single-vote blocking and party contribution flags without loading payloads |
+| [`postDkgMessage`](src/interfaces/IBulletinBoard.sol#L229) | Key holders (authorities via SAC with their leaf, Core via operator) | `Locked` | Appends a transcript message from the leaf's party; the leaf must be in the party list ([BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)) |
+| [`publishKeys`](src/interfaces/IBulletinBoard.sol#L247) | Operator | `Locked` | Records key BlobRefs |
+| [`abort`](src/interfaces/IBulletinBoard.sol#L266) | Operator | `Locked → Failed` | The DKG cannot complete; records the reason and blame ([BA-15](../docs/adr/Base_Architecture.md#ba-15-election-attempts-and-transitions)) |
+| [`unlock`](src/interfaces/IBulletinBoard.sol#L259) | Operator | `Locked → Open` | Requires keys published |
+| [`submitBallot`](src/interfaces/IBulletinBoard.sol#L334) | Registered SAC | `Open`, inside window | Records a `pending` ballot per the re-voting policy, if the leaf is not in the party list ([BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)) and is below `max_ballots_per_leaf` ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)); under `single` a new ballot is accepted only if all earlier ones of the leaf were rejected ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)) |
+| [`submitBallotDirect`](src/interfaces/IBulletinBoard.sol#L342) | EOA voter | `Open`, inside window | Verifies `leaf(voter, EOA, msg.sender, weight)`, then the same as above |
+| [`postVerification`](src/interfaces/IBulletinBoard.sol#L353) | Operator | `Open`, `Closed` | Sets each `pending` ballot's final status: `verified`, `rejected(reason)`, or `skipped` with the index of a newer `verified` ballot of the same leaf as witness (`last_counts` only). A final status never changes ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)) |
+| [`stop`](src/interfaces/IBulletinBoard.sol#L357) / [`close`](src/interfaces/IBulletinBoard.sol#L360) | Operator | `Open → Closed` | Stops accepting ballots |
 | [`postTally`](src/interfaces/IFinishing.sol#L49) | Operator | `Closed → Tallying` | Requires no pending ballot and the complete counted list in ascending index order |
 | [`attestTally`](src/interfaces/IFinishing.sol#L52) | Verifier of the approved set (never the operator), as `msg.sender` in a plain transaction ([ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)) | `Tallying` | Records an attestation for the posted counted list and tally, made after re-verifying the ballots ([BA-22](../docs/adr/Base_Architecture.md#ba-22-tally-attestations)); *q* distinct ones open the decryption window if the counted list has at least `min_counted` entries |
 | [`postPartialDecryption`](src/interfaces/IFinishing.sol#L56) | Key holders: the operator first, then authorities via SAC with their leaf | `Tallying`, window open | Records the party's partial, at most one per party; authority partials are accepted only after the operator's ([BA-23](../docs/adr/Base_Architecture.md#ba-23-partial-decryption-and-attested-results), [BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)) |
@@ -156,15 +157,17 @@ Verification runs through the configured end time plus the verification window, 
 
 ## 4. PSC: Paymaster Smart Contract
 
-**Role.** Sponsors gas for authenticated UserOps of its DSC's SACs.
+> **Status:** ✅ [Paymaster](src/Paymaster.sol) with [EntryPoint v0.8 conformance tests](test/Paymaster.t.sol). Hosted bundler admission is still unmeasured ([FEAS-05](../research/erc4337/results/SUMMARY.md)).
+
+The DSC activates a locked board once with its approved budget and backend message count per party. The PSC caches its SAC list and fixed configuration. Core opens sponsored DKG rounds in sequence on the PSC, starting at zero. Each opening uses the frozen round duration.
 
 - **`validatePaymasterUserOp`** ([BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)):
   - the sender is one of the DSC's SACs, and the target is an active BBSC with a sponsorship budget;
   - the BBSC's state allows the call (read-only storage access, which ERC-7562 STO-033 allows a staked paymaster): phase `Open` for ballots, `Locked` for DKG messages, `Tallying` with an open window for partials; under `single`, no pending or verified ballot of the leaf; an authority partial only after the operator's and only once per party;
-  - per-role allowances, by the called function and the leaf in the call data: voter leaves up to `max_ballots_per_leaf` ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)); authority leaves up to the DKG backend's messages per party plus one partial;
+  - per-role allowances, by the called function and the leaf in the call data: voter leaves up to `max_ballots_per_leaf` ([BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)); authority leaves up to the DKG backend's messages per party plus two provisional retries and one reserved partial;
   - the per-election budget is not exceeded;
-  - it returns `validUntil`: the end time for ballots, the current deadline for authority calls (`TIMESTAMP` is banned during validation).
-- **`postOp`:** charges the actual cost to the election's budget.
+  - it returns `validUntil`: the last second before the exclusive end for ballots, the current deadline for authority calls (`TIMESTAMP` is banned during validation).
+- **`postOp`:** settles the validation reservation on success or revert. The PSC charges the reported cost plus a bounded settlement allowance, capped at the prefund ([ADR-0076](../docs/adr/0076-paymaster-settlement.md)).
 - **Budget:** voters × `max_ballots_per_leaf` plus authorities × the authority allowance, priced at the target chain's gas.
 - **Funding:** the DSC deposits to the EntryPoint on the PSC's behalf and can withdraw the remainder. The PSC keeps per-election and per-leaf accounting in its own storage, so it MUST be **staked** (ERC-7562).
 
@@ -254,7 +257,7 @@ contracts/
 - Toolchain and dependencies ([ADR-0064](../docs/adr/0064-development-conventions-and-toolchain.md)): the newest stable Solidity 0.8.x, pinned to one exact version; OpenZeppelin Contracts 5.x (`MerkleProof`, `P256`, `WebAuthn`, `Create2`); Safe for the DSC ([BA-14](../docs/adr/Base_Architecture.md#ba-14-deployer-contract)). The ERC-4337 base contracts follow the EntryPoint version (§10).
 - Future contract paths (**Proposed**): `src/SmartAccount.sol`, `src/Paymaster.sol`, `src/Deployer.sol`, with shared libraries under `src/libraries/` as needed.
 - EVM target (**Proposed**): `osaka`, the Solidity 0.8.37 default. Verify support on each deployment chain (§7).
-- The BBSC uses a size-optimized IR compiler profile. Its deployed runtime is 24,096 bytes, 480 bytes below the [EIP-170 limit](https://eips.ethereum.org/EIPS/eip-170). The constructor deploys [fixed setup code](src/BoardSetup.sol) to keep the board within this limit. Only `initialize` and `publishKeys` delegate to that immutable address. Both contracts inherit the same storage prefix, and all writes and events belong to the board. No separate linking or setup transaction is needed.
+- The BBSC uses a size-optimized IR compiler profile. Its deployed runtime is 24,322 bytes, 254 bytes below the [EIP-170 limit](https://eips.ethereum.org/EIPS/eip-170). The constructor deploys [fixed setup code](src/BoardSetup.sol) to keep the board within this limit. Only `initialize` and `publishKeys` delegate to that immutable address. Both contracts inherit the same storage prefix, and all writes and events belong to the board. No separate linking or setup transaction is needed.
 - Every external function, event and error carries **NatSpec** (`@notice`, `@dev`, `@param`, `@return`); `forge doc` generates the reference.
 
 ## 10. Open questions
@@ -263,7 +266,7 @@ Deferred to implementation:
 - ❓ The EntryPoint version: [ADR-0074 proposes v0.8](../docs/adr/0074-select-entrypoint-v08-provisionally.md) from current provider documentation under [ADR-0064](../docs/adr/0064-development-conventions-and-toolchain.md); actual target-chain and hosted-bundler support remains to be measured ([assessment](../docs/reviews/2026-12-12-erc4337-feasibility.md)).
 - ❓ The default deadline values ([BA-16](../docs/adr/Base_Architecture.md#ba-16-deadline-schedule)). Verifiers attest from their own accounts ([ADR-0067](../docs/adr/0067-bulletin-board-and-life-cycle.md)).
 - ❓ The `min_counted` floor and the `max_ballots_per_leaf` default ([BA-22](../docs/adr/Base_Architecture.md#ba-22-tally-attestations), [BA-20](../docs/adr/Base_Architecture.md#ba-20-re-voting-statuses-and-ballot-cap)).
-- ❓ The authority allowance per DKG backend and its retry margin ([BA-13](../docs/adr/Base_Architecture.md#ba-13-erc-4337-accounts-and-sponsorship)).
+- ❓ Calibrate the provisional retry and settlement allowances in #66.
 - ❓ The forced-inclusion delay and timestamp drift of each supported public chain ([BA-10](../docs/adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)).
 - ❓ ERC-4337 compatibility, checked per target chain and bundler before v1 ([review FEAS-05](../docs/reviews/2026-10-11-security-ux-review.md#feas-05-erc-4337-validation-constraints), [provisional assessment](../docs/reviews/2026-12-12-erc4337-feasibility.md), [deferred matrix](../research/erc4337/results/SUMMARY.md)):
   - availability of the P-256 precompile, and whether bundlers allow it;
