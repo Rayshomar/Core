@@ -19,6 +19,10 @@ export interface ElectionContext {
 export interface Voter {
     kind: number; credential: Uint8Array; weight: bigint; merkle_proof: Uint8Array[];
 }
+export interface SignedBallot {
+    role: number; kind: number; credential: string; weight: number;
+    merkle_proof: string[]; ct: string; signature: string;
+}
 export interface EncryptedBallot { ct: Uint8Array; payload_hash: Uint8Array }
 export interface BoardRecord { leaf: Uint8Array; payload_hash: Uint8Array }
 "#;
@@ -196,7 +200,7 @@ pub fn voter_leaf(
 
 /// Sign on-device and return the JSON-ready no-chain request [DF-20].
 /// The callback receives the protocol digest and returns raw signature bytes.
-#[wasm_bindgen]
+#[wasm_bindgen(unchecked_return_type = "SignedBallot")]
 pub fn no_chain_submission(
     attempt: &str,
     #[wasm_bindgen(unchecked_param_type = "Voter")] voter: JsValue,

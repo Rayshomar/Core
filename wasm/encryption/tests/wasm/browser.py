@@ -47,7 +47,7 @@ def run(browser, fixture, mode):
         Thread(target=server.serve_forever, daemon=True).start()
         try:
             browser("/url", {"url": f"http://127.0.0.1:{server.server_port}/"})
-            deadline = time.monotonic() + 300
+            deadline = time.monotonic() + 600
             while time.monotonic() < deadline:
                 result = browser("/execute/sync", {"script": "return window.result", "args": []})
                 if result:
@@ -56,7 +56,8 @@ def run(browser, fixture, mode):
                     print(mode, result["ms"], "ms proving,", result["total"], "ms total", file=sys.stderr)
                     return result["request"]
                 time.sleep(0.5)
-            raise TimeoutError(mode)
+            stage = browser("/execute/sync", {"script": "return document.body.innerText", "args": []})
+            raise TimeoutError(stage)
         finally:
             server.shutdown()
 

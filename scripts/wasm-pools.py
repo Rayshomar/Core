@@ -18,7 +18,9 @@ FLAGS += ["-Clink-arg=--export=" + symbol for symbol in
 
 def build(mode):
     cmd = ["cargo", "build", "--locked", "-p", "encryption", "--features", mode,
-           "--target", TARGET, "--message-format=json-render-diagnostics"]
+           "--target", TARGET, "--message-format=json-render-diagnostics",
+           "--config", "profile.dev.package.encryption.opt-level=3",
+           "--config", "profile.dev.package.protocol.opt-level=3"]
     env = os.environ.copy()
     if mode == "isolated":
         # Scope unstable build-std to this build. Keep the pinned rustc and

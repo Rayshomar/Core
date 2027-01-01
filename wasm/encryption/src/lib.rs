@@ -73,14 +73,13 @@ pub fn encrypt_ballot(
     _weight: u64,
     choices: &[u16],
 ) -> Result<EncryptedBallot, Error> {
+    // Reject invalid choices before paying for CRS conformance checks [BT-04].
+    let encoded = match params {
+        Params::SingleChoice(ballot) => ballot.encode(choices)?,
+    };
     let (ek, crs) = read_encryption_inputs(context, params, ek, crs)?;
     let mut builder = ProvenCompactCiphertextList::builder(&ek);
-    match params {
-        Params::SingleChoice(ballot) => {
-            // The registry encodes one Boolean entry per candidate.
-            builder.extend(ballot.encode(choices)?.into_iter().map(|value| value != 0));
-        }
-    }
+    builder.extend(encoded.into_iter().map(|value| value != 0));
     let metadata = ballot_metadata(context.chain_id, context.bbsc_address, leaf);
     // TFHE's default seeder has no browser backend without its JS API. Use the host's
     // Web Crypto CSPRNG and keep the seed local to each ballot.

@@ -27,6 +27,10 @@ try {
     const worker = new Worker("/proof.js", {type: "module"});
     worker.onerror = event => fail(event.message);
     worker.onmessage = ({data}) => {
+        if (data.stage) {
+            output.textContent = mode + " · " + data.stage;
+            return;
+        }
         if (data.error) return fail(data.error);
         const total = Math.round(performance.now() - started);
         output.textContent = mode + " · 2 workers · " + data.ms + " ms proving · " + total + " ms total";
