@@ -1,6 +1,6 @@
 # Smart Contracts — Design
 
-> **Status:** 🚧 BBSC through Finishing, SAC including WebAuthn and staked PSC · **Scope:** BBSC, SAC, PSC, DSC and their use of ERC-4337 · **Last updated:** 2027-01-01
+> **Status:** 🚧 BBSC, SAC, PSC and Safe deployment module implemented locally. Hosted bundler validation is pending · **Scope:** BBSC, SAC, PSC, DSC and their use of ERC-4337 · **Last updated:** 2027-01-01
 >
 > Read [docs/overview.md](../docs/overview.md) first. Protocols used here: [eligibility](../docs/protocols/eligibility.md), [ballot submission](../docs/protocols/ballot-submission.md), [key generation](../docs/protocols/key-generation.md), [threshold decryption](../docs/protocols/threshold-decryption.md), [data formats](../docs/protocols/data-formats.md). The function reference lives in NatSpec (`forge doc`).
 
@@ -173,6 +173,8 @@ The DSC activates a locked board once with its approved budget and backend messa
 
 ## 5. DSC: Deployer Smart Contract
 
+> **Status:** ✅ [ElectionDeployer](src/ElectionDeployer.sol) and [two-owner Safe tests](test/ElectionDeployer.t.sol). See the [deployment guide](README.md#deployment).
+
 **Role.** Deploys and configures the other contracts and pays the PSC. The funds are held by a **Safe** multisig owned by the DSC owners, and the DSC logic is a **Safe module** that the owners can replace ([BA-14](../docs/adr/Base_Architecture.md#ba-14-deployer-contract)).
 
 | Capability | Who ([BA-14](../docs/adr/Base_Architecture.md#ba-14-deployer-contract)) |
@@ -180,8 +182,9 @@ The DSC activates a locked board once with its approved budget and backend messa
 | Change owners / threshold, withdraw funds, approve per-election budgets, replace the module, revoke the operator | **Owners** (Safe multisig, M-of-N) |
 | Deploy BBSC/SAC/PSC with CREATE2, register election roots on SACs, fund the PSC deposit within an approved budget | **Operator** (Core-API) |
 
-- **Deterministic addresses:** CREATE2 lets Core-API know the BBSC address before deployment, which ballot metadata and DKG session IDs need.
-- **Batching:** deploy + initialize + register + fund in one transaction.
+- **Deterministic addresses.** CREATE2 uses the election reference for the board, a batch salt per SAC and zero for the shared PSC. The module pins the init code hashes. The caller supplies bytecode because the board creation code alone exceeds the module runtime size limit.
+- **Batching.** The operator prepares the shared PSC once. The Safe approves the hash of the [complete plan](src/interfaces/IElectionDeployer.sol) and a ceiling in wei for each attempt. Starting consumes that approval, deploys and initializes the board, deploys or reuses only the predicted SACs, registers the root, activates the PSC and funds its deposit. A failed step rolls back the entire transaction.
+- **Treasury.** The only module spending call is an EntryPoint deposit for the pinned PSC. The Safe manages stakes and withdrawals. Owners use Safe module management to disable the previous module and enable its replacement. Disabled modules retain Safe-only recovery for their original stakes and deposits. Revoking the operator permanently stops new deployments through that module.
 - **Fee check:** at Starting, Core-API compares its fee estimate with the DSC balance and approved budget ([overview §8.3](../docs/overview.md#83-starting)).
 - **Budgets first:** an election can start only after the owners have approved a budget that covers Core's fee estimate.
 
@@ -231,8 +234,8 @@ The [Foundry gas snapshot](.gas-snapshot) measures the first ballot for a leaf w
 |---|---|---:|---:|
 | Calldata | `submitBallot` | 784,434 | 1,521,207 |
 | Calldata | `submitBallotDirect` | 786,088 | 1,522,463 |
-| Contract storage | `submitBallot` | 13,469,667 | 26,378,366 |
-| Contract storage | `submitBallotDirect` | 13,472,124 | 26,381,022 |
+| Contract storage | `submitBallot` | 13,469,689 | 26,378,388 |
+| Contract storage | `submitBallotDirect` | 13,472,146 | 26,381,044 |
 
 A dense ballot at the provisional limit in contract storage exceeds Ethereum's 16,777,216 gas per-transaction limit. The `calldata` and `offchain` strategies emit the ballot bytes. Benchmark #66 will use these measurements to set storage and payload limits for target chains. [EIP-7825](https://eips.ethereum.org/EIPS/eip-7825)
 
@@ -245,17 +248,30 @@ The [Foundry gas snapshot](.gas-snapshot) also measures batches of pending ballo
 | 1 | 124,019 |
 | 100 | 1,372,860 |
 
+### 8.3 First election deployment
+
+The [deployment snapshots](test/DeploymentGas.t.sol) include CREATE2 of the board and one SAC, initialization, root registration, activation and funding. The Safe, module and staked PSC already exist. These fixture measurements exclude approval, transaction intrinsic gas and network data fees. Larger configurations and additional SACs need separate estimates.
+
+| Strategy | Gas |
+|---|---:|
+| Calldata | 11,812,834 |
+| Storage | 11,880,260 |
+| Off-chain | 11,893,814 |
+
 ## 9. Repository layout and conventions
 ```
 contracts/
   src/BulletinBoard.sol      BBSC
   src/BoardSetup.sol         shared storage and fixed setup code
-  src/interfaces/           public interfaces and shared ABI types
+  src/SharedAccount.sol      SAC and Solidity-only P-256 variant
+  src/Paymaster.sol          PSC
+  src/ElectionDeployer.sol   DSC Safe module
+  src/interfaces/            public interfaces and shared ABI types
   test/                      forge tests (incl. the cross-implementation vectors of ../test-vectors/)
   script/                    deployment scripts; encoding-vectors.sh and ballot-type-vectors.sh generate ../test-vectors/
 ```
 - Toolchain and dependencies ([ADR-0064](../docs/adr/0064-development-conventions-and-toolchain.md)): the newest stable Solidity 0.8.x, pinned to one exact version; OpenZeppelin Contracts 5.x (`MerkleProof`, `P256`, `WebAuthn`, `Create2`); Safe for the DSC ([BA-14](../docs/adr/Base_Architecture.md#ba-14-deployer-contract)). The ERC-4337 base contracts follow the EntryPoint version (§10).
-- Future contract paths (**Proposed**): `src/SmartAccount.sol`, `src/Paymaster.sol`, `src/Deployer.sol`, with shared libraries under `src/libraries/` as needed.
+- The local Safe fixture uses the pinned Safe source subset described in the [README](README.md#requirements).
 - EVM target (**Proposed**): `osaka`, the Solidity 0.8.37 default. Verify support on each deployment chain (§7).
 - The BBSC uses a size-optimized IR compiler profile. Its deployed runtime is 24,322 bytes, 254 bytes below the [EIP-170 limit](https://eips.ethereum.org/EIPS/eip-170). The constructor deploys [fixed setup code](src/BoardSetup.sol) to keep the board within this limit. Only `initialize` and `publishKeys` delegate to that immutable address. Both contracts inherit the same storage prefix, and all writes and events belong to the board. No separate linking or setup transaction is needed.
 - Every external function, event and error carries **NatSpec** (`@notice`, `@dev`, `@param`, `@return`); `forge doc` generates the reference.
