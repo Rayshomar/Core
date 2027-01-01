@@ -1,6 +1,9 @@
 //! Client-side ballot encryption and proof generation for native Rust and wasm32.
 //! The host fetches the election context and keys and submits the resulting ballot.
 
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod browser;
+
 use alloy_primitives::{B256, Bytes, U256, keccak256};
 use protocol::ballot::{Error, Params};
 use protocol::board::{Ballot, BallotSubmission};

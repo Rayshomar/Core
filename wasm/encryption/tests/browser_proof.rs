@@ -18,7 +18,6 @@ use std::{
 
 /// [BS-01] [BS-25] [BT-04] [BT-05] [CO-01] [CO-04] [DF-20] Verify both worker modes.
 #[test]
-#[ignore = "pending #48"]
 fn browser_proofs_verify_in_core() {
     let attempt: AttemptId = "0192f4a8-7b3c-7d2e-8f1a-3b4c5d6e7f80".parse().unwrap();
     let params = Params::SingleChoice(

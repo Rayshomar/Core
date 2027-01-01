@@ -10,7 +10,7 @@ A **ballot type** defines how a voter's choices become an encrypted ballot, what
 
 ## 1. The ballot-type framework
 
-> **Status:** 🚧 The [Rust `encryption` crate](../../wasm/encryption/src/lib.rs) checks the type and canonical parameter hash against the election context before encoding, and applies the registry's choice validation for `single_choice/v1` ([BT-02], [BT-04]). No-chain intake and the verifier expand with the EvK's casting key ([BT-09]). Browser bindings are #48 and additional types and weighting are #58.
+> **Status:** 🚧 The [Rust `encryption` crate](../../wasm/encryption/src/lib.rs) checks the type and canonical parameter hash against the election context before encoding, and applies the registry's choice validation for `single_choice/v1` ([BT-02], [BT-04]). No-chain intake and the verifier expand with the EvK's casting key ([BT-09]). The [browser bindings](../../wasm/encryption/src/browser.rs) share this validation and encoding ([BT-05]). Additional types and weighting are #58.
 
 Every ballot type is a module of [`protocol::ballot`](../../protocol/src/ballot.rs) in the shared `protocol` crate (see [wasm/Design.md §8](../../wasm/Design.md#8-building-and-serving)), registered by its `id` in `protocol::ballot::Params`, and provides:
 

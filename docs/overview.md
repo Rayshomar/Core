@@ -144,7 +144,7 @@ In **no-chain mode**, which is for development and tests only, the EVM box is re
 
 | Part | Directory | Role | Design doc | Status |
 |---|---|---|---|---|
-| WASM modules | [`wasm/`](../wasm/) | Cryptography crates for the browser and native callers | [wasm/Design.md](../wasm/Design.md) | 🚧 (browser and native signing, native DKG and encryption) |
+| WASM modules | [`wasm/`](../wasm/) | Cryptography crates for the browser and native callers | [wasm/Design.md](../wasm/Design.md) | 🚧 (browser and native signing and encryption, native DKG) |
 | Smart contracts | [`contracts/`](../contracts/) | On-chain bulletin board, accounts, paymaster and deployer | [contracts/Design.md](../contracts/Design.md) | 🚧 (BBSC through Finishing, SAC with raw signatures) |
 | Core-API | [`src/`](../src/) | Orchestrates elections, talks to chains, verifies and tallies | [src/Design.md](../src/Design.md) | 🚧 (configuration, errors, auth and the `dev` secret backend built) |
 | Core DB | [`db/`](../db/) | Election state, staging, internal job state | [db/Design.md](../db/Design.md) | 📐 |

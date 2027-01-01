@@ -10,7 +10,7 @@ There are two paths to the BBSC: **aided** (an ERC-4337 UserOp sponsored by the 
 
 ## 1. The ballot payload
 
-> **Status:** 🚧 The [Rust `encryption` crate](../../wasm/encryption/src/lib.rs) checks the frozen inputs and returns canonical ciphertext with its proof and payload hash for `single_choice/v1`. It uses the same metadata as [`protocol::fhe::verify_ballot`](../../protocol/src/fhe.rs). Browser bindings are #48 and EVM submission is #54.
+> **Status:** 🚧 The [Rust `encryption` crate](../../wasm/encryption/src/lib.rs) checks the frozen inputs and returns canonical ciphertext with its proof and payload hash for `single_choice/v1`. It uses the same metadata as [`protocol::fhe::verify_ballot`](../../protocol/src/fhe.rs). The [browser conformance test](../../wasm/encryption/tests/browser_proof.rs) checks both worker modes. EVM submission is #54.
 
 The encryption module ([wasm/Design.md §6](../../wasm/Design.md#6-module-encryption)) uses these values:
 

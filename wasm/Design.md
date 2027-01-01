@@ -28,7 +28,7 @@ The WASM modules are the parts of Rayshomar-Core that run **on participants' dev
 |---|---|---|---|---|
 | [**signing**](#4-module-signing) | Aided voters, authorities | Ready (keygen, registration); later to sign UserOps | SSK | 🚧 Local keys (§4) |
 | [**dkg**](#5-module-dkg) | Authorities, natively in the key-holder agent ([BA-08](../docs/adr/Base_Architecture.md#ba-08-native-key-holder-agent)); Core-API natively | Starting | Ephemeral HPKE key, $\mathrm{DSK}_k$ | 🚧 Signed rounds and HPKE (§5) |
-| [**encryption**](#6-module-encryption) | Voters | InProgress | Plaintext choices | 🚧 Rust ballot encryption and inclusion checks (§6) |
+| [**encryption**](#6-module-encryption) | Voters | InProgress | Plaintext choices | 🚧 Rust and browser ballot encryption and inclusion checks (§6) |
 | [**decryption**](#7-module-decryption) | Authorities, natively in the key-holder agent; Core-API natively | Finishing | $\mathrm{DSK}_k$ | 📐 (dev backend, [BA-06](../docs/adr/Base_Architecture.md#ba-06-threshold-key-backend)) |
 
 ```mermaid
@@ -129,7 +129,7 @@ The native `insecure-dev` backend is opt-in. The [release feature gate](../scrip
 
 ## 6. Module: encryption
 
-> **Status:** 🚧 The [Rust `encryption` crate](encryption/src/lib.rs) checks the context, encrypts and proves `single_choice/v1` ballots, builds signed no-chain requests and compares saved hashes with board records. See `cargo doc -p encryption` for the Rust API. Browser bindings and hosting integration are #48. EVM transaction construction is #54.
+> **Status:** 🚧 The [Rust `encryption` crate](encryption/src/lib.rs) checks the context, encrypts and proves `single_choice/v1` ballots, builds signed no-chain requests and compares saved hashes with board records. See `cargo doc -p encryption` for the Rust API. The [browser bindings](encryption/src/browser.rs) use the same registry and proof code. [Browser conformance](encryption/tests/browser_proof.rs) exercises both hosting modes with the native verifier. EVM transaction construction is #54.
 
 **Purpose.** Turn the voter's choices into a verifiable encrypted ballot and help the host submit and confirm it.
 
@@ -186,7 +186,7 @@ Recomputing the homomorphic tally is done by the **verifiers** the authorities a
 
 ## 8. Building and serving
 
-> **Status:** 🚧 CI packages the four crates for web and Node.js with SHA-256 checksums ([build guide](README.md)). Only signing currently exports the browser API. Serving and signed releases remain planned.
+> **Status:** 🚧 CI packages the four crates for web and Node.js with SHA-256 checksums ([build guide](README.md)). Signing and encryption export browser APIs. Serving and signed releases remain planned.
 
 **Crate layout** ([BA-25](../docs/adr/Base_Architecture.md#ba-25-native-cli-and-repository-layout)):
 ```
@@ -204,7 +204,7 @@ wasm-dist/                 build output (git-ignored)
 
 - Pure logic lives in the `rlib`. The `wasm-bindgen` exports sit in a thin layer compiled only for `wasm32`.
 - `protocol` features: `client` (default, builds for `wasm32`) has the TFHE parameters, safe (de)serialization and the plaintext side of the ballot types (`protocol::ballot`: parameters, `encode`, `validate`, the shape, the tally width, `decode`); `server` (native only) adds ballot verification and the homomorphic side (`Valid`, sanitization, widening, tally); `test-keys` adds local keys for tests.
-- **TFHE-rs features (WASM):** the integer client API, `zk-pok`, and the client JS/WASM API features listed in TFHE-rs's *JS on WASM API* guide. The browser API covers key handling, encryption, decryption and proofs, **not** homomorphic computation, which stays native (Core-API, CLI).
+- **TFHE-rs features (WASM):** the Rust integer client API and `zk-pok`, with separate `parallel-wasm-api` and `cross-origin-wasm-api` builds. The bindings use the pool adapters directly to keep TFHE's general-purpose key and deserialization API out of the exported surface. The browser API covers key handling, encryption, decryption and proofs, **not** homomorphic computation, which stays native (Core-API, CLI).
 - **RNG:** `getrandom` must use its browser backend (the configuration is version-specific).
 - **Targets:** `wasm-pack build --target web` for browsers, `--target nodejs` for tests. Release builds of TFHE-rs for WASM are slow, so use `--dev` while iterating.
 - **Development ceremony and tally recovery:** use the native `insecure-dev` feature. Core-API forwards its feature to the DKG crate and gates the single-attestation allowance on it. The optimized FHE CI job exercises the in-process ceremony and recovery through the decryption crate. Release builds use the default graph, checked with `scripts/release-features.sh` ([KG-14], BA-06). See [README](README.md#native-development-ceremony) for the local commands.

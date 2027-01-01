@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Browser proof test · Rayshomar</title>
+<style>
+body { max-width: 36rem; margin: 12vh auto; padding: 1.5rem; color: #173146; font: 1.1rem/1.6 system-ui; }
+small { letter-spacing: .12em; color: #136b62 }
+h1 { line-height: 1.1 }
+output { display:block; padding: 1rem; background: #eff7f6; overflow-wrap: anywhere }
+</style>
+<small>RAYSHOMAR / TEST ELECTION</small>
+<h1>Browser proof test</h1>
+<p>Two candidates, one synthetic vote. Times include encryption and proof generation. No real credentials are used.</p>
+<output>Starting workers…</output>
+<script type="module">
+import {preparePool} from "/encryption/pool.js";
+const output = document.querySelector("output");
+const mode = crossOriginIsolated ? "isolated" : "coordinator";
+const started = performance.now();
+function fail(message) {
+    window.result = {error: String(message)};
+    output.textContent = message;
+}
+try {
+    await preparePool(mode);
+    const worker = new Worker("/proof.js", {type: "module"});
+    worker.onerror = event => fail(event.message);
+    worker.onmessage = ({data}) => {
+        if (data.error) return fail(data.error);
+        const total = Math.round(performance.now() - started);
+        output.textContent = mode + " · 2 workers · " + data.ms + " ms proving · " + total + " ms total";
+        window.result = {...data, mode, total};
+        worker.terminate();
+    };
+    worker.postMessage(mode);
+} catch (error) { fail(error); }
+</script>
+</html>

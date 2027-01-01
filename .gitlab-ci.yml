@@ -340,13 +340,19 @@ wasm32:
         - wasm/*/src/**/*.rs
         - wasm/*/build.rs
         - wasm/*/tests/browser.rs
+        - wasm/encryption/tests/**/*
+        - wasm/encryption/pool.js
         - scripts/wasm-*.sh
+        - scripts/wasm-pools.py
     - if: *branch_diff
       changes: { compare_to: *main, paths: *wasm }
     - *manual
   script:
     - cargo check --target wasm32-unknown-unknown -p protocol -p signing -p dkg -p encryption -p decryption
+    - rustup component add rust-src
     - sh scripts/wasm-ci.sh
+    - cargo test --locked -p encryption --features browser-tests --test browser_proof -- --nocapture
+    - cargo clean --workspace
     - cargo clean --workspace --target wasm32-unknown-unknown
   artifacts:
     paths: [wasm-dist/]

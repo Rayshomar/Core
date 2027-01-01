@@ -11,8 +11,10 @@ for module in signing encryption dkg decryption; do
         test -s "$out/$module.d.ts"
     done
 done
+python3 scripts/wasm-pools.py
 cd wasm-dist
-LC_ALL=C
-export LC_ALL
-sha256sum */*/*.wasm */*/*.js */*/*.ts */*/package.json > SHA256SUMS
+export LC_ALL=C
+find . -type f \( -name '*.wasm' -o -name '*.js' -o -name '*.ts' -o -name package.json \) -print > files.tmp
+sort files.tmp | xargs -d '\n' sha256sum > SHA256SUMS
+rm files.tmp
 sha256sum -c SHA256SUMS
