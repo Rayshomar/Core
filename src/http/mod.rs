@@ -93,6 +93,7 @@ impl Modify for BearerScheme {
         ops::health,
         ops::ready,
         board::log,
+        ballots::inputs,
         ballots::submit,
         ballots::status,
         elections::create_organization,
@@ -176,6 +177,10 @@ pub fn router(state: AppState) -> Router {
                 post(lifecycle::eligibility_proof),
             )
             .route("/v1/attempts/{attempt_id}/board", get(board::log))
+            .route(
+                "/v1/attempts/{attempt_id}/ballot-inputs",
+                get(ballots::inputs),
+            )
             .route(
                 "/v1/attempts/{attempt_id}/leaf-list",
                 get(lifecycle::leaf_list),

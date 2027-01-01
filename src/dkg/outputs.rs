@@ -614,18 +614,29 @@ impl Coordinator {
     }
 
     #[cfg(feature = "insecure-dev")]
-    pub(super) async fn read_ballot_keys(
+    pub(super) async fn public_ballot_inputs(
         &self,
         attempt: AttemptId,
-        material: &EvaluationMaterial,
-    ) -> Result<BallotKeys, ApiError> {
-        let configuration = &material.configuration;
-        let config = &configuration.config;
+    ) -> Result<protocol::board::BallotInputs, ApiError> {
         let frozen = self.frozen_ballot(attempt).await?;
-        let shape = frozen.shape(config)?;
+        let board = self.ballot_board(attempt);
+        let history = self.read_key_publication(&board).await?;
+        let (configuration, keys) = history.unlocked_keys()?;
+        let params = frozen.params(&configuration.config)?.param_bytes().into();
+        let (ek, crs) = self.encryption_bytes(attempt, configuration, keys).await?;
+        Ok(protocol::board::BallotInputs { params, ek, crs })
+    }
+
+    #[cfg(feature = "insecure-dev")]
+    async fn encryption_bytes(
+        &self,
+        attempt: AttemptId,
+        configuration: &Configuration,
+        keys: &PublishedKeys,
+    ) -> Result<(Bytes, Bytes), ApiError> {
         let entries = key_entries(
-            &material.keys,
-            config.storageStrategy,
+            keys,
+            configuration.config.storageStrategy,
             configuration.parties.len(),
         )
         .map_err(invalid)?;
@@ -635,6 +646,22 @@ impl Coordinator {
         let attempt = Uuid::from(attempt);
         let ek = self.published_bytes(&self.db, attempt, ek).await?;
         let crs = self.published_bytes(&self.db, attempt, crs).await?;
+        Ok((ek, crs))
+    }
+
+    #[cfg(feature = "insecure-dev")]
+    pub(super) async fn read_ballot_keys(
+        &self,
+        attempt: AttemptId,
+        material: &EvaluationMaterial,
+    ) -> Result<BallotKeys, ApiError> {
+        let configuration = &material.configuration;
+        let config = &configuration.config;
+        let frozen = self.frozen_ballot(attempt).await?;
+        let shape = frozen.shape(config)?;
+        let (ek, crs) = self
+            .encryption_bytes(attempt, configuration, &material.keys)
+            .await?;
         let context = material.context.clone();
         tokio::task::spawn_blocking(move || {
             let ek = fhe::read_ek(&context, &ek).map_err(ApiError::internal)?;

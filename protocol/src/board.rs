@@ -114,6 +114,16 @@ mod sol_types {
             bytes32 transcriptHash;
         }
 
+        /// Public no-chain ballot inputs. Check each against its signed reference [DF-05].
+        struct BallotInputs {
+            /// Canonical ballot parameter bytes [BT-14].
+            bytes params;
+            /// Serialized compact public key.
+            bytes ek;
+            /// Serialized common reference string.
+            bytes crs;
+        }
+
         /// Payload of a transition entry (kind 9).
         #[derive(Debug, Default, PartialEq, Eq, Hash)]
         struct Transition {
@@ -242,8 +252,9 @@ mod sol_types {
     }
 }
 pub use sol_types::{
-    Attestation, Ballot, BallotVerification, CipherTally, Configuration, DkgMessage, DkgRound,
-    ElectionResult, Eligibility, PartialDecryption, PartialVerification, PublishedKeys, Transition,
+    Attestation, Ballot, BallotInputs, BallotVerification, CipherTally, Configuration, DkgMessage,
+    DkgRound, ElectionResult, Eligibility, PartialDecryption, PartialVerification, PublishedKeys,
+    Transition,
 };
 
 /// The `to` of a DKG message sent to every party.
@@ -456,7 +467,7 @@ impl Ballot {
 }
 
 /// One entry of a served no-chain board log, with both signatures (data formats §6, [DF-14]).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct BoardEntry {
     /// Position in the attempt's log, from 0.
     pub seq: u64,

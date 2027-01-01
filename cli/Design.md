@@ -1,17 +1,17 @@
 # rayshomar-cli — Design
 
-> **Status:** 📐 Designed (`cli/src/main.rs` is a stub) · **Scope:** native command-line client and key-holder agent · **Last updated:** 2026-12-23
+> **Status:** 🚧 [Registration and no-chain voting](README.md) · **Scope:** native command-line client and key-holder agent · **Last updated:** 2026-12-31
 >
 > Start with the [project overview](../docs/overview.md) and the [native CLI decision](../docs/adr/Base_Architecture.md#ba-25-native-cli-and-repository-layout).
 
-`rayshomar-cli` is a native binary designed to reuse the [WASM module crates](../wasm/Design.md) as native libraries and share types with Core-API through the [protocol crate](../protocol/). It lets participants take part without the Interface, auditors verify an election, and developers test end to end.
+`rayshomar-cli` is a native binary that reuses the [WASM module crates](../wasm/Design.md) as native libraries and shares types with Core-API through the [protocol crate](../protocol/). It lets participants take part without the Interface, auditors verify an election, and developers test end to end.
 
-## 1. Proposed commands
+## 1. Commands
 
-| Command (Proposed) | What it does |
+🚧 [The native commands](src/main.rs) cover `keygen`, `register`, `vote`, `check-ballot` and `inspect`. See the [usage guide](README.md). The [board client](src/board.rs) pins the operator, verifies each page through the first advertised head and reads verdicts from signed entries. The client checks [public inputs](../src/http/ballots.rs) against the signed configuration and key publication. The remaining commands and EVM paths below are proposed.
+
+| Proposed command | What it does |
 |---|---|
-| `keygen --kind p256\|secp256k1` | Create an SSK/SPK in the local encrypted keystore |
-| `register --election … --external-id …` | Register the credential and PoP directly with Core-API using a one-time token ([BA-18](../docs/adr/Base_Architecture.md#ba-18-registration-and-eligibility)); voters may instead output them for upload through the Interface, authorities may not ([BA-08](../docs/adr/Base_Architecture.md#ba-08-native-key-holder-agent)) |
 | `vote --rpc … --bbsc … --choices … [--self-pay]` | The [voting flow](../wasm/Design.md#6-module-encryption), aided (bundler + API key) or self-pay (local wallet key) |
 | `check-ballot --rpc … --bbsc … --payload-hash … [--receipt …]` | Look up a ballot record and its status by payload hash, through the RPC endpoint given: the voter's independent receipt check ([client obligations §5](../docs/protocols/client-obligations.md#5-receipts-and-inclusion)). With a submission receipt, it checks Core-API's signature and reports a ballot missing despite the receipt ([BA-26](../docs/adr/Base_Architecture.md#ba-26-client-obligations-and-portability)) |
 | `dkg join --rpc … --bundler … --bbsc …` | [Key-holder agent](#2-key-holder-agent): check the party list, show fingerprints, approve the verifier set, take part in key generation, submitting through the bundlers given ([BA-08](../docs/adr/Base_Architecture.md#ba-08-native-key-holder-agent), [BA-21](../docs/adr/Base_Architecture.md#ba-21-approval-of-the-election-parameters), [BA-10](../docs/adr/Base_Architecture.md#ba-10-deployment-targets-and-chain-trust)) |

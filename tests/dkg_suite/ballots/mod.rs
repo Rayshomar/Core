@@ -1,9 +1,11 @@
 //! Pending #41 ballot conformance in the optimized Core test job.
 //! Run `cargo test -p rayshomar-core --release --features insecure-dev --test scheduler dkg_suite::ballots`.
 
+mod cli;
 mod client;
 mod finishing;
 mod intake;
+mod receipt;
 mod worker;
 
 // Share the protocol's key fixture without enabling its test-keys feature in the default
