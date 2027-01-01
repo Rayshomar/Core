@@ -1011,7 +1011,10 @@ mod tests {
         // Edit the private field by name on a locally generated fixture. Random ciphertext
         // bytes can also contain the little-endian variant index of V0_8_0.
         let list = test_keys::ballot(&ek, &crs, &shape, &[1, 7], b"m");
-        let fixture = serde_json::to_value(&list).expect("local fixture");
+        let mut fixture = serde_json::to_value(&list).expect("local fixture");
+        // TFHE's tag expects bytes. JSON decodes a string as bytes and an array as a sequence.
+        assert_eq!(fixture["tag"]["inner"], serde_json::json!([]));
+        fixture["tag"]["inner"] = "".into();
         for config in [V0_8_0, V0_4_0, V0_7_0] {
             let mut case = fixture.clone();
             let field = case
@@ -1019,15 +1022,16 @@ mod tests {
                 .expect("PKEv2 hash configuration");
             assert_eq!(*field, serde_json::json!(V0_8_0));
             *field = serde_json::json!(config);
-            let list: ProvenCompactCiphertextList =
-                serde_json::from_value(case).expect("local fixture");
-            let ct = safe_serialize(&list).expect("serialize");
-            let expected = (config != V0_8_0).then_some(Error::NotConformant);
-            assert_eq!(
-                read_ballot(PARAMS, &crs, &shape, &ct).err(),
-                expected,
-                "{config:?}"
-            );
+            let changed: ProvenCompactCiphertextList =
+                serde_json::from_slice(&serde_json::to_vec(&case).unwrap()).expect("local fixture");
+            let ct = safe_serialize(&changed).expect("serialize");
+            let result = read_ballot(PARAMS, &crs, &shape, &ct);
+            if config == V0_8_0 {
+                assert_eq!(ct, safe_serialize(&list).expect("original ballot"));
+                assert!(result.is_ok());
+            } else {
+                assert_eq!(result.err(), Some(Error::NotConformant), "{config:?}");
+            }
         }
     }
 
