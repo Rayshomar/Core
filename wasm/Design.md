@@ -109,7 +109,7 @@ Core-API, the CLI and the SAC accept a WebAuthn assertion only with the UP and U
 
 ## 5. Module: dkg
 
-> **Status:** 🚧 The [crate](dkg/src/lib.rs) implements the offline round interface and HPKE transport ([KG-08], [KG-09], [KG-19], [SM-20], [SM-27], [DF-08]). The [development backend](dkg/src/insecure_dev.rs) issues sealed shares, validates published output hashes and binds the shared outputs to the transcript ([KG-13], [DF-09]). Core-API coordinates native no-chain ceremonies and checks committed artifacts before unlocking. The key-holder agent loop is #44.
+> **Status:** 🚧 The [crate](dkg/src/lib.rs) implements the offline round interface and HPKE transport ([KG-08], [KG-09], [KG-19], [SM-20], [SM-27], [DF-08]). The [development backend](dkg/src/insecure_dev.rs) issues sealed shares, validates published output hashes and binds the shared outputs to the transcript ([KG-13], [DF-09]). Core-API coordinates native no-chain ceremonies and checks committed artifacts before unlocking. The [agent](../cli/src/agent.rs) handles approval and replay on the no-chain board.
 
 **Purpose.** Let an authority take part in distributed key generation and keep its DSK share safe. The protocol is pluggable ([BA-06](../docs/adr/Base_Architecture.md#ba-06-threshold-key-backend)): development uses the `insecure-dev` backend until a production backend is chosen ([BA-06](../docs/adr/Base_Architecture.md#ba-06-threshold-key-backend)). It runs **natively in the authority's key-holder agent** ([BA-08](../docs/adr/Base_Architecture.md#ba-08-native-key-holder-agent)). This module implements the interface from [key generation §3](../docs/protocols/key-generation.md#3-module-interface).
 
@@ -171,7 +171,7 @@ The web app should show progress. The target proof time, the device class and th
 
 **Purpose.** Let an authority contribute its partial decryption of the cipher tally ([threshold decryption](../docs/protocols/threshold-decryption.md)).
 
-> **Status:** 🚧 The [shared interface](decryption/src/lib.rs) supplies backend-neutral tally and partial types. The [native development crate](decryption/src/insecure_dev.rs) implements partial creation, public verification and tally recovery. The tally shape bounds its entry count before hashing or signing. The agent's context and attestation checks are #44, Core Finishing is #42 and the verifier flow is #45. The development proof exposes the key once a threshold of shares is public. See [threshold decryption §1.1](../docs/protocols/threshold-decryption.md#11-development-proof).
+> **Status:** 🚧 The [shared interface](decryption/src/lib.rs) supplies backend-neutral tally and partial types. The [native development crate](decryption/src/insecure_dev.rs) implements partial creation, public verification and tally recovery. The tally shape bounds its entry count before hashing or signing. The [agent](../cli/src/agent.rs) and Core Finishing check the context and attestations on no-chain boards. Verifier commands are pending (#45). The development proof exposes the key once a threshold of shares is public. See [threshold decryption §1.1](../docs/protocols/threshold-decryption.md#11-development-proof).
 
 | Function | Inputs | Output |
 |---|---|---|

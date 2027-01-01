@@ -12,7 +12,6 @@ use rayshomar_core::workers::finishing::Finishing;
 /// [KG-06] [KG-07] [KG-08] [KG-10] [KG-13] [SM-13] [SM-26] [SM-27]
 /// [TD-06] [TD-07] [TD-08] [TD-09] [TD-10] [TD-11] [SM-15]
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #44"]
 async fn authority_approves_resumes_and_posts_after_core(db: PgPool) {
     let c = Ceremony::new(&db).await;
     let attempt = c.attempt;

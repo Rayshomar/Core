@@ -5,7 +5,6 @@ use protocol::merkle::LeafEntry;
 
 /// [KG-18] [SM-12] The development manifest applies only to its exact board pins.
 #[test]
-#[ignore = "pending #44"]
 fn unknown_pins_fail_closed() {
     let mut config = ElectionConfig {
         backendId: InsecureDev::ID.into(),
@@ -25,7 +24,6 @@ fn unknown_pins_fail_closed() {
 
 /// [BT-11] [BT-12] [SM-10] [TD-09] Use the actual voter leaves and maximum weight.
 #[test]
-#[ignore = "pending #44"]
 fn width_uses_voter_weights() {
     let mut entries = vec![
         LeafEntry {
@@ -48,7 +46,6 @@ fn width_uses_voter_weights() {
 /// [TD-06] [TD-07] [TD-08] [SM-15] Neither duplicates nor result votes open
 /// the window. Only the first quorum starts the deadline, and Core posts first.
 #[test]
-#[ignore = "pending #44"]
 fn exact_quorum_and_core_first() {
     let mut c = ElectionConfig {
         verifierPolicy: VerifierPolicy {
@@ -105,7 +102,6 @@ fn exact_quorum_and_core_first() {
 
 /// [DF-05] [DF-06] [KG-10] Do not read an unbounded object into memory.
 #[test]
-#[ignore = "pending #44"]
 fn signed_length_bounds_the_stream() {
     let mut reader = std::io::Cursor::new(vec![4; 1000]);
     assert!(read_exact_blob(&mut reader, 8).is_err());

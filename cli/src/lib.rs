@@ -1,5 +1,7 @@
 //! Native no-chain participation (BA-25). Only the client handles the signing key and choices.
 
+#[cfg(feature = "insecure-dev")]
+pub mod agent;
 mod board;
 mod http;
 

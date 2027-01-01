@@ -60,8 +60,71 @@ impl Board {
     }
 }
 
+#[cfg(feature = "insecure-dev")]
+#[derive(Args)]
+struct Authority {
+    #[command(flatten)]
+    board: Board,
+    /// Registered authority signing key.
+    #[arg(long)]
+    key: PathBuf,
+    /// Private per-attempt snapshot and sealed share.
+    #[arg(long)]
+    state: PathBuf,
+    /// Trusted Kubo RPC origin for committed artifacts.
+    #[arg(long)]
+    kubo: String,
+}
+
+#[cfg(feature = "insecure-dev")]
+#[derive(Subcommand)]
+enum Dkg {
+    /// Review the configuration, approve round zero and wait for the keys.
+    Join(Authority),
+}
+
+#[cfg(feature = "insecure-dev")]
+impl Authority {
+    fn run(self, api: &str, join: bool) -> Result<Value> {
+        let board = self.board.connect(api)?;
+        let pass = secret("Authority passphrase: ")?;
+        let key = unlock_with(&self.key, pass.as_bytes())?;
+        let agent =
+            client::agent::Agent::new(&board, &self.kubo, &key, pass.as_bytes(), &self.state)?;
+        eprintln!(
+            "Development only. The dealer and a threshold of published shares can expose the election key."
+        );
+        loop {
+            let done = if join {
+                agent.join(|review| {
+                    eprintln!("{review:#}");
+                    eprintln!("Compare all 32 hex digits of each fingerprint out of band. Type APPROVE to sign this configuration.");
+                    let mut answer = String::new();
+                    io::stdin().read_line(&mut answer).is_ok() && answer.trim() == "APPROVE"
+                })?
+            } else {
+                agent.decrypt()?
+            };
+            if done {
+                return Ok(
+                    serde_json::json!({"attempt":self.board.attempt, "test_election":true,
+                    "status": if join { "keys_checked" } else { "partial_posted" }}),
+                );
+            }
+            std::thread::sleep(std::time::Duration::from_secs(5));
+        }
+    }
+}
+
 #[derive(Subcommand)]
 enum Command {
+    /// Development key generation on a signed no-chain board.
+    #[cfg(feature = "insecure-dev")]
+    #[command(subcommand)]
+    Dkg(Dkg),
+    /// Wait for the attested tally and Core partial, then submit an authority partial.
+    #[cfg(feature = "insecure-dev")]
+    Decrypt(Authority),
     /// Create a new encrypted key file. Read the passphrase from the terminal or stdin.
     Keygen {
         #[arg(long)]
@@ -122,19 +185,24 @@ fn secret(prompt: &str) -> Result<Zeroizing<String>> {
 }
 
 fn unlock(path: &Path) -> Result<SigningKey> {
+    unlock_with(path, secret("Passphrase: ")?.as_bytes())
+}
+
+fn unlock_with(path: &Path, pass: &[u8]) -> Result<SigningKey> {
     let mut bytes = Vec::new();
     std::fs::File::open(path)?
         .take(256)
         .read_to_end(&mut bytes)?;
     let sealed = SealedSecret::from_bytes(&bytes)?;
-    Ok(SigningKey::unlock(
-        &sealed,
-        secret("Passphrase: ")?.as_bytes(),
-    )?)
+    Ok(SigningKey::unlock(&sealed, pass)?)
 }
 
 fn run(cli: Cli) -> Result<Value> {
     match cli.command {
+        #[cfg(feature = "insecure-dev")]
+        Command::Dkg(Dkg::Join(options)) => options.run(&cli.api, true),
+        #[cfg(feature = "insecure-dev")]
+        Command::Decrypt(options) => options.run(&cli.api, false),
         Command::Keygen { key, kind, role } => {
             let kind = match kind {
                 Curve::P256 => CredentialKind::P256,

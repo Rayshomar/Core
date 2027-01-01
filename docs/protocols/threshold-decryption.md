@@ -10,7 +10,7 @@ Only the **cipher tally** is ever decrypted, never an individual ballot. Before 
 
 ## 1. Interface
 
-> **Status:** 🚧 The [shared decryption interface](../../wasm/decryption/src/lib.rs) exposes backend-neutral tally and partial data. The [development backend](../../wasm/decryption/src/insecure_dev.rs) implements all three operations and exercises them in an in-process encrypted tally conformance test ([TD-01], [TD-10], [DF-01], [DF-02]). Core-API uses this interface in the [no-chain Finishing worker](../../src/workers/finishing/decryption.rs). The key-holder agent (#44), verifier commands (#45) and production backend evaluation (#68) are separate work.
+> **Status:** 🚧 The [shared decryption interface](../../wasm/decryption/src/lib.rs) exposes backend-neutral tally and partial data. The [development backend](../../wasm/decryption/src/insecure_dev.rs) implements all three operations and exercises them in an in-process encrypted tally conformance test ([TD-01], [TD-10], [DF-01], [DF-02]). Core-API uses this interface in the [no-chain Finishing worker](../../src/workers/finishing/decryption.rs). The [native agent](../../cli/src/agent.rs) verifies Core's partial and posts the authority partial. Verifier commands (#45) and production backend evaluation (#68) are pending.
 
 | Function | Input | Output | Who runs it |
 |---|---|---|---|
@@ -66,7 +66,7 @@ The shared wire layouts for the tally, partials and result are in [Data Formats 
 
 ## 3. Tally attestations
 
-> **Status:** 🚧 `DbBoard` authenticates tally attestations from the configured verifier set and opens the decryption window at the *q*-th distinct attestation of the posted tally if the length of the verified, committed counted list reaches `min_counted` ([TD-04], [TD-05], [TD-15]). Before opening custody, Core also checks the signed approvals for the exact tally and its bound count, then reads the canonical payload against the approved session, shape, TFHE parameters and width ([DF-25], [SM-05]). The [BBSC](../../contracts/src/interfaces/IFinishing.sol) enforces the same gate using approved sender addresses. Verifier and agent commands are #45 and #44.
+> **Status:** 🚧 `DbBoard` authenticates tally attestations from the configured verifier set and opens the decryption window at the *q*-th distinct attestation of the posted tally if the length of the verified, committed counted list reaches `min_counted` ([TD-04], [TD-05], [TD-15]). Before opening custody, Core also checks the signed approvals for the exact tally and its bound count, then reads the canonical payload against the approved session, shape, TFHE parameters and width ([DF-25], [SM-05]). The [BBSC](../../contracts/src/interfaces/IFinishing.sol) enforces the same gate using approved sender addresses. The [agent](../../cli/src/agent/history.rs) replays the signed no-chain window and checks the approved publication and tally before releasing a partial. Verifier commands are pending (#45).
 
 A threshold decryption service can be misused as a **decryption oracle**. If the coordinator posted an individual ballot (or a "tally" of a single ballot) as $\mathbf{c}_{\text{tally}}$, honest key holders would decrypt that voter's choices ([security model T18](../security-model.md#4-threats-and-mitigations)). Core-API is the coordinator *and* holds a share, and it also posts the verification flags that decide which ballots are counted (T22). So the check is delegated to **verifiers** and enforced on chain:
 

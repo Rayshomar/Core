@@ -3,6 +3,8 @@
 
 // The optimized Core CI target selects this suite with the dkg_suite filter.
 #[cfg(feature = "insecure-dev")]
+mod agent;
+#[cfg(feature = "insecure-dev")]
 mod ballots;
 mod custody;
 #[cfg(feature = "insecure-dev")]
