@@ -123,7 +123,7 @@ Ballot parameters ([ballot types §1](ballot-types.md#1-the-ballot-type-framewor
 
 ### 3.1 Signature encodings
 
-> **Status:** 🚧 Partly implemented, confirmed by the owner: encodings and verdicts follow the vendored OpenZeppelin Contracts v5.7.0, so the SAC calls its libraries directly ([ADR-0066](../adr/0066-cryptographic-building-blocks.md) point 1, [BA-12](../adr/Base_Architecture.md#ba-12-signature-schemes)). Pinned by the Foundry vectors in `test-vectors/signatures.json`, checked with those libraries. The Rust side is [`protocol::signature`](../../protocol/src/signature.rs) (rustdoc: `cargo doc -p protocol`), reproducing every verdict. The [SAC tests](../../contracts/test/SharedAccount.t.sol) check the same secp256k1 and raw P-256 vectors. SAC WebAuthn verification, including the index checks, remains in #30.
+> **Status:** ✅ Implemented. Encodings and verdicts follow the vendored OpenZeppelin Contracts v5.7.0, so the SAC calls its libraries directly ([ADR-0066](../adr/0066-cryptographic-building-blocks.md) point 1, [BA-12](../adr/Base_Architecture.md#ba-12-signature-schemes)). Pinned by the Foundry vectors in `test-vectors/signatures.json`, checked with those libraries. The Rust side is [`protocol::signature`](../../protocol/src/signature.rs) (rustdoc: `cargo doc -p protocol`), reproducing every verdict. The [SAC tests](../../contracts/test/SharedAccount.t.sol) check the same secp256k1, raw P-256 and WebAuthn vectors, including both assertion indices on both deployments.
 
 A credential signs a 32-byte hash: `reg_msg` for a PoP, the replacement hash of [EL-13], `userOpHash` for a UserOp, or the no-chain ballot signature hash ([DF-20]). The credential kinds are those of [eligibility §1](eligibility.md#1-credentials).
 

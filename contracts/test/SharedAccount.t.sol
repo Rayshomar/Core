@@ -4,6 +4,7 @@ pragma solidity 0.8.37;
 import {PackedUserOperation, IEntryPoint} from "@openzeppelin/contracts/interfaces/IERC4337.sol";
 import {Hashes} from "@openzeppelin/contracts/utils/cryptography/Hashes.sol";
 import {P256} from "@openzeppelin/contracts/utils/cryptography/P256.sol";
+import {Base64} from "@openzeppelin/contracts/utils/Base64.sol";
 import {EntryPoint} from "entrypoint-v08/core/EntryPoint.sol";
 import {BulletinBoard} from "../src/BulletinBoard.sol";
 import {IBulletinBoard, Party, ElectionConfig, Eligibility} from "../src/interfaces/IBulletinBoard.sol";
@@ -29,12 +30,20 @@ contract SharedAccountTest is BallotFixture {
     uint256 private vectorIndex;
 
     function setupAccount() private {
+        setupAccount(false);
+    }
+
+    function setupAccount(bool passkey) private {
         ep = ITestEntryPoint(address(new EntryPoint()));
         account = ISharedAccount(vm.deployCode("SharedAccount.sol:SharedAccount", abi.encode(DSC, ep)));
         voterKey = abi.encodePacked(vm.addr(KEY));
         (uint256 x, uint256 y) = vm.publicKeyP256(PARTY_KEY);
         partyKey = abi.encode(x, y);
-        voter = leaf(1, 2, voterKey, WEIGHT);
+        if (passkey) {
+            (uint256 vx, uint256 vy) = vm.publicKeyP256(KEY);
+            voterKey = abi.encode(vx, vy);
+        }
+        voter = leaf(1, passkey ? 1 : 2, voterKey, WEIGHT);
         party = leaf(2, 1, partyKey, 0);
 
         board = newBoard(DSC);
@@ -345,6 +354,62 @@ contract SharedAccountTest is BallotFixture {
             SignatureVectorsTest.RecoverCase memory c = cases[i];
             assertEq(validate(vector(1, 2, abi.encodePacked(c.account), c.sig), c.hash), c.valid ? 0 : 1, c.name);
         }
+    }
+
+    /// @notice [BS-04] [EL-15] [DF-21] Both deployment routes match the Rust assertion verdicts.
+    function test_webAuthnVectors() public {
+        setupAccount();
+        string memory file = vm.readFile(string.concat(vm.projectRoot(), "/../test-vectors/signatures.json"));
+        SignatureVectorsTest.P256Case[] memory cases = abi.decode(
+            vm.parseJsonTypeArray(
+                file, ".webauthn", "P256Case(string name,bytes32 hash,bytes public_key,bytes sig,bool valid)"
+            ),
+            (SignatureVectorsTest.P256Case[])
+        );
+        assertGt(cases.length, 0);
+        checkAssertions(cases);
+        account = ISharedAccount(vm.deployCode("SharedAccount.sol:SolidityP256Account", abi.encode(DSC, ep)));
+        vm.expectCall(address(0x100), bytes(""), 0);
+        checkAssertions(cases);
+    }
+
+    function checkAssertions(SignatureVectorsTest.P256Case[] memory cases) private {
+        for (uint256 i; i < cases.length; ++i) {
+            SignatureVectorsTest.P256Case memory c = cases[i];
+            assertEq(validate(vector(1, 1, c.public_key, c.sig), c.hash), c.valid ? 0 : 1, c.name);
+        }
+    }
+
+    /// @notice [BS-04] [EL-15] [DF-22] Sign the actual EntryPoint hash. Re-encoding cannot authorize a new nonce.
+    function test_webAuthnBallot() public {
+        setupAccount(true);
+        publish(board);
+        vm.prank(OPERATOR);
+        board.unlock();
+        ep.depositTo{value: 1 ether}(address(account));
+        PackedUserOperation memory op = operation(address(board), voter, ballot(voter));
+        bytes32 hash = ep.getUserOpHash(op);
+        bytes memory auth = abi.encodePacked(bytes32(0), hex"0500000001");
+        string memory prefix = '{"type":"webauthn.get",';
+        string memory json = string.concat(prefix, '"challenge":"', Base64.encodeURL(abi.encode(hash)), '"}');
+        (bytes32 r, bytes32 s) = vm.signP256(KEY, sha256(abi.encodePacked(auth, sha256(bytes(json)))));
+        if (uint256(s) > P256.N / 2) s = bytes32(P256.N - uint256(s));
+        bytes memory sig = abi.encode(r, s, bytes(prefix).length, 1, auth, json);
+        bytes32[] memory proof = new bytes32[](1);
+        proof[0] = party;
+        op.signature = abi.encode(1, 1, voterKey, WEIGHT, proof, sig);
+        uint256 beforeGas = gasleft();
+        uint256 verdict = validate(op, hash);
+        emit log_named_uint("WebAuthn validation gas", beforeGas - gasleft());
+        assertEq(verdict, 0);
+        assertStorage(op, hash);
+        handle(op);
+        assertEq(board.leafBallotCount(voter), 1);
+        op.signature = abi.encode(1, 1, voterKey, WEIGHT, proof, bytes.concat(sig, hex"ff"));
+        assertEq(ep.getUserOpHash(op), hash);
+        assertEq(validate(op, hash), 0);
+        ++op.nonce;
+        assertEq(validate(op, ep.getUserOpHash(op)), 1);
     }
 
     /// @notice [BS-04] [BS-05] Even a committed leaf cannot use wallet, unknown role or padded credentials.

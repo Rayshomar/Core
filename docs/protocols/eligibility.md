@@ -10,7 +10,7 @@ The Interface decides **who** is eligible, by opaque external ID. This document 
 
 ## 1. Credentials
 
-> **Status:** 🚧 Partly implemented: the credential kinds and their values ([`protocol::credential::Credential`](../../protocol/src/credential.rs)) and the WebAuthn rule [EL-15] ([`protocol::signature`](../../protocol/src/signature.rs)), tested against the vectors of `test-vectors/signatures.json` (rustdoc: `cargo doc -p protocol`); in Core-API, credential uniqueness per election [EL-01] and authorities registering only a kind 1 or 2 key with a token [EL-02] ([`registration`](../../src/registration.rs), `tests/registration_conformance.rs`). The [SAC](../../contracts/src/SharedAccount.sol) supports both raw signature schemes. WebAuthn remains in #30.
+> **Status:** 🚧 Partly implemented: the credential kinds and their values ([`protocol::credential::Credential`](../../protocol/src/credential.rs)) and the WebAuthn rule [EL-15] ([`protocol::signature`](../../protocol/src/signature.rs)), tested against the vectors of `test-vectors/signatures.json` (rustdoc: `cargo doc -p protocol`); in Core-API, credential uniqueness per election [EL-01] and authorities registering only a kind 1 or 2 key with a token [EL-02] ([`registration`](../../src/registration.rs), `tests/registration_conformance.rs`). The [SAC](../../contracts/src/SharedAccount.sol) checks both raw signature schemes and the same WebAuthn vectors.
 
 | Kind | Code | Value stored | Used by | Proves control by |
 |---|---|---|---|---|
@@ -129,7 +129,7 @@ leaf = keccak256( keccak256( abi.encode(uint8 role, uint8 kind, bytes credential
 
 ## 4. On-chain checks
 
-> **Status:** 🚧 Partly implemented. The BBSC verifies self-pay wallet leaves, refuses party-list leaves on ballot submission and checks the operator for lifecycle calls. The SAC verifies secp256k1 and raw P-256 signatures and binds each operation to the proved leaf and its role. WebAuthn remains in #30.
+> **Status:** ✅ Implemented. The BBSC verifies self-pay wallet leaves, refuses party-list leaves on ballot submission and checks the operator for lifecycle calls. The SAC verifies secp256k1, raw P-256 and WebAuthn signatures and binds each operation to the proved leaf and its role.
 
 | Path | Checked by | Check |
 |---|---|---|
