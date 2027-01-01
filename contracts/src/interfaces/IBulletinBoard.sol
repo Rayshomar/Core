@@ -211,6 +211,9 @@ interface IBulletinBoard is IFinishing {
     /// @return index The one-based party index, or zero when absent.
     function partyIndex(bytes32 leaf) external view returns (uint16 index);
 
+    /// @notice [BS-09] Constant-size state for paymaster validation, without loading stored payloads.
+    function sponsorshipState(bytes32 leaf) external view returns (bool published, bool blocked, bool contributed);
+
     /// @notice Reads the configuration payloads held in contract storage.
     /// @return payloads Stored ballot parameters, leaf list and registration statistics.
     function storedConfigurationPayloads() external view returns (ConfigurationPayloads memory payloads);

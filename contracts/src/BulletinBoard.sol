@@ -377,6 +377,14 @@ contract BulletinBoard is IBulletinBoard, BoardState {
     }
 
     /// @inheritdoc IBulletinBoard
+    function sponsorshipState(bytes32 leaf) external view override returns (bool, bool, bool) {
+        uint64[] storage indices = _leafBallots[leaf];
+        bool blocked = _revotePolicy == SINGLE && indices.length != 0
+            && _ballots[indices[indices.length - 1]].status != BallotStatus.Rejected;
+        return (_keysPublished, blocked, _partials[_partyIndices[leaf]].data.strategy != 0);
+    }
+
+    /// @inheritdoc IBulletinBoard
     function leafBallotCount(bytes32 leaf) external view override returns (uint256 count) {
         return _leafBallots[leaf].length;
     }

@@ -88,7 +88,6 @@ contract PaymasterTest is BallotFixture {
 
     /// @notice [BS-07] [BS-08] [BS-10] Only DSC controls budgets, stake and deposit. Only EntryPoint can charge.
     function test_sponsorAccess() public {
-        vm.skip(true); // pending #31
         setupSponsor(SINGLE);
         vm.expectRevert();
         psc.activate(board, BUDGET, 2);
@@ -133,7 +132,6 @@ contract PaymasterTest is BallotFixture {
 
     /// @notice [BS-09] [BS-11] [BS-23] Reject wrong phase, party, empty ballot and single pending or verified.
     function test_sponsorSingle() public {
-        vm.skip(true); // pending #31
         setupSponsor(SINGLE);
         reject(ballot(voter));
         open();
@@ -159,7 +157,6 @@ contract PaymasterTest is BallotFixture {
 
     /// @notice [BS-10] [BS-11] [BS-23] Reserve before execution, refund unused gas on failure, count each attempt.
     function test_sponsorReservations() public {
-        vm.skip(true); // pending #31
         setupSponsor(LAST_COUNTS);
         open();
         (bytes memory context,) = validate(ballot(voter), BUDGET);
@@ -180,7 +177,6 @@ contract PaymasterTest is BallotFixture {
 
     /// @notice [BS-10] v0.8 reports cost before settlement. Bound the allowance and never charge above prefund.
     function test_sponsorSettlement() public {
-        vm.skip(true); // pending #31
         setupSponsor(LAST_COUNTS);
         open();
         (bytes memory first,) = validate(ballot(voter), 1_000_000);
@@ -202,7 +198,6 @@ contract PaymasterTest is BallotFixture {
 
     /// @notice [BS-09] [BS-11] [BS-23] Current DKG round, two retries, a reserved partial and operator first.
     function test_sponsorAuthority() public {
-        vm.skip(true); // pending #31
         setupSponsor(SINGLE);
         reject(dkg(AUTHORITY, 0, BROADCAST));
         vm.expectRevert();
@@ -251,7 +246,6 @@ contract PaymasterTest is BallotFixture {
 
     /// @notice [BS-07] [BS-08] [BS-09] [BS-10] [BS-11] Signed EntryPoint v0.8 ballot uses the PSC deposit.
     function test_sponsorHandleOps() public {
-        vm.skip(true); // pending #31
         setupSponsor(SINGLE);
         open();
         PackedUserOperation[] memory ops = new PackedUserOperation[](1);

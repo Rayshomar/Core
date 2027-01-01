@@ -622,7 +622,7 @@ Aided voters authenticate UserOps with an SSK. The Interface wants to manage SSK
 
 ## BA-13: ERC-4337 accounts and sponsorship
 
-- **Status:** Accepted · Refined by [ADR-0064](0064-development-conventions-and-toolchain.md), [ADR-0068](0068-v1-scope-archive-and-retention.md)
+- **Status:** Accepted · Refined by [ADR-0064](0064-development-conventions-and-toolchain.md), [ADR-0068](0068-v1-scope-archive-and-retention.md), [ADR-0076](0076-paymaster-settlement.md)
 - **Date:** 2026-10-12
 - **Deciders:** Rayshomar-Core maintainers
 - **Former ADRs:** 0026, 0051, 0049 (party-bound calls)
