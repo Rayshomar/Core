@@ -78,7 +78,7 @@ sequenceDiagram
 
 ### 2.2 What each contract MUST check
 
-> **Status:** 🚧 Partly implemented. The [BBSC](../../contracts/src/BulletinBoard.sol) enforces the aided submission checks, including the cap and re-voting policy. The [SAC](../../contracts/src/SharedAccount.sol) checks the proof, signature, role, board call, leaf and nonce key for secp256k1 and raw P-256. WebAuthn (#30) and the PSC (#31) remain planned.
+> **Status:** 🚧 Partly implemented. The [BBSC](../../contracts/src/BulletinBoard.sol) enforces the aided submission checks, including the cap and re-voting policy. The [SAC](../../contracts/src/SharedAccount.sol) checks the proof, signature, role, board call, leaf and nonce key for secp256k1, raw P-256 and WebAuthn. The PSC (#31) remains planned.
 
 - **SAC:**
   - **[BS-03]** the Merkle proof of the leaf against the root it holds for the target BBSC;

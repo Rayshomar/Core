@@ -358,7 +358,6 @@ contract SharedAccountTest is BallotFixture {
 
     /// @notice [BS-04] [EL-15] [DF-21] Both deployment routes match the Rust assertion verdicts.
     function test_webAuthnVectors() public {
-        vm.skip(true); // pending #30
         setupAccount();
         string memory file = vm.readFile(string.concat(vm.projectRoot(), "/../test-vectors/signatures.json"));
         SignatureVectorsTest.P256Case[] memory cases = abi.decode(
@@ -383,7 +382,6 @@ contract SharedAccountTest is BallotFixture {
 
     /// @notice [BS-04] [EL-15] [DF-22] Sign the actual EntryPoint hash. Re-encoding cannot authorize a new nonce.
     function test_webAuthnBallot() public {
-        vm.skip(true); // pending #30
         setupAccount(true);
         publish(board);
         vm.prank(OPERATOR);

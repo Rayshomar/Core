@@ -5,6 +5,8 @@ import {IEntryPoint, PackedUserOperation} from "@openzeppelin/contracts/interfac
 import {ERC4337Utils} from "@openzeppelin/contracts/account/utils/ERC4337Utils.sol";
 import {Address} from "@openzeppelin/contracts/utils/Address.sol";
 import {Bytes} from "@openzeppelin/contracts/utils/Bytes.sol";
+import {Base64} from "@openzeppelin/contracts/utils/Base64.sol";
+import {WebAuthn} from "@openzeppelin/contracts/utils/cryptography/WebAuthn.sol";
 import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import {MerkleProof} from "@openzeppelin/contracts/utils/cryptography/MerkleProof.sol";
 import {P256} from "@openzeppelin/contracts/utils/cryptography/P256.sol";
@@ -82,16 +84,18 @@ contract SharedAccount is ISharedAccount {
         bytes memory credential;
         uint64 weight;
         bytes32[] memory proof;
-        bytes memory sig;
-        (role, kind, credential, weight, proof, sig) =
-            abi.decode(signature, (uint8, uint8, bytes, uint64, bytes32[], bytes));
+        // Keep the final bytes field in calldata for WebAuthn.tryDecodeAuth.
+        uint256 offset;
+        (role, kind, credential, weight, proof, offset) =
+            abi.decode(signature, (uint8, uint8, bytes, uint64, bytes32[], uint256));
         leaf = keccak256(bytes.concat(keccak256(abi.encode(role, kind, credential, weight))));
         if (root == 0 || !MerkleProof.verify(proof, root, leaf)) revert InvalidOperation();
-        valid = _verify(kind, credential, sig, digest);
+        uint256 length = abi.decode(signature[offset:], (uint256));
+        valid = _verify(kind, credential, signature[offset + 32:offset + 32 + length], digest);
     }
 
     /// @dev [BS-04] [DF-21] Both raw formats sign userOpHash directly. Wallet leaves are self-pay only.
-    function _verify(uint8 kind, bytes memory credential, bytes memory sig, bytes32 digest)
+    function _verify(uint8 kind, bytes memory credential, bytes calldata sig, bytes32 digest)
         private
         view
         returns (bool)
@@ -102,12 +106,26 @@ contract SharedAccount is ISharedAccount {
             // forge-lint: disable-next-line(unsafe-typecast)
             return err == ECDSA.RecoverError.NoError && signer == address(bytes20(credential));
         }
-        if (kind == 1 && credential.length == 64 && sig.length == 64) {
+        if (kind == 1 && credential.length == 64) {
             (bytes32 x, bytes32 y) = abi.decode(credential, (bytes32, bytes32));
-            (bytes32 r, bytes32 s) = abi.decode(sig, (bytes32, bytes32));
-            return _verifyP256(digest, r, s, x, y);
+            if (sig.length == 64) return _verifyP256(digest, bytes32(sig[:32]), bytes32(sig[32:]), x, y);
+            (bool ok, WebAuthn.WebAuthnAuth calldata auth) = WebAuthn.tryDecodeAuth(sig);
+            if (!ok) return false;
+            // [DF-21] Bound both indices before OpenZeppelin's unchecked type offset arithmetic (ADR-0072).
+            uint256 len = bytes(auth.clientDataJSON).length;
+            return auth.typeIndex < len && auth.challengeIndex < len && _verifyAssertion(digest, auth, x, y);
         }
         return false;
+    }
+
+    /// @dev [BS-04] [EL-15] [DF-22] The challenge is the EntryPoint hash, independent of assertion encoding.
+    function _verifyAssertion(bytes32 digest, WebAuthn.WebAuthnAuth calldata auth, bytes32 x, bytes32 y)
+        internal
+        view
+        virtual
+        returns (bool)
+    {
+        return WebAuthn.verify(abi.encode(digest), auth, x, y, true);
     }
 
     function _verifyP256(bytes32 digest, bytes32 r, bytes32 s, bytes32 x, bytes32 y)
@@ -158,6 +176,28 @@ contract SharedAccount is ISharedAccount {
 /// @dev P256.verify probes 0x100 even when absent. Some bundlers reject that call under ERC-7562 OP-041.
 contract SolidityP256Account is SharedAccount {
     constructor(address dsc, IEntryPoint ep) SharedAccount(dsc, ep) {}
+
+    /// @dev [EL-15] [DF-21] WebAuthn.verify always probes 0x100. Mirror its private v5.7 checks here.
+    function _verifyAssertion(bytes32 digest, WebAuthn.WebAuthnAuth calldata auth, bytes32 x, bytes32 y)
+        internal
+        view
+        override
+        returns (bool)
+    {
+        if (auth.authenticatorData.length < 37) return false;
+        bytes1 flags = auth.authenticatorData[32];
+        // Require UP and UV. BS implies BE.
+        if ((flags & 0x05) != 0x05 || (flags & 0x18) == 0x10) return false;
+        bytes memory json = bytes(auth.clientDataJSON);
+        bytes memory challenge = abi.encodePacked('"challenge":"', Base64.encodeURL(abi.encode(digest)), '"');
+        if (!Bytes.equal(Bytes.slice(json, auth.typeIndex, auth.typeIndex + 21), '"type":"webauthn.get"')) {
+            return false;
+        }
+        if (!Bytes.equal(Bytes.slice(json, auth.challengeIndex, auth.challengeIndex + challenge.length), challenge)) {
+            return false;
+        }
+        return _verifyP256(sha256(abi.encodePacked(auth.authenticatorData, sha256(json))), auth.r, auth.s, x, y);
+    }
 
     function _verifyP256(bytes32 digest, bytes32 r, bytes32 s, bytes32 x, bytes32 y)
         internal
