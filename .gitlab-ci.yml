@@ -313,6 +313,22 @@ sqlx-check:
 
 wasm32:
   extends: .rust
+  # A cold runner also downloads Chromium, ChromeDriver and the WASM tools.
+  timeout: 2h
+  cache:
+    - key:
+        prefix: cargo-registry
+        files: [Cargo.lock]
+      paths: [.cargo/registry, .cargo/git]
+    - key:
+        prefix: $CI_JOB_NAME-v2
+        files: [rust-toolchain.toml]
+      paths: [target/]
+    - key:
+        prefix: wasm-tools
+        files: [scripts/wasm-ci.sh, rust-toolchain.toml]
+      paths: [.cache/wasm-tools/]
+      when: always
   rules:
     - if: *native_diff
       changes: &wasm

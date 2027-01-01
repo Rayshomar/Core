@@ -9,7 +9,9 @@ The native client and key-holder agent are described in the [CLI design](../cli/
 ## Build and test
 
 Run from the repository root with Chromium and its matching ChromeDriver on PATH.
-The Linux CI script can also install the tools on x86-64 Debian.
+The Linux CI script can also install the tools on x86-64 Debian. CI caches the
+verified CLI archives and Debian packages in `.cache/wasm-tools/`. A prepared
+runner image can provide the pinned CLIs, Chromium and ChromeDriver directly.
 
 ```bash
 rustup target add wasm32-unknown-unknown
