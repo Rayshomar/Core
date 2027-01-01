@@ -2,6 +2,20 @@
 
 Build from the repository root with `cargo build --release -p rayshomar-cli`. The examples assume the resulting `target/release` directory is on your path. Run `rayshomar-cli --help` for commands and add `--help` after a command for its arguments. Successful commands print one JSON object on stdout.
 
+## Run Demo 1
+
+Use Docker Compose v2 on a Linux VM with the [listed x86-64-v2-AES CPU](../docs/protocols/ballot-types.md#16-tally-platforms). An ordinary AVX-enabled host fails the platform check even inside Docker. From the repository root run
+
+```sh
+sh scripts/no-chain/demo.sh
+```
+
+Compose starts a fresh PostgreSQL database and builds the development Core-API and CLI in one container. The first build downloads the pinned dependencies. The harness applies migrations, waits for readiness and exercises four elections. It publishes no ports. The wrapper removes the containers and database on exit.
+
+Look for four `PASS` lines and exit code zero. The first three attempts cancel during Starting, miss round-zero approvals, and miss the verifier quorum after a populated tally. The last runs two authorities plus Core with a threshold of three, two verifiers and three voters. Both verifiers attest the tally and result. An independent `verify` checks the signed history and reports counts of `[1, 2]` in candidate order.
+
+Use synthetic data only. The script automatically approves the test configuration and uses public development secrets from `.env.example`. The `insecure-dev` dealer provides no ballot secrecy. A loopback Kubo RPC fixture stores public evaluation keys only for this run. This demo does not exercise IPFS networking, a browser or an EVM.
+
 ## Create a key and register
 
 Use a private directory and a strong, unique passphrase. Each key file contains one [sealed signing key](../docs/protocols/data-formats.md#7-encryption-to-a-party-and-sealed-secrets). Keep it and the passphrase safe. Losing either prevents signing with that credential. The client refuses to overwrite a key.

@@ -224,6 +224,8 @@ Both modes produce the same kind of ballot on the BBSC. A voter picks **one** mo
 
 ## 8. Election life cycle
 
+> **Status:** 🚧 [Demo 1](../cli/README.md#run-demo-1) covers the native no-chain path from Ready to Finished and public audit, cancellation during Starting, a missed DKG round and a missed tally attestation deadline. The aided EVM flow in §9 remains 📐.
+
 An **election** is created once by the Interface. Each run of it is an **attempt**. Every attempt has its own BBSC, keys and ballots. `Cancelled` and `Failed` end an attempt for good, because on-chain data cannot be deleted, so the old BBSC is closed permanently. Re-running the election starts a **new attempt** in `Ready` with a fresh BBSC ([BA-15](adr/Base_Architecture.md#ba-15-election-attempts-and-transitions)).
 
 All transitions are requested by the Interface through Core-API, or by deadlines Core-API tracks. Core-API carries them out on chain ([BA-15](adr/Base_Architecture.md#ba-15-election-attempts-and-transitions)). The BBSC independently refuses ballots outside the voting window. Transition labels are short; §8.1 gives the exact conditions.

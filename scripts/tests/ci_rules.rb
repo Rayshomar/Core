@@ -6,7 +6,12 @@ jobs = ci.select { |name, job| !name.start_with?(".") && job.key?("script") }
 paths = {}
 jobs.each do |name, job|
   next if %w[req-ids tally-determinism fhe-test-long].include?(name)
-  normal, branch, fallback = job.fetch("rules")
+  rules = job.fetch("rules")
+  if name == "no-chain-e2e"
+    schedule, *rules = rules
+    raise name unless schedule == {"if" => '$CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'}
+  end
+  normal, branch, fallback = rules
   paths[name] = normal.fetch("changes")
   raise name unless branch.fetch("changes") == {"compare_to" => "refs/heads/$CI_DEFAULT_BRANCH", "paths" => paths[name]}
   raise name unless fallback == {"when" => "manual", "allow_failure" => true}
@@ -31,8 +36,10 @@ cases = {
   "test-vectors/tally-v1.json" => %w[clippy test fhe-test tally-platform],
   "deny.toml" => %w[deny],
   "scripts/release-features.sh" => %w[test release-features],
-  "Cargo.lock" => paths.keys - %w[foundry],
-  ".gitlab-ci.yml" => paths.keys
+  "scripts/no-chain/election.py" => %w[no-chain-e2e],
+  ".env.example" => %w[no-chain-e2e],
+  "Cargo.lock" => paths.keys - %w[foundry no-chain-e2e],
+  ".gitlab-ci.yml" => paths.keys - %w[no-chain-e2e]
 }
 flags = File::FNM_PATHNAME | File::FNM_DOTMATCH | File::FNM_EXTGLOB
 cases.each do |file, expected|

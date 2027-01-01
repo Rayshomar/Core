@@ -78,6 +78,11 @@ class ReqIds(unittest.TestCase):
         files = {"cli/tests/e2e.rs": "// [BS-01]\n", "contracts/test/A.t.sol": "/// [BS-02]\nfunction test_a() public {}\n"}
         self.assertEqual(run(files, status="✅")[0], [])
 
+    def test_no_chain_scenarios_count_as_tests(self):
+        path = "scripts/no-chain/election.py"
+        self.assertEqual(run({path: "# [BS-01] [BS-02]"}, status="✅")[0], [])
+        self.assertIn("BS-99", messages({path: "# [BS-99]"}))
+
     def test_heading_marker_overrides_document_status(self):
         doc = "# T\n> **Status:** 📐\n## 1. Done ✅\n- **[BS-01]** x\n### 1.1 Sub\n- **[BS-02]** y\n## 2. Not\n- **[BS-03]** z\n"
         errors = run({"docs/protocols/fake.md": doc, "src/a.rs": "/// [BS-03]\n"})[0]
