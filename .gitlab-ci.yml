@@ -92,7 +92,7 @@ variables:
 fmt:
   extends: .rust
   rules:
-    - if: &native_diff '$CI_PIPELINE_SOURCE != "push" || $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: &native_diff '$CI_PIPELINE_SOURCE != "schedule" && ($CI_PIPELINE_SOURCE != "push" || $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH)'
       changes: &format
         - &ci '{.gitlab-ci.yml,scripts/ci-resource-stats.sh,scripts/ci.Dockerfile}'
         - &build '{Cargo.toml,Cargo.lock,rust-toolchain.toml,.cargo/config.toml,cli/Cargo.toml,protocol/Cargo.toml,wasm/*/Cargo.toml}'
@@ -186,6 +186,21 @@ fhe-test:
     - cargo test -p rayshomar-core --release --features insecure-dev --test scheduler dkg_suite -- --test-threads=1
     - cargo clean --workspace --release
 
+# Demo 1 needs the same CPU as tally-platform. Schedules have no push diff.
+no-chain-e2e:
+  extends: [.rust, .postgres]
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: *native_diff
+      changes: &demo ['scripts/no-chain/**/*', '.env.example']
+    - if: *branch_diff
+      changes: { compare_to: *main, paths: *demo }
+    - *manual
+  timeout: 2h
+  script:
+    - sh scripts/no-chain/run.sh
+    - cargo clean --workspace
+
 # ballot_tally, the homomorphic side of single_choice/v1 and the canonical tally tally/v1: about an
 # hour on the runner's CPU, most of it `Valid` at 256 candidates (six evaluations of 255 sequential
 # FheUint16 additions, ~10 min each, measured on 2026-10-25). Only the runner tagged long-run takes
@@ -195,7 +210,7 @@ fhe-test-long:
   extends: .rust
   tags: [long-run]
   rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: '$CI_PIPELINE_SOURCE != "schedule" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
       changes: &tally
         - *ci
         - *build

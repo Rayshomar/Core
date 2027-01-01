@@ -17,7 +17,8 @@ check mark. With neither, the nearest ancestor heading that has one decides, the
 `📐 since ADR-NNNN`, 🚧 and ❓ are not done.
 
 Citations: `[XX-nn]` in *.rs (src/, protocol/, cli/, wasm/ and any tests/ dir), *.sol
-(contracts/src, script, test) and *.sql (db/migrations). Errors: a cited ID that is not defined
+(contracts/src, script, test), *.sql (db/migrations) and the no-chain election test.
+Errors: a cited ID that is not defined
 or is struck through; an ID of a done section without a test citation.
 
 Test citation: Rust under a tests/ dir, inside a #[cfg(test)] module, or in the comment and
@@ -82,6 +83,9 @@ def parse_docs(root, errors):
 
 
 def source_files(root):
+    demo = "scripts/no-chain/election.py"
+    if (root / demo).is_file():
+        yield root / demo, demo
     for dirpath, dirs, files in os.walk(root):
         rel_dir = Path(dirpath).relative_to(root)
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and (rel_dir / d).as_posix() != "contracts/lib")
@@ -163,6 +167,8 @@ def scan_citations(root):
             kinds = rust_kinds(rel, lines)
         elif p.suffix == ".sol":
             kinds = sol_kinds(rel, lines)
+        elif p.suffix == ".py":
+            kinds = ["test"] * len(lines)
         else:
             kinds = ["code"] * len(lines)
         for n, l in enumerate(lines, 1):

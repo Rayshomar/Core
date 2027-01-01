@@ -45,7 +45,7 @@ The agent follows the [tally and decryption-window checks](../wasm/Design.md#7-m
 
 ## 3. End-to-end testing
 
-The proposed CLI harness drives complete elections with Core-API using either a local Anvil chain or the no-chain board. See the [module and cross-implementation tests](../wasm/Design.md#10-testing) for crate-level coverage.
+✅ [Demo 1](README.md#run-demo-1) drives Core-API and the CLI against PostgreSQL through their public entry points. The [scenarios](../scripts/no-chain/election.py) check a complete no-chain election through public audit, cancellation in Starting, DKG abort and attestation timeout. The browser voter depends on the demo page (#49). Anvil coverage is planned in #57. See the [module and cross-implementation tests](../wasm/Design.md#10-testing) for crate-level coverage.
 
 ## 4. Open questions
 

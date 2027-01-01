@@ -222,7 +222,7 @@ See the [CLI guide](../cli/README.md) for registration, no-chain voting, attesta
 - **Unit tests** run natively on the `rlib`s (fast; no browser).
 - **Browser tests** of the bindings with `wasm-bindgen-test` in a headless browser.
 - **Cross-implementation vectors:** Merkle roots versus OpenZeppelin's JS implementation; hashes and ABI encodings versus Solidity (consumed by `forge` tests); ballots encrypted in WASM, verified by Core-API.
-- **End to end:** see the [CLI integration harness design](../cli/Design.md#3-end-to-end-testing).
+- **End to end:** 🚧 [Demo 1](../cli/README.md#run-demo-1) exercises the native modules through the CLI and Core-API. The headless voter follows the browser demo page (#49).
 
 The ballot encryption conformance case runs the Rust crate under Node.js and verifies the result natively. Use a Node.js version with Web Crypto and `wasm-bindgen-cli` matching `wasm-bindgen` in `Cargo.lock`.
 

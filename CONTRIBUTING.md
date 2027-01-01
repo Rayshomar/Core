@@ -104,6 +104,9 @@ When adding an input, update the relevant path lists and run `ruby scripts/tests
 | `wasm32` | `cargo check --target wasm32-unknown-unknown -p protocol -p signing -p dkg -p encryption -p decryption` |
 | `foundry` | `cd contracts && forge fmt --check && forge build && forge test` |
 | `req-ids` | `python3 -m unittest discover scripts/tests && python3 scripts/req-ids.py` |
+| `no-chain-e2e` | `sh scripts/no-chain/demo.sh` on the [Demo 1 platform](cli/README.md#run-demo-1) |
+
+For Demo 1, create a GitLab pipeline schedule targeting `main` (for example, weekly at 02:00 UTC). Default-branch schedules run `no-chain-e2e` and `req-ids`. They skip automatic diff-based jobs because schedules have no push diff. Changes under `scripts/no-chain/` or to `.env.example` also run the demo. Other MRs can start it manually.
 
 A job that takes an hour or more (today `fhe-test-long`) starts on its own only on `main`, after a merge that changed the code it tests (`protocol`'s ballot, encoding or FHE code, tally vectors, the manifests, `Cargo.lock`, `rust-toolchain.toml`, `vendor/` or `.gitlab-ci.yml`), so MR and branch pipelines stay short. In an MR it is a manual job that does not block the pipeline: start it (the job's ▶ button) when the MR changes that code, at the latest before the merge.
 

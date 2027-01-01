@@ -1,0 +1,23 @@
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: demo
+      POSTGRES_PASSWORD: demo
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "demo"]
+      interval: 2s
+      retries: 30
+  core-api:
+    image: rust:1.99.0-bookworm
+    working_dir: /app
+    volumes:
+      - ../..:/app:ro
+    environment:
+      DATABASE_URL: postgresql://demo:demo@postgres:5432/demo
+      CARGO_TARGET_DIR: /tmp/target
+      RUSTUP_TOOLCHAIN: "1.99.0"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: sh scripts/no-chain/run.sh
