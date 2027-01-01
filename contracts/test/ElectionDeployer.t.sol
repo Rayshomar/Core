@@ -91,7 +91,6 @@ abstract contract DeploymentFixture is Test {
 contract ElectionDeployerTest is DeploymentFixture {
     /// @notice BA-14: predicted CREATE2 addresses, one atomic activation, two boards sharing a SAC and a PSC.
     function test_deployerLifecycle() public {
-        vm.skip(true); // pending #32
         setupTreasury();
         for (uint8 strategy = 1; strategy <= 3; ++strategy) {
             ElectionPlan memory p = planFor(strategy);
@@ -116,7 +115,6 @@ contract ElectionDeployerTest is DeploymentFixture {
 
     /// @notice BA-14: no unapproved spend, code substitution, board substitution or operator withdrawal.
     function test_deployerRestrictions() public {
-        vm.skip(true); // pending #32
         setupTreasury();
         ElectionPlan memory p = planFor(1);
         vm.expectRevert();
@@ -156,7 +154,6 @@ contract ElectionDeployerTest is DeploymentFixture {
 
     /// @notice BA-14: failed Safe transfer rolls the entire batch back including CREATE2 and budget consumption.
     function test_deployerRollback() public {
-        vm.skip(true); // pending #32
         setupTreasury();
         ElectionPlan memory p = planFor(1);
         approve(p);
@@ -172,7 +169,6 @@ contract ElectionDeployerTest is DeploymentFixture {
 
     /// @notice BA-14: only the multisig can replace the module or revoke the operator.
     function test_deployerReplacement() public {
-        vm.skip(true); // pending #32
         setupTreasury();
         ElectionPlan memory p = planFor(1);
         approve(p);
@@ -199,7 +195,6 @@ contract ElectionDeployerTest is DeploymentFixture {
 
     /// @notice BA-14: real EntryPoint stakes can be withdrawn only to the treasury, including a predeployed SAC.
     function test_deployerStake() public {
-        vm.skip(true); // pending #32
         setupTreasury();
         vm.prank(OPERATOR);
         address account = module.prepareAccount(0, accountCode);
