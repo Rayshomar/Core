@@ -129,6 +129,9 @@ clippy:
 # Includes the migration test of #74, which runs against the PostgreSQL service.
 test:
   extends: [.rust, .postgres]
+  variables:
+    # SQLx shares 20 connections across test pools of up to five each.
+    RUST_TEST_THREADS: "4"
   rules:
     - if: *native_diff
       changes: &workspace

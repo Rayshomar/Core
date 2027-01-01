@@ -95,7 +95,7 @@ When adding an input, update the relevant path lists and run `ruby scripts/tests
 |---|---|
 | `fmt` | `cargo fmt --all --check` |
 | `clippy` (with [clippy.toml](clippy.toml): `tfhe::safe_serialization` only in `protocol::fhe`) | `cargo clippy --workspace --all-targets -- -D warnings`, then `cargo clippy -p protocol --all-targets --features server,test-keys -- -D warnings` |
-| `test` (PostgreSQL service, runs #74's migration test) | `export DATABASE_URL=postgresql://parsa:parsa@127.0.0.1:5432/crypto_db` (see [db/README.md](db/README.md)), then `cargo test --workspace` |
+| `test` (PostgreSQL service, runs #74's migration test) | `export DATABASE_URL=postgresql://parsa:parsa@127.0.0.1:5432/crypto_db` (see [db/README.md](db/README.md)), then `RUST_TEST_THREADS=4 cargo test --workspace` |
 | `fhe-test` | `cargo test -p protocol --release --features server,test-keys --lib --test <each file of protocol/tests but ballot_tally>`, then `--doc`. Run the threshold-key command above, then the two optimized Core DKG commands in [the job](.gitlab-ci.yml). |
 | `fhe-test-long` (about an hour, on the runner tagged `long-run`; see below) | `cargo test -p protocol --release --features server,test-keys --test ballot_tally` |
 | `deny` (raw `bincode` banned from workspace code, [DF-04], [deny.toml](deny.toml)) | `cargo install cargo-deny --version '^0.20' --locked --no-default-features`, then `cargo deny --workspace --all-features check bans` |
