@@ -157,7 +157,7 @@ async fn verify_attest_and_audit_through_http(db: PgPool) {
     worker.tick().await.unwrap();
     worker.tick().await.unwrap();
     assert_eq!(c.board.phase().await.unwrap(), Phase::Finished);
-    std::fs::remove_file(path).unwrap();
+    std::fs::remove_file(&path).unwrap();
     let audit = step(4).await;
     assert_eq!(audit["insecure_dev"], true);
     assert_eq!(audit["counts"], serde_json::json!([1, 1]));
