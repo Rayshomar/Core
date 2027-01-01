@@ -5,6 +5,7 @@
 /React-test
 graphify-out/
 /wasm-dist/
+/.cache/wasm-tools/
 __pycache__/
 # Raw tally-determinism reports; only results/SUMMARY.md is tracked
 /research/tally-determinism/results/*/
