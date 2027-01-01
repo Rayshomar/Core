@@ -59,7 +59,7 @@ pub(super) struct Contribution {
 
 /// Append a signed development authority contribution [DF-13] [KG-10] [TD-11].
 /// The bearer allows access to the test board. Only a party signature can authorize the append.
-#[utoipa::path(post, path = "/v1/attempts/{attempt_id}/authority", tag = "Election data",
+#[utoipa::path(post, path = "/v1/attempts/{attempt_id}/authority", tag = "Key holders",
     params(("attempt_id" = String, Path, description = "No-chain attempt UUID v7")),
     security(("bearer" = [])), request_body = Contribution,
     responses((status = 201, description = "Appended to the signed board", body = String),
@@ -75,7 +75,7 @@ pub(super) async fn submit(
     record_attempt_id(attempt);
     let lifecycle = state
         .lifecycle
-        .filter(|l| l.allows_single_attestation())
+        .filter(|l| l.uses_development_backend())
         .ok_or_else(|| ApiError::ServiceUnavailable("development backend unavailable".into()))?;
     let board = lifecycle.ballot_board(attempt);
     let invalid = || ApiError::BadRequest("invalid authority payload".into());

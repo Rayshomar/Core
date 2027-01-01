@@ -10,7 +10,9 @@ use alloy_sol_types::SolValue;
 use anyhow::{Context, Result, bail, ensure};
 use decryption::{Backend as _, insecure_dev::InsecureDev as Decrypt};
 use dkg::{Backend, Params, insecure_dev::InsecureDev};
-use history::{Gate, History};
+#[cfg(test)]
+use history::Gate;
+use history::History;
 use protocol::ballot::{Params as BallotParams, SingleChoice, min_tally_width};
 use protocol::board::{Attestation, BROADCAST, CipherTally, DkgMessage, PartialDecryption};
 use protocol::credential::Credential;
@@ -156,7 +158,9 @@ impl Agent<'_> {
                 && c.zkComputeLoad == 2
                 && c.startTime < c.endTime
                 && c.maxBallotsPerLeaf > 0
-                && !c.reportInvalid,
+                && !c.reportInvalid
+                && c.dsc.is_zero()
+                && c.sacs.is_empty(),
             "unsupported election parameters"
         );
         let bytes = self.board.get("ballot-params", 4096)?;
@@ -232,19 +236,45 @@ impl Agent<'_> {
             _ => bail!("unknown re-voting policy"),
         };
         let review = json!({
-            "attempt":self.board.attempt(), "election_ref":c.electionRef, "name":c.name,
-            "operator":c.coreOperator, "config_hash":params.config_hash,
-            "test_election":true, "chain_permissioned":c.chainPermissioned,
-            "fingerprints":fingerprints, "your_party":party, "core_party":frozen.parties.len(), "threshold":frozen.t,
-            "eligibility_root":eligibility.root, "voters":eligibility.voterCount,
-            "ballot_type":c.ballotTypeId,"parameters":ballot,"tally_width":c.tallyWidth,
-            "start_time":c.startTime,"end_time":c.endTime,"revote_policy":revote,
-            "max_ballots_per_leaf":c.maxBallotsPerLeaf,"report_invalid":c.reportInvalid,
-            "verifiers":policy.verifiers,"q":policy.q,"min_counted":policy.minCounted,
-            "deadlines_seconds":{"dkg_round":d.dkgRoundSecs,"verification":d.verificationWindowSecs,
-                "attestation":d.attestationWindowSecs,"decryption":d.decryptionWindowSecs,"result":d.resultWindowSecs},
-            "backend":c.backendId,"tfhe_version":c.tfheVersion,"tfhe_params":c.tfheParams,
-            "storage_strategy":c.storageStrategy,"zk_compute_load":c.zkComputeLoad,
+            "attempt": self.board.attempt(),
+            "election_ref": c.electionRef,
+            "name": c.name,
+            "operator": c.coreOperator,
+            "config_hash": params.config_hash,
+            "test_election": true,
+            "chain_permissioned": c.chainPermissioned,
+            "fingerprints": fingerprints,
+            "your_party": party,
+            "core_party": frozen.parties.len(),
+            "threshold": frozen.t,
+            "eligibility_root": eligibility.root,
+            "voters": eligibility.voterCount,
+            "ballot_type": c.ballotTypeId,
+            "parameters": ballot,
+            "ballot_params_hash": c.ballotParams.hash,
+            "tally_width": c.tallyWidth,
+            "start_time": c.startTime,
+            "end_time": c.endTime,
+            "revote_policy": revote,
+            "max_ballots_per_leaf": c.maxBallotsPerLeaf,
+            "report_invalid": c.reportInvalid,
+            "verifiers": policy.verifiers,
+            "q": policy.q,
+            "min_counted": policy.minCounted,
+            "deadlines_seconds": {
+                "dkg_round": d.dkgRoundSecs,
+                "verification": d.verificationWindowSecs,
+                "attestation": d.attestationWindowSecs,
+                "decryption": d.decryptionWindowSecs,
+                "result": d.resultWindowSecs,
+            },
+            "backend": c.backendId,
+            "tfhe_version": c.tfheVersion,
+            "tfhe_params": c.tfheParams,
+            "storage_strategy": match c.storageStrategy {1 => "calldata", 2 => "storage", _ => "offchain"},
+            "zk_compute_load": "verify",
+            "protocol_version": c.protocolVersion,
+            "wasm_digests": [],
         });
         Ok(Session {
             params,
@@ -476,6 +506,11 @@ impl Agent<'_> {
             Decrypt.verify_partial(&core_vk, party, tally, &core),
             "invalid Core partial"
         );
+        // Fetching artifacts can take time. If the head moved, evaluate the new
+        // history from scratch on the next poll before opening the share.
+        if board::read(self.board, None)?.head != state.head {
+            return Ok(false);
+        }
         ensure!(gate.open(now()?)?, "decryption closed");
         let partial = Decrypt
             .partial_decrypt(

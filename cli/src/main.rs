@@ -88,7 +88,7 @@ impl Authority {
     fn run(self, api: &str, join: bool) -> Result<Value> {
         let board = self.board.connect(api)?;
         let pass = secret("Authority passphrase: ")?;
-        let key = unlock_with(&self.key, pass.as_bytes())?;
+        let key = SigningKey::unlock(&read_key(&self.key)?, pass.as_bytes())?;
         let agent =
             client::agent::Agent::new(&board, &self.kubo, &key, pass.as_bytes(), &self.state)?;
         eprintln!(
@@ -185,16 +185,18 @@ fn secret(prompt: &str) -> Result<Zeroizing<String>> {
 }
 
 fn unlock(path: &Path) -> Result<SigningKey> {
-    unlock_with(path, secret("Passphrase: ")?.as_bytes())
+    Ok(SigningKey::unlock(
+        &read_key(path)?,
+        secret("Passphrase: ")?.as_bytes(),
+    )?)
 }
 
-fn unlock_with(path: &Path, pass: &[u8]) -> Result<SigningKey> {
+fn read_key(path: &Path) -> Result<SealedSecret> {
     let mut bytes = Vec::new();
     std::fs::File::open(path)?
         .take(256)
         .read_to_end(&mut bytes)?;
-    let sealed = SealedSecret::from_bytes(&bytes)?;
-    Ok(SigningKey::unlock(&sealed, pass)?)
+    Ok(SealedSecret::from_bytes(&bytes)?)
 }
 
 fn run(cli: Cli) -> Result<Value> {

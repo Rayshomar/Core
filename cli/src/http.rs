@@ -60,7 +60,7 @@ impl Api {
 
 /// A single Core-API no-chain attempt with an independently configured operator.
 pub struct HttpBoard {
-    pub(crate) api: Api,
+    api: Api,
     token: Zeroizing<String>,
     attempt: AttemptId,
     operator: Address,

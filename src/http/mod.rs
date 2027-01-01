@@ -125,6 +125,7 @@ impl Modify for BearerScheme {
         (name = "Life cycle", description = "Start, stop and cancel the current attempt"),
         (name = "Voting support", description = "Ballot submission and status by leaf"),
         (name = "Participants", description = "Voters and authorities by external ID, while the current attempt is in Ready"),
+        (name = "Key holders", description = "Signed no-chain authority contributions"),
         (name = "Election data", description = "Cached on-chain data and, in no-chain mode, the board log")
     ),
     info(

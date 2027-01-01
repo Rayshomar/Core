@@ -6,7 +6,7 @@ use std::io::Read;
 /// [DF-05] [DF-06] Probe for excess data without putting it in the artifact buffer.
 pub(super) fn read_exact_blob(reader: &mut impl Read, size: u64) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    reader.take(size).read_to_end(&mut bytes)?;
+    reader.by_ref().take(size).read_to_end(&mut bytes)?;
     ensure!(
         bytes.len() as u64 == size && reader.read(&mut [0])? == 0,
         "wrong signed artifact size"
@@ -64,7 +64,7 @@ impl Agent<'_> {
         if strategy != 3 {
             return Ok((data, bytes));
         }
-        let boundary = format!("rayshomar-{hash:x}");
+        let boundary = format!("rs-{hash:x}");
         let mut body = format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"artifact\"\r\nContent-Type: application/octet-stream\r\n\r\n").into_bytes();
         body.extend_from_slice(&bytes);
         body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());

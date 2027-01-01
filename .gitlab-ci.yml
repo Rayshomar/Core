@@ -182,7 +182,7 @@ fhe-test:
     - cargo test -p protocol --release --features server,test-keys --doc
     - cargo test -p decryption --release --features insecure-dev --test threshold_conformance
     - cargo test -p rayshomar-core --release --features insecure-dev --lib dkg
-    - cargo test -p rayshomar-cli --release --features insecure-dev --lib
+    - cargo test -p rayshomar-cli --release --features insecure-dev
     - cargo test -p rayshomar-core --release --features insecure-dev --test scheduler dkg_suite -- --test-threads=1
     - cargo clean --workspace --release
 
