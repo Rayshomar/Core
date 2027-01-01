@@ -96,6 +96,7 @@ impl Modify for BearerScheme {
         board::log,
         agent::params,
         agent::submit,
+        agent::attest,
         ballots::inputs,
         ballots::submit,
         ballots::status,
@@ -184,6 +185,10 @@ pub fn router(state: AppState) -> Router {
             .route(
                 "/v1/attempts/{attempt_id}/ballot-params",
                 get(agent::params),
+            )
+            .route(
+                "/v1/attempts/{attempt_id}/attestations",
+                post(agent::attest).layer(DefaultBodyLimit::max(2048)),
             )
             .route(
                 "/v1/attempts/{attempt_id}/authority",

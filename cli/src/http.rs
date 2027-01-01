@@ -82,18 +82,18 @@ impl HttpBoard {
     }
 
     #[cfg(feature = "insecure-dev")]
-    pub(crate) fn contribute(&self, body: &impl Serialize) -> Result<B256> {
+    pub(crate) fn contribute(&self, path: &str, body: &impl Serialize) -> Result<B256> {
         let response = self
             .api
             .agent
             .post(format!(
-                "{}/v1/attempts/{}/authority",
+                "{}/v1/attempts/{}/{path}",
                 self.api.base, self.attempt
             ))
             .header("Authorization", format!("Bearer {}", self.token.as_str()))
             .header("Content-Type", "application/json")
             .send(&serde_json::to_vec(body)?[..])?;
-        ensure!(response.status() == 201, "authority submission failed");
+        ensure!(response.status() == 201, "board submission failed");
         Ok(serde_json::from_slice(
             &response
                 .into_body()

@@ -69,6 +69,51 @@ impl InsecureDev {
         entry.round == DEALER_ROUND && entry.to == BROADCAST && entry.leaf.is_zero()
     }
 
+    /// [KG-17] Reconstruct the public transcript without a party snapshot. The caller
+    /// supplies all slots in round, sender and recipient order, authenticated with
+    /// [`crate::BoardMessages`]. Private ciphertexts are never opened by the auditor.
+    pub fn replay_public(
+        params: &Params,
+        messages: &[Message],
+        fetch: &ArtifactFetcher<'_>,
+    ) -> Result<(PublicOutputs, B256), Error> {
+        let n = params.parties.len();
+        if params.backend_id != ID || messages.len() != 2 * n + 1 {
+            return Err(Error::MissingMessages);
+        }
+        let commitment = crate::message::bounded_approval(params)?.commitment();
+        let mut approvals = Vec::with_capacity(n);
+        let mut slots = messages.iter();
+        for round in 0..Self.rounds() {
+            for from in 1..=u16::try_from(n).map_err(|_| Error::InvalidParameters)? {
+                for to in crate::round_recipients(params, &Self, round, from)? {
+                    let m = slots.next().ok_or(Error::MissingMessages)?;
+                    if (m.session_id, m.round, m.from, m.to) != (params.session_id, round, from, to)
+                    {
+                        return Err(Error::UnexpectedMessage);
+                    }
+                    if round == 0 {
+                        approvals.push(m.signing_hash_with_commitment(commitment));
+                    } else if to != BROADCAST
+                        && m.payload.len() != Self::message_limit(round, to, n)
+                    {
+                        return Err(Error::InvalidPayload);
+                    }
+                }
+            }
+        }
+        let public = messages.last().ok_or(Error::MissingMessages)?;
+        let output = DealerPayload::parse(&public.payload, n)?;
+        let evk = fetch(&output.evk)?;
+        if !output.evk.matches(&evk) {
+            return Err(Error::PublicOutputMismatch("EvK"));
+        }
+        Ok((
+            output.public(params, evk),
+            transcript_hash(params.session_id, approvals, public),
+        ))
+    }
+
     /// Reconstructs EK, CRS and ordered VKs from the verified signed inline dealer entry
     /// ([KG-13], [DF-05]). The caller authenticates the log and checks the published references.
     pub fn replay_inline_keys(
@@ -252,17 +297,10 @@ pub fn dkg_finalize(
         .map(|message| message.signing_hash_with_commitment(approval_commitment))
         .collect();
     let transcript_hash = transcript_hash(params.session_id, approvals, public);
-    let verification_keys = output.verification_keys(params.session_id, &params.parties);
     Ok(Finalized {
         sealed_dsk,
         transcript_hash,
-        public: PublicOutputs {
-            ek: output.ek.into(),
-            evk,
-            crs: output.crs.into(),
-            verification_keys,
-            backend_data: output.encrypted_key.to_vec(),
-        },
+        public: output.public(params, evk),
     })
 }
 
@@ -458,6 +496,16 @@ impl<'a> DealerPayload<'a> {
             encrypted_key,
             commitments: bytes,
         })
+    }
+
+    fn public(&self, params: &Params, evk: std::sync::Arc<[u8]>) -> PublicOutputs {
+        PublicOutputs {
+            ek: self.ek.into(),
+            evk,
+            crs: self.crs.into(),
+            verification_keys: self.verification_keys(params.session_id, &params.parties),
+            backend_data: self.encrypted_key.to_vec(),
+        }
     }
 
     fn check_share(&self, session: B256, party: u16, share: &[u8]) -> Result<(), Error> {

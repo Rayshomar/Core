@@ -3,6 +3,9 @@ mod history;
 #[cfg(test)]
 mod tests;
 mod transport;
+use transport::post;
+pub mod verifier;
+use protocol::board::PublishedKeys;
 
 use super::{Api, BoardClient, HttpBoard, board, save_new};
 use alloy_primitives::{Address, B256, Bytes, U256, keccak256};
@@ -113,6 +116,195 @@ enum Material {
     },
 }
 
+/// [KG-16] [BT-11] [BT-12] [SM-10] Rebuild the frozen election without private inputs.
+fn public_session(
+    board: &HttpBoard,
+    state: &board::Snapshot,
+) -> Result<(Params, SingleChoice, Vec<String>)> {
+    let frozen = &state.config;
+    let c = &frozen.config;
+    trust(c)?;
+    let policy = &c.verifierPolicy;
+    let mut unique = std::collections::HashSet::new();
+    ensure!(
+        policy.q > 0
+            && usize::from(policy.q) <= policy.verifiers.len()
+            && policy.minCounted > 0
+            && policy
+                .verifiers
+                .iter()
+                .all(|v| !v.is_zero() && *v != c.coreOperator && unique.insert(*v)),
+        "invalid verifier policy"
+    );
+    ensure!(
+        matches!(c.storageStrategy, 1..=3)
+            && c.zkComputeLoad == 2
+            && c.startTime < c.endTime
+            && c.maxBallotsPerLeaf > 0
+            && !c.reportInvalid
+            && c.dsc.is_zero()
+            && c.sacs.is_empty(),
+        "unsupported election parameters"
+    );
+    let bytes = board.get("ballot-params", 4096)?;
+    ensure!(c.ballotParams.matches(&bytes), "ballot parameters changed");
+    let ballot = BallotParams::from_param_bytes(&bytes)?;
+    ensure!(ballot.id() == c.ballotTypeId, "wrong ballot type");
+    let BallotParams::SingleChoice(ballot) = ballot;
+    let list = board.leaves()?;
+    let eligibility = &frozen.eligibility;
+    ensure!(
+        eligibility.leafList.matches(&list),
+        "leaf list commitment mismatch"
+    );
+    let entries = merkle::decode_leaf_list(&list)?;
+    check_width(&entries, ballot.value_max(), c.tallyWidth)?;
+    let mut authorities = Vec::new();
+    let mut leaves = Vec::new();
+    for e in &entries {
+        let role = Role::try_from(e.role)?;
+        let credential = Credential::new(e.kind.try_into()?, &e.credential)?;
+        let leaf = merkle::leaf(role, credential.kind(), credential.value(), e.weight);
+        leaves.push(leaf);
+        if role == Role::Authority {
+            ensure!(e.weight == 0, "invalid authority weight");
+            authorities.push(leaf);
+        } else {
+            ensure!(e.weight > 0, "invalid voter weight");
+        }
+    }
+    ensure!(
+        MerkleTree::new(&leaves)?.root() == eligibility.root
+            && authorities.len() == eligibility.authorityCount as usize
+            && entries.len() - authorities.len() == eligibility.voterCount as usize
+            && frozen.parties.len() == authorities.len() + 1
+            && (2..=frozen.parties.len()).contains(&usize::from(frozen.t)),
+        "invalid eligibility or threshold"
+    );
+    let mut fingerprints = Vec::new();
+
+    for (i, p) in frozen.parties.iter().enumerate() {
+        let spk = Credential::new(p.kind.try_into()?, &p.credential)?;
+        fingerprints.push(spk.fingerprint());
+        if i == authorities.len() {
+            ensure!(
+                p.leaf.is_zero()
+                    && p.kind == 2
+                    && p.credential.as_ref() == c.coreOperator.as_slice(),
+                "invalid Core party"
+            );
+        } else {
+            ensure!(
+                p.leaf == authorities[i]
+                    && matches!(p.kind, 1 | 2)
+                    && p.credential.as_ref() != c.coreOperator.as_slice()
+                    && p.leaf == merkle::leaf(Role::Authority, spk.kind(), spk.value(), 0),
+                "party list mismatch"
+            );
+        }
+    }
+    let tfhe = TfheParams::from_id(&c.tfheParams)?;
+    let params = Params::from_config(
+        session_id(U256::ZERO, board.attempt().board_id()),
+        c,
+        frozen.parties.clone(),
+        frozen.t,
+        crs_max_bits(tfhe, &ballot.shape())?.try_into()?,
+    );
+
+    Ok((params, ballot, fingerprints))
+}
+
+/// Authenticate every required DKG slot, including private messages addressed to others.
+fn checked_round(
+    kubo: &Api,
+    params: &Params,
+    history: &History,
+    round: u16,
+    recipient: Option<u16>,
+) -> Result<Vec<dkg::Message>> {
+    let verifier = dkg::BoardMessages::new(params, round)?;
+    let mut inbox = Vec::new();
+    for (i, p) in params.parties.iter().enumerate() {
+        for to in dkg::round_recipients(params, &InsecureDev, round, u16::try_from(i + 1)?)? {
+            let entry = history
+                .messages
+                .get(&(round, p.leaf, to))
+                .context("missing DKG slot")?;
+            let limit = dkg::board_payload_limit(InsecureDev.payload_limit(round, to, params));
+            let bytes = kubo.resolve(&entry.data, &entry.payload, limit)?;
+            let message = verifier.verify(&InsecureDev, entry, &bytes)?;
+            if recipient.is_none() || to == BROADCAST || Some(to) == recipient {
+                inbox.push(message);
+            }
+        }
+    }
+
+    Ok(inbox)
+}
+
+fn fetch_evk(
+    kubo: &Api,
+    keys: &PublishedKeys,
+    reference: &dkg::ArtifactRef,
+) -> std::result::Result<std::sync::Arc<[u8]>, dkg::Error> {
+    if keys.evk.strategy != 3
+        || keys.evk.size != reference.size
+        || keys.evk.hash != reference.hash
+        || keys.evk.uri != reference.uri
+    {
+        return Err(dkg::Error::PublicOutputMismatch("EvK"));
+    }
+    kubo.fetch(&reference.uri, reference.size, ObjectKind::Evk.size_limit())
+        .map(Into::into)
+        .map_err(|_| dkg::Error::Artifact)
+}
+
+/// [KG-13] [KG-17] Bind the ordered verification keys and every output to the publication.
+fn check_publication(
+    keys: &PublishedKeys,
+    public: &dkg::PublicOutputs,
+    transcript_hash: B256,
+    strategy: u8,
+) -> Result<()> {
+    dkg::check_public_outputs(public, [keys.ek.hash, keys.evk.hash, keys.crs.hash])?;
+    ensure!(
+        keys.transcriptHash == transcript_hash
+            && keys.evk.strategy == 3
+            && keys.evk.size == public.evk.len() as u64
+            && keys.ek.size == public.ek.len() as u64
+            && keys.crs.size == public.crs.len() as u64
+            && keys.ek.strategy == strategy
+            && keys.crs.strategy == strategy
+            && keys.vks.len() == public.verification_keys.len()
+            && keys
+                .vks
+                .iter()
+                .zip(&public.verification_keys)
+                .all(|(r, bytes)| r.strategy == strategy && r.matches(bytes)),
+        "published keys or transcript differ"
+    );
+    Ok(())
+}
+
+fn context(board: &HttpBoard, c: &ElectionConfig, keys: &PublishedKeys) -> Result<ElectionContext> {
+    let context = ElectionContext {
+        chain_id: U256::ZERO,
+        bbsc_address: board.attempt().board_id(),
+        attempt: 0,
+        ballot_type: c.ballotTypeId.clone(),
+        params_hash: c.ballotParams.hash,
+        ek_hash: keys.ek.hash,
+        crs_hash: keys.crs.hash,
+        evk_hash: keys.evk.hash,
+        tfhe_params: TfheParams::from_id(&c.tfheParams)?,
+        revote_policy: c.revotePolicy,
+        storage_strategy: c.storageStrategy,
+        tally_width: c.tallyWidth,
+    };
+
+    Ok(context)
+}
 impl Agent<'_> {
     /// Select an authority-controlled board, Kubo RPC and private per-attempt file.
     pub fn new<'a>(
@@ -140,95 +332,18 @@ impl Agent<'_> {
     fn session(&self, state: &board::Snapshot) -> Result<Session> {
         let frozen = &state.config;
         let c = &frozen.config;
-        trust(c)?;
         let policy = &c.verifierPolicy;
-        let mut unique = std::collections::HashSet::new();
-        ensure!(
-            policy.q > 0
-                && usize::from(policy.q) <= policy.verifiers.len()
-                && policy.minCounted > 0
-                && policy
-                    .verifiers
-                    .iter()
-                    .all(|v| !v.is_zero() && *v != c.coreOperator && unique.insert(*v)),
-            "invalid verifier policy"
-        );
-        ensure!(
-            matches!(c.storageStrategy, 1..=3)
-                && c.zkComputeLoad == 2
-                && c.startTime < c.endTime
-                && c.maxBallotsPerLeaf > 0
-                && !c.reportInvalid
-                && c.dsc.is_zero()
-                && c.sacs.is_empty(),
-            "unsupported election parameters"
-        );
-        let bytes = self.board.get("ballot-params", 4096)?;
-        ensure!(c.ballotParams.matches(&bytes), "ballot parameters changed");
-        let ballot = BallotParams::from_param_bytes(&bytes)?;
-        ensure!(ballot.id() == c.ballotTypeId, "wrong ballot type");
-        let BallotParams::SingleChoice(ballot) = ballot;
-        let list = self.board.leaves()?;
         let eligibility = &frozen.eligibility;
-        ensure!(
-            eligibility.leafList.matches(&list),
-            "leaf list commitment mismatch"
-        );
-        let entries = merkle::decode_leaf_list(&list)?;
-        check_width(&entries, ballot.value_max(), c.tallyWidth)?;
-        let mut authorities = Vec::new();
-        let mut leaves = Vec::new();
-        for e in &entries {
-            let role = Role::try_from(e.role)?;
-            let leaf = merkle::leaf(role, e.kind.try_into()?, &e.credential, e.weight);
-            leaves.push(leaf);
-            if role == Role::Authority {
-                ensure!(e.weight == 0, "invalid authority weight");
-                authorities.push(leaf);
-            }
-        }
-        ensure!(
-            MerkleTree::new(&leaves)?.root() == eligibility.root
-                && authorities.len() == eligibility.authorityCount as usize
-                && entries.len() - authorities.len() == eligibility.voterCount as usize
-                && frozen.parties.len() == authorities.len() + 1
-                && (2..=frozen.parties.len()).contains(&usize::from(frozen.t)),
-            "invalid eligibility or threshold"
-        );
-        let mut fingerprints = Vec::new();
-        let mut own = None;
-        for (i, p) in frozen.parties.iter().enumerate() {
-            let spk = Credential::new(p.kind.try_into()?, &p.credential)?;
-            fingerprints.push(spk.fingerprint());
-            if i == authorities.len() {
-                ensure!(
-                    p.leaf.is_zero()
-                        && p.kind == 2
-                        && p.credential.as_ref() == c.coreOperator.as_slice()
-                        && &spk != self.key.credential(),
-                    "invalid Core party"
-                );
-            } else {
-                ensure!(
-                    p.leaf == authorities[i]
-                        && matches!(p.kind, 1 | 2)
-                        && p.leaf == merkle::leaf(Role::Authority, spk.kind(), spk.value(), 0),
-                    "party list mismatch"
-                );
-                if &spk == self.key.credential() {
-                    own = Some((u16::try_from(i + 1)?, p.leaf));
-                }
-            }
-        }
-        let (party, leaf) = own.context("authority key absent from party list")?;
-        let tfhe = TfheParams::from_id(&c.tfheParams)?;
-        let params = Params::from_config(
-            session_id(U256::ZERO, self.board.attempt().board_id()),
-            c,
-            frozen.parties.clone(),
-            frozen.t,
-            crs_max_bits(tfhe, &ballot.shape())?.try_into()?,
-        );
+        let (params, ballot, fingerprints) = public_session(self.board, state)?;
+        let own = self.key.credential();
+        let (index, p) = frozen
+            .parties
+            .iter()
+            .enumerate()
+            .find(|(_, p)| p.kind == u8::from(own.kind()) && p.credential.as_ref() == own.value())
+            .context("authority key absent from party list")?;
+        ensure!(!p.leaf.is_zero(), "invalid Core party");
+        let (party, leaf) = (u16::try_from(index + 1)?, p.leaf);
         let d = &c.deadlines;
         let revote = match c.revotePolicy {
             1 => "single",
@@ -355,7 +470,13 @@ impl Agent<'_> {
                 data,
                 payload,
             };
-            self.post(BoardEntryKind::DkgMessage, message.abi_encode())?;
+            post(
+                self.board,
+                state.head,
+                self.key,
+                BoardEntryKind::DkgMessage,
+                message.abi_encode(),
+            )?;
             return Ok(false);
         }
         let Some(keys) = state.keys else {
@@ -363,56 +484,15 @@ impl Agent<'_> {
         };
         // [KG-10] Authenticate every slot, including messages encrypted for other parties.
         for round in 0..InsecureDev.rounds() {
-            let verifier = dkg::BoardMessages::new(&s.params, round)?;
-            let mut inbox = Vec::new();
-            for (i, p) in s.params.parties.iter().enumerate() {
-                for to in
-                    dkg::round_recipients(&s.params, &InsecureDev, round, u16::try_from(i + 1)?)?
-                {
-                    let entry = history
-                        .messages
-                        .get(&(round, p.leaf, to))
-                        .context("missing DKG slot")?;
-                    let limit =
-                        dkg::board_payload_limit(InsecureDev.payload_limit(round, to, &s.params));
-                    let bytes = self.resolve(&entry.data, &entry.payload, limit)?;
-                    let message = verifier.verify(&InsecureDev, entry, &bytes)?;
-                    if to == BROADCAST || to == s.party {
-                        inbox.push(message);
-                    }
-                }
-            }
+            let inbox = checked_round(&self.kubo, &s.params, &history, round, Some(s.party))?;
             dkg::dkg_round(&mut local, &InsecureDev, &inbox, &sign)?;
         }
         let output = InsecureDev.finalize(*local, self.pass, &|reference| {
-            if keys.evk.strategy != 3
-                || keys.evk.size != reference.size
-                || keys.evk.hash != reference.hash
-                || keys.evk.uri != reference.uri
-            {
-                return Err(dkg::Error::PublicOutputMismatch("EvK"));
-            }
-            self.fetch(&reference.uri, reference.size, ObjectKind::Evk.size_limit())
-                .map(Into::into)
-                .map_err(|_| dkg::Error::Artifact)
+            fetch_evk(&self.kubo, &keys, reference)
         })?;
         // [KG-13] Pin the signed publication, which also commits to the complete log prefix.
         let public = output.public;
-        dkg::check_public_outputs(&public, [keys.ek.hash, keys.evk.hash, keys.crs.hash])?;
-        ensure!(
-            keys.transcriptHash == output.transcript_hash
-                && keys.ek.size == public.ek.len() as u64
-                && keys.crs.size == public.crs.len() as u64
-                && keys.ek.strategy == strategy
-                && keys.crs.strategy == strategy
-                && keys.vks.len() == public.verification_keys.len()
-                && keys
-                    .vks
-                    .iter()
-                    .zip(&public.verification_keys)
-                    .all(|(r, bytes)| r.strategy == strategy && r.matches(bytes)),
-            "published keys or transcript differ"
-        );
+        check_publication(&keys, &public, output.transcript_hash, strategy)?;
         saved.material = Material::Ready {
             publication: history.publication.context("missing publication")?,
             sealed: output.sealed_dsk.to_bytes(),
@@ -460,24 +540,11 @@ impl Agent<'_> {
         }
         let keys = state.keys.context("missing keys")?;
         let c = &state.config.config;
-        let context = ElectionContext {
-            chain_id: U256::ZERO,
-            bbsc_address: self.board.attempt().board_id(),
-            attempt: 0,
-            ballot_type: c.ballotTypeId.clone(),
-            params_hash: c.ballotParams.hash,
-            ek_hash: keys.ek.hash,
-            crs_hash: keys.crs.hash,
-            evk_hash: keys.evk.hash,
-            tfhe_params: TfheParams::from_id(&c.tfheParams)?,
-            revote_policy: c.revotePolicy,
-            storage_strategy: c.storageStrategy,
-            tally_width: c.tallyWidth,
-        };
+        let context = context(self.board, c, &keys)?;
         let posted = history.tally.context("missing tally")?;
         let shape = s.ballot.shape();
         let n = shape.0.len() + usize::from(c.reportInvalid);
-        let bytes = self.resolve(
+        let bytes = self.kubo.resolve(
             &posted.cipherTally,
             &posted.cipherTallyBytes,
             tally_payload_limit(n)?,
@@ -494,7 +561,9 @@ impl Agent<'_> {
             report_invalid: c.reportInvalid,
         };
         let core = history.core.context("missing Core partial")?;
-        let bytes = self.resolve(&core.data, &core.payload, DEV_PARTIAL_LIMIT)?;
+        let bytes = self
+            .kubo
+            .resolve(&core.data, &core.payload, DEV_PARTIAL_LIMIT)?;
         let (payload, proof) = decode_partial(&bytes, &core.data, &c.backendId)?;
         let party = u16::try_from(s.params.parties.len())?;
         let core = decryption::Partial {
@@ -537,7 +606,13 @@ impl Agent<'_> {
             data,
             payload,
         };
-        self.post(BoardEntryKind::PartialDecryption, message.abi_encode())?;
+        post(
+            self.board,
+            state.head,
+            self.key,
+            BoardEntryKind::PartialDecryption,
+            message.abi_encode(),
+        )?;
         Ok(true)
     }
 
@@ -578,3 +653,6 @@ impl Agent<'_> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod verifier_tests;

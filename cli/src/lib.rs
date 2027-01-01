@@ -2,6 +2,8 @@
 
 #[cfg(feature = "insecure-dev")]
 pub mod agent;
+#[cfg(feature = "insecure-dev")]
+pub use agent::verifier;
 mod board;
 mod http;
 

@@ -171,7 +171,7 @@ The web app should show progress. The target proof time, the device class and th
 
 **Purpose.** Let an authority contribute its partial decryption of the cipher tally ([threshold decryption](../docs/protocols/threshold-decryption.md)).
 
-> **Status:** 🚧 The [shared interface](decryption/src/lib.rs) supplies backend-neutral tally and partial types. The [native development crate](decryption/src/insecure_dev.rs) implements partial creation, public verification and tally recovery. The tally shape bounds its entry count before hashing or signing. The [agent](../cli/src/agent.rs) and Core Finishing check the context and attestations on no-chain boards. Verifier commands are pending (#45). The development proof exposes the key once a threshold of shares is public. See [threshold decryption §1.1](../docs/protocols/threshold-decryption.md#11-development-proof).
+> **Status:** 🚧 The [shared interface](decryption/src/lib.rs) supplies backend-neutral tally and partial types. The [native development crate](decryption/src/insecure_dev.rs) implements partial creation, public verification and tally recovery. The tally shape bounds its entry count before hashing or signing. The [agent](../cli/src/agent.rs) and Core Finishing check the context and attestations on no-chain boards. The [CLI verifier](../cli/src/agent/verifier.rs) checks the public transcript and independently verifies and combines partials. The development proof exposes the key once a threshold of shares is public. See [threshold decryption §1.1](../docs/protocols/threshold-decryption.md#11-development-proof).
 
 | Function | Inputs | Output |
 |---|---|---|
@@ -216,7 +216,7 @@ wasm-dist/                 build output (git-ignored)
 
 ## 9. Local use: `rayshomar-cli`
 
-See the [CLI guide](../cli/README.md) for registration and no-chain voting and the [native CLI design](../cli/Design.md) for command flows and the key-holder agent.
+See the [CLI guide](../cli/README.md) for registration, no-chain voting, attestation and public audit and the [native CLI design](../cli/Design.md) for command flows and the key-holder agent.
 
 ## 10. Testing
 - **Unit tests** run natively on the `rlib`s (fast; no browser).

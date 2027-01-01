@@ -14,7 +14,7 @@ pub(super) fn read_exact_blob(reader: &mut impl Read, size: u64) -> Result<Vec<u
     Ok(bytes)
 }
 
-impl Agent<'_> {
+impl Api {
     pub(super) fn fetch(&self, uri: &str, size: u64, limit: u64) -> Result<Vec<u8>> {
         ensure!((1..=limit).contains(&size), "invalid signed size");
         let cid = uri
@@ -22,9 +22,8 @@ impl Agent<'_> {
             .filter(|cid| valid_ipfs_authority(cid))
             .context("invalid artifact CID")?;
         let mut response = self
-            .kubo
             .agent
-            .post(format!("{}/api/v0/cat", self.kubo.base))
+            .post(format!("{}/api/v0/cat", self.base))
             .query("arg", cid)
             .query("length", (size + 1).to_string())
             .send_empty()?;
@@ -51,7 +50,8 @@ impl Agent<'_> {
         );
         Ok(bytes)
     }
-
+}
+impl Agent<'_> {
     // Only a signed approval or the public partial is sent to Kubo.
     pub(super) fn place(&self, strategy: u8, bytes: Bytes) -> Result<(BlobRef, Bytes)> {
         let hash = keccak256(&bytes);
@@ -94,28 +94,42 @@ impl Agent<'_> {
             .context("missing upload CID")?;
         data.uri = format!("ipfs://{cid}");
         ensure!(
-            self.fetch(&data.uri, data.size, data.size)? == bytes,
+            self.kubo.fetch(&data.uri, data.size, data.size)? == bytes,
             "upload mismatch"
         );
         Ok((data, Bytes::new()))
     }
+}
 
-    /// Bind the submitter signature to the entire canonical ABI envelope [DF-13].
-    pub(super) fn post(&self, kind: BoardEntryKind, payload: Vec<u8>) -> Result<()> {
-        let signature = self.key.sign(keccak256(&payload))?;
-        let kind = u8::from(kind);
-        let payload = Bytes::from(payload);
-        let request = json!({"kind": kind, "payload": payload, "signature": signature});
-        let hash = self.board.contribute(&request)?;
-        let mut found = false;
-        board::read_with(self.board, None, |_, entry| {
-            found |= entry.entry_hash == hash
-                && entry.kind == kind
-                && entry.payload == payload
-                && entry.submitter_signature.as_ref() == Some(&signature);
-            Ok(())
-        })?;
-        ensure!(found, "authority append missing from signed log");
+/// Bind the submitter signature to the entire canonical ABI envelope [DF-13].
+pub(super) fn post(
+    board: &HttpBoard,
+    verified_head: B256,
+    key: &SigningKey,
+    kind: BoardEntryKind,
+    payload: Vec<u8>,
+) -> Result<()> {
+    let signature = key.sign(keccak256(&payload))?;
+    let path = if kind == BoardEntryKind::TallyAttestation {
+        "attestations"
+    } else {
+        "authority"
+    };
+    let kind = u8::from(kind);
+    let payload = Bytes::from(payload);
+    let request = json!({"kind": kind, "payload": payload, "signature": signature});
+    let hash = board.contribute(path, &request)?;
+    let mut prefix = false;
+    let mut found = false;
+    board::read_with(board, None, |_, entry| {
+        found |= prefix
+            && entry.entry_hash == hash
+            && entry.kind == kind
+            && entry.payload == payload
+            && entry.submitter_signature.as_ref() == Some(&signature);
+        prefix |= entry.entry_hash == verified_head;
         Ok(())
-    }
+    })?;
+    ensure!(found, "append missing from verified board history");
+    Ok(())
 }

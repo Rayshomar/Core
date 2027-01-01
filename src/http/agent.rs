@@ -1,4 +1,4 @@
-//! Native no-chain authority transport. Admission stays with the signed board.
+//! Native no-chain authority and verifier transport. Admission stays with the signed board.
 use alloy_primitives::Bytes;
 use alloy_sol_types::SolValue;
 use axum::{
@@ -9,7 +9,7 @@ use axum::{
 };
 use protocol::{
     ballot::{Params, SingleChoice},
-    board::{DkgMessage, PartialDecryption},
+    board::{Attestation, DkgMessage, PartialDecryption},
     ids::AttemptId,
 };
 use serde::Deserialize;
@@ -47,12 +47,12 @@ pub(super) async fn params(
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Contribution {
-    /// Board kind 4 (DKG) or 7 (partial decryption).
+    /// Board kind 4 (DKG), 6 (verifier attestation) or 7 (partial decryption).
     kind: u8,
     /// Canonical ABI board payload as hex.
     #[schema(value_type = String)]
     payload: Bytes,
-    /// Authority credential signature over keccak256(payload).
+    /// Party or verifier signature over keccak256(payload).
     #[schema(value_type = String)]
     signature: Bytes,
 }
@@ -100,5 +100,37 @@ pub(super) async fn submit(
         }
         _ => return Err(invalid()),
     };
+    Ok((StatusCode::CREATED, Json(receipt.entry_hash.to_string())))
+}
+
+/// Append a signed no-chain verifier attestation [DF-13] [TD-15].
+/// The board checks the account, session, signature, phase, uniqueness and deadline.
+#[utoipa::path(post, path = "/v1/attempts/{attempt_id}/attestations", tag = "Election data",
+    params(("attempt_id" = String, Path, description = "No-chain attempt UUID v7")),
+    security(("bearer" = [])), request_body = Contribution,
+    responses((status = 201, description = "Signed board entry hash", body = String),
+        (status = 400, description = "Invalid attestation", body = ErrorBody),
+        (status = 403, description = "Invalid verifier or signature", body = ErrorBody),
+        (status = 409, description = "Wrong phase, deadline or duplicate", body = ErrorBody),
+        (status = 503, description = "Development backend unavailable", body = ErrorBody)))]
+pub(super) async fn attest(
+    State(state): State<AppState>,
+    ApiPath(attempt): ApiPath<AttemptId>,
+    ApiJson(body): ApiJson<Contribution>,
+) -> Result<(StatusCode, Json<String>), ApiError> {
+    record_attempt_id(attempt);
+    let lifecycle = state
+        .lifecycle
+        .filter(|l| l.uses_development_backend())
+        .ok_or_else(|| ApiError::ServiceUnavailable("development backend unavailable".into()))?;
+    let invalid = || ApiError::BadRequest("invalid verifier attestation".into());
+    let vote = Attestation::abi_decode_validate(&body.payload).map_err(|_| invalid())?;
+    if body.kind != 6 || vote.abi_encode() != body.payload {
+        return Err(invalid());
+    }
+    let receipt = lifecycle
+        .ballot_board(attempt)
+        .attest(vote, body.signature)
+        .await?;
     Ok((StatusCode::CREATED, Json(receipt.entry_hash.to_string())))
 }

@@ -88,3 +88,23 @@ fn encrypted_files_are_create_only_and_roles_are_bound() {
     std::fs::remove_file(dir.join("context.json")).unwrap();
     std::fs::remove_dir(dir).unwrap();
 }
+
+/// [KG-15] [SM-17] [SM-18] Only the two attesting commands need a private key.
+#[test]
+fn verifier_entry_points() {
+    for command in ["verify-tally", "attest-tally", "attest-result", "verify"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_rayshomar-cli"))
+            .args([command, "--help"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), cfg!(feature = "insecure-dev"));
+        if out.status.success() {
+            let help = String::from_utf8(out.stdout).unwrap();
+            assert_eq!(help.contains("--key"), command.starts_with("attest"));
+            assert!(!help.contains("--state"));
+            for flag in ["--kubo", "--operator", "--attempt"] {
+                assert!(help.contains(flag));
+            }
+        }
+    }
+}

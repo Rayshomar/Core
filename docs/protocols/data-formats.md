@@ -35,7 +35,7 @@ Requirements:
 
 ### 2.1 Finishing payloads
 
-> **Status:** ✅ Shared v1 readers, writers and commitments are implemented in [`protocol::finishing`](../../protocol/src/finishing.rs) and covered by the [payload conformance tests](../../protocol/tests/finishing_payloads.rs). The outer board entries and their hash checks are described in §6. The [no-chain Finishing worker](../../src/workers/finishing.rs) uses the canonical tally, partial and result payloads. The agent and verifier integrations are tracked in #44 and #45.
+> **Status:** ✅ Shared v1 readers, writers and commitments are implemented in [`protocol::finishing`](../../protocol/src/finishing.rs) and covered by the [payload conformance tests](../../protocol/tests/finishing_payloads.rs). The outer board entries and their hash checks are described in §6. The [no-chain Finishing worker](../../src/workers/finishing.rs) uses the canonical tally, partial and result payloads. The [agent](../../cli/src/agent.rs) and [verifier](../../cli/src/agent/verifier.rs) use these payloads on signed no-chain boards.
 
 Each payload is the Solidity ABI encoding of the listed arguments as top-level fields. The first field is a literal `string` tag.
 
