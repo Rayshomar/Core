@@ -29,7 +29,6 @@ fn fails<T>(result: Result<T, JsValue>, code: &str) {
 
 /// [DF-09] [EL-02] [EL-04] [EL-05] [DF-17] [DF-21] Only the sealed form crosses the boundary.
 #[wasm_bindgen_test]
-#[ignore = "pending #47"]
 fn local_round_trip() {
     for (name, kind) in [
         ("p256", CredentialKind::P256),
@@ -73,7 +72,6 @@ fn local_round_trip() {
 
 /// [DF-09] [EL-04] Malformed inputs fail before signing or deriving a message.
 #[wasm_bindgen_test]
-#[ignore = "pending #47"]
 fn invalid_inputs() {
     fails(
         generate_keypair("eoa", "voter", PASS.to_vec()),

@@ -101,7 +101,7 @@ When adding an input, update the relevant path lists and run `ruby scripts/tests
 | `deny` (raw `bincode` banned from workspace code, [DF-04], [deny.toml](deny.toml)) | `cargo install cargo-deny --version '^0.20' --locked --no-default-features`, then `cargo deny --workspace --all-features check bans` |
 | `release-features` (no release build enables `protocol/test-keys` or an `insecure-dev` backend, P3, BA-06) | `scripts/release-features.sh` |
 | `sqlx-check` | `sqlx migrate run --source db/migrations && cargo sqlx prepare --workspace --check` |
-| `wasm32` | `cargo check --target wasm32-unknown-unknown -p protocol -p signing -p dkg -p encryption -p decryption` |
+| `wasm32` | `cargo check --target wasm32-unknown-unknown -p protocol -p signing -p dkg -p encryption -p decryption` then `sh scripts/wasm-ci.sh` in the Linux CI image ([local commands](wasm/README.md)) |
 | `foundry` | `cd contracts && forge fmt --check && forge build && forge test` |
 | `req-ids` | `python3 -m unittest discover scripts/tests && python3 scripts/req-ids.py` |
 | `no-chain-e2e` | `sh scripts/no-chain/demo.sh` on the [Demo 1 platform](cli/README.md#run-demo-1) |

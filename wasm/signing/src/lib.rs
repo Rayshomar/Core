@@ -1,5 +1,8 @@
 //! Local SPK generation, proof of possession and signing (BA-12, ADR-0066).
 
+#[cfg(target_arch = "wasm32")]
+pub mod browser;
+
 use alloy_primitives::{B256, Bytes, keccak256};
 use p256::ecdsa::signature::hazmat::PrehashSigner;
 use protocol::credential::Credential;

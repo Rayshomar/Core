@@ -72,7 +72,7 @@ Conventions:
 
 ## 4. Module: signing
 
-> **Status:** 🚧 The [local Rust backend](signing/src/lib.rs) generates and seals both SPK kinds, derives the registration message and signs digests and PoPs. See [conformance tests](signing/tests/conformance.rs). Browser bindings, WebAuthn and UserOps remain planned.
+> **Status:** 🚧 The [local Rust backend](signing/src/lib.rs) generates and seals both SPK kinds, derives the registration message and signs digests and PoPs. See [conformance tests](signing/tests/conformance.rs). The [browser bindings](signing/src/browser.rs) use the same backend ([browser tests](signing/tests/browser.rs)). WebAuthn and UserOps remain planned.
 
 **Purpose.** Create and use the participant's signing key pair (SSK/SPK) for registration ([eligibility](../docs/protocols/eligibility.md)) and for authenticating UserOps on the SAC ([ballot submission §2](../docs/protocols/ballot-submission.md#2-aided-path-erc-4337)).
 
@@ -185,6 +185,8 @@ The web app should show progress. The target proof time, the device class and th
 Recomputing the homomorphic tally is done by the **verifiers** the authorities approved, who re-verify every ballot and attest on chain ([BA-22](../docs/adr/Base_Architecture.md#ba-22-tally-attestations)). `partial_decrypt` MUST be called only after both `check_tally_context` and `check_decryption_window` succeed. This protects against the decryption-oracle attack ([security model T18](../docs/security-model.md#4-threats-and-mitigations)). See the [CLI design](../cli/Design.md#22-partial-decryption) for how the agent reads the board and submits its partial.
 
 ## 8. Building and serving
+
+> **Status:** 🚧 CI packages the four crates for web and Node.js with SHA-256 checksums ([build guide](README.md)). Only signing currently exports the browser API. Serving and signed releases remain planned.
 
 **Crate layout** ([BA-25](../docs/adr/Base_Architecture.md#ba-25-native-cli-and-repository-layout)):
 ```

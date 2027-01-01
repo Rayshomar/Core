@@ -323,12 +323,18 @@ wasm32:
         - protocol/build.rs
         - wasm/*/src/**/*.rs
         - wasm/*/build.rs
+        - wasm/*/tests/browser.rs
+        - scripts/wasm-*.sh
     - if: *branch_diff
       changes: { compare_to: *main, paths: *wasm }
     - *manual
   script:
     - cargo check --target wasm32-unknown-unknown -p protocol -p signing -p dkg -p encryption -p decryption
+    - sh scripts/wasm-ci.sh
     - cargo clean --workspace --target wasm32-unknown-unknown
+  artifacts:
+    paths: [wasm-dist/]
+    expire_in: 1 week
 
 # forge downloads the solc of contracts/foundry.toml from binaries.soliditylang.org into ~/.svm,
 # outside the project dir, so it cannot be cached. A runner that cannot reach that host sets
