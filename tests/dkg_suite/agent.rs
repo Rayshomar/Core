@@ -34,7 +34,7 @@ async fn authority_approves_resumes_and_posts_after_core(db: PgPool) {
     .route(
         "/api/v0/cat",
         post(move |Query(q): Query<HashMap<String, String>>| async move {
-            store.chunks.lock().unwrap()[&format!("ipfs://{}", q["arg"])][0].clone()
+            store.chunks.lock().unwrap()[&format!("ipfs://{}", q["arg"])][0].to_vec()
         }),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
