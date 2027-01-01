@@ -1,6 +1,6 @@
 # rayshomar-cli — Design
 
-> **Status:** 🚧 [Registration and no-chain voting](README.md) · **Scope:** native command-line client and key-holder agent · **Last updated:** 2026-12-31
+> **Status:** 🚧 [Registration, voting and the no-chain agent](README.md) · **Scope:** native command-line client and key-holder agent · **Last updated:** 2026-12-31
 >
 > Start with the [project overview](../docs/overview.md) and the [native CLI decision](../docs/adr/Base_Architecture.md#ba-25-native-cli-and-repository-layout).
 
@@ -8,7 +8,7 @@
 
 ## 1. Commands
 
-🚧 [The native commands](src/main.rs) cover `keygen`, `register`, `vote`, `check-ballot` and `inspect`. See the [usage guide](README.md). The [board client](src/board.rs) pins the operator, verifies each page through the first advertised head and reads verdicts from signed entries. The client checks [public inputs](../src/http/ballots.rs) against the signed configuration and key publication. The remaining commands and EVM paths below are proposed.
+🚧 [The native commands](src/main.rs) cover `keygen`, `register`, `vote`, `check-ballot` and `inspect`. Development builds also include `dkg join` and `decrypt`. See the [usage guide](README.md). The [board client](src/board.rs) pins the operator, verifies each page through the first advertised head and reads verdicts from signed entries. The client checks [public inputs](../src/http/ballots.rs) against the signed configuration and key publication. The remaining commands and EVM paths below are proposed.
 
 | Proposed command | What it does |
 |---|---|
@@ -24,6 +24,8 @@
 
 ## 2. Key-holder agent
 
+🚧 The [native agent](src/agent.rs) supports signed no-chain boards with the development dealer. The agent stores its round-zero state before posting. Since only Core sends later messages, a restart replays the signed rounds from that state. The finalized file binds the sealed share to the configuration, party, session and signed publication. The [board replay](src/agent/history.rs) checks the counted indices, distinct attestations and deadline before decryption.
+
 Authorities run the agent natively under [BA-08](../docs/adr/Base_Architecture.md#ba-08-native-key-holder-agent). The agent handles network I/O and local storage. The [DKG crate](../wasm/Design.md#5-module-dkg) and [decryption crate](../wasm/Design.md#7-module-decryption) provide the local interfaces.
 
 ### 2.1 DKG and local storage
@@ -35,7 +37,7 @@ Authorities run the agent natively under [BA-08](../docs/adr/Base_Architecture.m
 
 `state` is serializable, so the agent can resume after a restart. Its local snapshot includes the ephemeral private key and opaque backend state and is kept in authenticated encrypted storage. The shared finalization result and decryption interface keep dealer-specific data behind the selected backend.
 
-**Storage.** `sealed_dsk` is stored in the agent's encrypted keystore (unlocked with a passphrase; the OS keychain later, [ADR-0066](../docs/adr/0066-cryptographic-building-blocks.md)). The authority should keep a **passphrase-encrypted backup** offline (`export_backup`) and is required to delete it when the attempt ends ([BA-08](../docs/adr/Base_Architecture.md#ba-08-native-key-holder-agent)). Losing both reduces the number of available key holders ([security model T8](../docs/security-model.md#4-threats-and-mitigations)). A stolen backup is protected only by its passphrase ([T20](../docs/security-model.md#4-threats-and-mitigations)).
+**Storage.** `sealed_dsk` is stored in the agent's encrypted keystore (unlocked with a passphrase; the OS keychain later, [ADR-0066](../docs/adr/0066-cryptographic-building-blocks.md)). Backup export is planned in #63. The authority should keep a **passphrase-encrypted backup** offline (`export_backup`) and is required to delete it when the attempt ends ([BA-08](../docs/adr/Base_Architecture.md#ba-08-native-key-holder-agent)). Losing both reduces the number of available key holders ([security model T8](../docs/security-model.md#4-threats-and-mitigations)). A stolen backup is protected only by its passphrase ([T20](../docs/security-model.md#4-threats-and-mitigations)).
 
 ### 2.2 Partial decryption
 

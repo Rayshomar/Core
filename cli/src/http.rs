@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 pub(crate) struct Api {
-    base: String,
-    agent: ureq::Agent,
+    pub(crate) base: String,
+    pub(crate) agent: ureq::Agent,
 }
 
 impl Api {
@@ -81,7 +81,29 @@ impl HttpBoard {
         })
     }
 
-    fn get(&self, path: &str, limit: u64) -> Result<Vec<u8>> {
+    #[cfg(feature = "insecure-dev")]
+    pub(crate) fn contribute(&self, body: &impl Serialize) -> Result<B256> {
+        let response = self
+            .api
+            .agent
+            .post(format!(
+                "{}/v1/attempts/{}/authority",
+                self.api.base, self.attempt
+            ))
+            .header("Authorization", format!("Bearer {}", self.token.as_str()))
+            .header("Content-Type", "application/json")
+            .send(&serde_json::to_vec(body)?[..])?;
+        ensure!(response.status() == 201, "authority submission failed");
+        Ok(serde_json::from_slice(
+            &response
+                .into_body()
+                .with_config()
+                .limit(256)
+                .read_to_vec()?,
+        )?)
+    }
+
+    pub(crate) fn get(&self, path: &str, limit: u64) -> Result<Vec<u8>> {
         let response = self
             .api
             .agent

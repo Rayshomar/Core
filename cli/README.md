@@ -31,6 +31,23 @@ rayshomar-cli register --key voter.key --upload-context context.json
 
 Send only the resulting JSON to the Interface. The PoP applies to that attempt. Use a new context after a restart.
 
+## Run a development key holder
+
+Build the native agent with `cargo build -p rayshomar-cli --features insecure-dev`. Use the binary in `target/debug`. This backend exposes the election key to the dealer and to anyone who obtains a threshold of published partials. Use only test data.
+
+Register an authority key as above. Set `RAYSHOMAR_BOARD_TOKEN` on a trusted test workstation (it also grants management access). Choose the Core-API origin, independently confirm the attempt UUID and operator address, and use your own Kubo RPC endpoint. Keep one private state file per authority and attempt.
+
+```sh
+target/debug/rayshomar-cli --api "$API" dkg join --attempt "$ATTEMPT" --operator "$OPERATOR" --key authority.key --state attempt.agent --kubo http://127.0.0.1:5001
+target/debug/rayshomar-cli --api "$API" decrypt --attempt "$ATTEMPT" --operator "$OPERATOR" --key authority.key --state attempt.agent --kubo http://127.0.0.1:5001
+```
+
+Run `dkg join` during Starting. Compare every fingerprint out of band, including Core's last entry. Check the decoded parameters, Unix times, deadlines and verifier policy before typing `APPROVE`. The CLI unlocks the signing key and encrypts the state with the same passphrase. If interrupted, rerun with the same file. Wait for `keys_checked`.
+
+Run `decrypt` during Finishing with an accurate local clock. It waits for the approved quorum and Core's partial and reports `partial_posted` after verifying inclusion. Delete the private state after the attempt ends.
+
+The built-in development trust list verifies a detached Ed25519 signature on the exact no-chain development manifest. Until #49 provides artifacts, only the current empty WASM list, empty protocol version, TFHE-rs 1.8.1 and `insecure-dev/v1` match. Default builds exclude the agent and its development signer.
+
 ## Vote on a development board
 
 Use a **test election** on a development Core-API with ballot intake enabled. The default API is `http://127.0.0.1:4591`. Use HTTPS for remote connections. Set `RAYSHOMAR_BOARD_TOKEN` through your development environment for the existing Main API read routes. This bearer also grants management access. Keep it on a trusted test workstation and never distribute it to voters. Registration uses a separate one-time token.

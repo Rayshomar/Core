@@ -26,6 +26,24 @@ fn run(dir: &Path, args: &[&str]) -> Output {
     result
 }
 
+/// [SM-13] The development commands require an explicit build feature.
+#[test]
+fn authority_entry_points_follow_the_build_feature() {
+    for args in [["dkg", "join", "--help"].as_slice(), &["decrypt", "--help"]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_rayshomar-cli"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), cfg!(feature = "insecure-dev"));
+        if output.status.success() {
+            let help = String::from_utf8(output.stdout).unwrap();
+            for flag in ["--key", "--state", "--attempt", "--operator", "--kubo"] {
+                assert!(help.contains(flag), "missing {flag}");
+            }
+        }
+    }
+}
+
 /// [DF-09] [EL-02] [EL-03] Only voter keys can produce an Interface registration.
 #[test]
 fn encrypted_files_are_create_only_and_roles_are_bound() {

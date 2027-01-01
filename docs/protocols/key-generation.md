@@ -43,7 +43,7 @@ Security requirements on any backend:
 
 ## 3. Module interface
 
-> **Status:** 🚧 [The crate](../../wasm/dkg/src/lib.rs) implements initialization, round advancement, backend-owned restart state, a shared finalization result and blame for conflicting signed messages, with [finalization](../../wasm/dkg/src/insecure_dev.rs) for `insecure-dev/v1`. Core-API runs its own party, advances authenticated rounds and finalizes published outputs on the no-chain board. The key-holder agent is #44.
+> **Status:** 🚧 [The crate](../../wasm/dkg/src/lib.rs) implements initialization, round advancement, backend-owned restart state, a shared finalization result and blame for conflicting signed messages, with [finalization](../../wasm/dkg/src/insecure_dev.rs) for `insecure-dev/v1`. Core-API runs its own party, advances authenticated rounds and finalizes published outputs on the no-chain board. The [native agent](../../cli/src/agent.rs) runs the authority side and resumes from encrypted state.
 
 Authorities run the [DKG crate](../../wasm/Design.md#5-module-dkg) natively in their [**key-holder agent**](../../cli/Design.md#2-key-holder-agent) (`rayshomar-cli`), never in a page served by the Interface ([BA-08](../adr/Base_Architecture.md#ba-08-native-key-holder-agent)). The agent and Core-API's key service expose the same round-based interface:
 
@@ -60,7 +60,7 @@ Each backend supplies its round count, destination and size limit for each messa
 
 ## 4. Message transport
 
-> **Status:** 🚧 [KG-08], [KG-09] and [KG-19] have crate coverage for signed approvals, session and route checks, and encrypted dealer shares. Core checks the signed no-chain history, the committed size and hash of inline or fetched payloads, and ceremony signatures in every expected slot ([KG-10], [DF-05], [DF-06]). The key-holder agent (#44) and EVM transport (#52) are pending, including the authority’s review in [KG-08].
+> **Status:** 🚧 [KG-08], [KG-09] and [KG-19] have crate coverage for signed approvals, session and route checks, and encrypted dealer shares. Core checks the signed no-chain history, the committed size and hash of inline or fetched payloads, and ceremony signatures in every expected slot ([KG-10], [DF-05], [DF-06]). The [native agent](../../cli/src/agent.rs) reviews and signs the configuration, authenticates the no-chain rounds and checks the published keys. EVM transport is pending (#52).
 
 ```mermaid
 sequenceDiagram
@@ -121,7 +121,7 @@ sequenceDiagram
 |---|---|---|
 | `zama-threshold` | Zama's open-sourced threshold key generation and decryption for TFHE (part of its Threshold KMS), including CRS generation. Runs as server nodes; for fewer than about 18 parties it tolerates fewer than *n*/3 corrupt parties | Candidate for production; license for commercial use to be verified |
 | Own implementation | Built from the literature (e.g. IACR ePrint 2025/699) | Candidate for production |
-| `insecure-dev/v1` | Core-API deals an ordinary key and Shamir-splits the key that unlocks it (below). For local development and tests **only**. | 🚧 Native [key generation](../../wasm/dkg/src/insecure_dev.rs), [tally decryption](threshold-decryption.md#11-development-proof) and the [release gate](../../scripts/release-features.sh) are implemented ([KG-14]). Core-API runs the native coordinator on explicit development opt-in. The tally and CLI integrations are tracked in #42, #44 and #45. |
+| `insecure-dev/v1` | Core-API deals an ordinary key and Shamir-splits the key that unlocks it (below). For local development and tests **only**. | 🚧 Native [key generation](../../wasm/dkg/src/insecure_dev.rs), [tally decryption](threshold-decryption.md#11-development-proof) and the [release gate](../../scripts/release-features.sh) are implemented ([KG-14]). Core-API runs the native coordinator on explicit development opt-in. Core and the native agent use this backend for no-chain tallies. Verifier commands are pending (#45). |
 
 **How `insecure-dev` works** ([ADR-0066](../adr/0066-cryptographic-building-blocks.md)). Core-API is the dealer. It generates an ordinary TFHE key and CRS, encrypts the client key under a random key *K* and publishes the encrypted client key with the public outputs. It Shamir-splits *K* (*t* of *n*) and sends each party its share, HPKE-encrypted ([KG-19]). A party's "partial" is its share of *K* with its signature; `combine` rebuilds *K* from *t* partials and decrypts. Recovering *K* from the shares requires *t* partials. Combining exposes the whole key, which the dealer knows from the start. The backend therefore deliberately breaks P3 and KG-01–KG-05, and it is acceptable only because it is never released. With it, and only with it, *q* = 1 is allowed ([TD-02]).
 

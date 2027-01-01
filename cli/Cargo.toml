@@ -9,7 +9,13 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+insecure-dev = ["dep:dkg", "dkg/insecure-dev", "dep:decryption", "decryption/insecure-dev", "dep:ring"]
+
 [dependencies]
+dkg = { path = "../wasm/dkg", optional = true }
+decryption = { path = "../wasm/decryption", optional = true }
+ring = { version = "0.17.14", optional = true }
 alloy-primitives = "1.7.3"
 alloy-sol-types = "1.7.3"
 anyhow = "1"

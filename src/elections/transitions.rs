@@ -442,10 +442,13 @@ impl Lifecycle {
 
     /// The one-verifier exception requires the selected development backend ([TD-02], [SM-19]).
     pub fn allows_single_attestation(&self) -> bool {
+        self.uses_development_backend()
+    }
+
+    pub(crate) fn uses_development_backend(&self) -> bool {
         INSECURE_DEV && self.dkg.backend_id() == Some(dkg::INSECURE_DEV_BACKEND_ID)
     }
 
-    #[cfg(feature = "insecure-dev")]
     pub(crate) fn ballot_board(&self, attempt: AttemptId) -> Arc<dyn BulletinBoard> {
         (self.boards)(attempt)
     }

@@ -3,6 +3,7 @@
 //! Every handler carries a `#[utoipa::path]` annotation and is listed in [`ApiDoc`], so its
 //! reference documentation appears in Swagger UI at `/docs` (reference lives in code, BA-01).
 
+mod agent;
 mod ballots;
 mod board;
 mod elections;
@@ -93,6 +94,8 @@ impl Modify for BearerScheme {
         ops::health,
         ops::ready,
         board::log,
+        agent::params,
+        agent::submit,
         ballots::inputs,
         ballots::submit,
         ballots::status,
@@ -122,6 +125,7 @@ impl Modify for BearerScheme {
         (name = "Life cycle", description = "Start, stop and cancel the current attempt"),
         (name = "Voting support", description = "Ballot submission and status by leaf"),
         (name = "Participants", description = "Voters and authorities by external ID, while the current attempt is in Ready"),
+        (name = "Key holders", description = "Signed no-chain authority contributions"),
         (name = "Election data", description = "Cached on-chain data and, in no-chain mode, the board log")
     ),
     info(
@@ -177,6 +181,14 @@ pub fn router(state: AppState) -> Router {
                 post(lifecycle::eligibility_proof),
             )
             .route("/v1/attempts/{attempt_id}/board", get(board::log))
+            .route(
+                "/v1/attempts/{attempt_id}/ballot-params",
+                get(agent::params),
+            )
+            .route(
+                "/v1/attempts/{attempt_id}/authority",
+                post(agent::submit).layer(DefaultBodyLimit::max(16 * 1024)),
+            )
             .route(
                 "/v1/attempts/{attempt_id}/ballot-inputs",
                 get(ballots::inputs),

@@ -42,6 +42,14 @@ impl Record {
 /// [DF-13] [DF-14] [DF-15] Pin the board and operator independently of the HTTP response.
 /// Keep at most one page of payloads and the matching ballot's receipt.
 pub(crate) fn read(board: &impl BoardClient, target: Option<(B256, B256)>) -> Result<Snapshot> {
+    read_with(board, target, |_, _| Ok(()))
+}
+
+pub(crate) fn read_with(
+    board: &impl BoardClient,
+    target: Option<(B256, B256)>,
+    mut observe: impl FnMut(&Snapshot, &BoardEntry) -> Result<()>,
+) -> Result<Snapshot> {
     let id = board.attempt().board_id();
     let operator = board.operator();
     let mut verifier = BoardLogVerifier::new(operator, Some(id));
@@ -77,6 +85,7 @@ pub(crate) fn read(board: &impl BoardClient, target: Option<(B256, B256)>) -> Re
                 });
             }
             let current = snapshot.as_mut().context("missing board configuration")?;
+            observe(current, &entry)?;
             current.observe(&entry, target)?;
             if entry.seq == end.seq {
                 ensure!(entry.entry_hash == end.entry_hash, "board head mismatch");
