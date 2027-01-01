@@ -10,7 +10,7 @@ publish = false
 workspace = true
 
 [features]
-insecure-dev = ["dep:dkg", "dkg/insecure-dev", "dep:decryption", "decryption/insecure-dev", "dep:ring"]
+insecure-dev = ["dep:dkg", "dkg/insecure-dev", "dep:decryption", "decryption/insecure-dev", "dep:ring", "protocol/server"]
 
 [dependencies]
 dkg = { path = "../wasm/dkg", optional = true }

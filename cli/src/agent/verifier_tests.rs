@@ -6,7 +6,6 @@ use protocol::encoding::{VerifierPolicy, WasmDigest};
 /// [SM-17] [SM-18] A false rejection matters as much as a false acceptance.
 /// With re-voting, only a later verified ballot of the same leaf can witness a skip.
 #[test]
-#[ignore = "pending #45"]
 fn independent_verdicts_and_latest_valid_indices() {
     let a = B256::repeat_byte(1);
     let b = B256::repeat_byte(2);
@@ -37,7 +36,6 @@ fn independent_verdicts_and_latest_valid_indices() {
 
 /// [SM-18] [DF-25] Reproducing just one commitment is insufficient.
 #[test]
-#[ignore = "pending #45"]
 fn both_commitments_must_match() {
     let mut tally = CipherTally {
         countedIndices: vec![0, 2],
@@ -52,7 +50,6 @@ fn both_commitments_must_match() {
 /// [KG-16] [KG-17] [SM-10] [BT-11] [BT-12] Signed development pins, width
 /// and the dealer transcript must all agree with independently reconstructed inputs.
 #[test]
-#[ignore = "pending #45"]
 fn audit_bindings() {
     let mut c = ElectionConfig {
         backendId: InsecureDev::ID.into(),
@@ -105,7 +102,6 @@ fn audit_bindings() {
 
 /// [TD-15] [DF-27] Result votes are distinct, timely and specific to one result.
 #[test]
-#[ignore = "pending #45"]
 fn result_quorum_binds_exact_bytes() {
     use protocol::board::{AttestationSubject, ElectionResult};
     let mut c = ElectionConfig {

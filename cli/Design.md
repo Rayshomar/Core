@@ -1,6 +1,6 @@
 # rayshomar-cli — Design
 
-> **Status:** 🚧 [Registration, voting and the no-chain agent](README.md) · **Scope:** native command-line client and key-holder agent · **Last updated:** 2026-12-31
+> **Status:** 🚧 [Registration, voting, the no-chain agent and verification](README.md) · **Scope:** native command-line client and key-holder agent · **Last updated:** 2027-01-01
 >
 > Start with the [project overview](../docs/overview.md) and the [native CLI decision](../docs/adr/Base_Architecture.md#ba-25-native-cli-and-repository-layout).
 
@@ -8,7 +8,7 @@
 
 ## 1. Commands
 
-🚧 [The native commands](src/main.rs) cover `keygen`, `register`, `vote`, `check-ballot` and `inspect`. Development builds also include `dkg join` and `decrypt`. See the [usage guide](README.md). The [board client](src/board.rs) pins the operator, verifies each page through the first advertised head and reads verdicts from signed entries. The client checks [public inputs](../src/http/ballots.rs) against the signed configuration and key publication. The remaining commands and EVM paths below are proposed.
+🚧 [The native commands](src/main.rs) cover `keygen`, `register`, `vote`, `check-ballot` and `inspect`. Development builds also include `dkg join`, `decrypt`, `verify-tally`, `attest-tally`, `attest-result` and `verify`. The [verifier](src/agent/verifier.rs) uses the signed no-chain log and the agent's public configuration checks. It verifies the complete ceremony and reconstructs the public keys from the signed dealer broadcast. The [integration test](../tests/dkg_suite/verifier.rs) exercises both verifier signatures and a final audit through Core-API. See the [usage guide](README.md). The [board client](src/board.rs) pins the operator, verifies each page through the first advertised head and reads verdicts from signed entries. The client checks [public inputs](../src/http/ballots.rs) against the signed configuration and key publication. The remaining commands and EVM paths below are proposed.
 
 | Proposed command | What it does |
 |---|---|

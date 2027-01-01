@@ -48,6 +48,29 @@ Run `decrypt` during Finishing with an accurate local clock. It waits for the ap
 
 The built-in development trust list verifies a detached Ed25519 signature on the exact no-chain development manifest. Until #49 provides artifacts, only the current empty WASM list, empty protocol version, TFHE-rs 1.8.1 and `insecure-dev/v1` match. Default builds exclude the agent and its development signer.
 
+## Verify and attest a development election
+
+Use the same development build, independently confirmed attempt and operator, trusted Kubo origin and board token as above. An auditor needs read access to the test board and its public artifacts. Keep the management bearer on a trusted machine. No authority snapshot is needed.
+
+For an attesting account, generate a separate key with `target/debug/rayshomar-cli keygen --kind secp256k1 --key verifier.key`. Put the printed 20-byte credential in the verifier set before Starting. Keep the key private and the local clock synchronized. The verifier set determines account membership.
+
+```sh
+audit() {
+  command_name=$1
+  shift
+  target/debug/rayshomar-cli --api "$API" "$command_name" --attempt "$ATTEMPT" --operator "$OPERATOR" --kubo "$KUBO" "$@"
+}
+
+audit verify-tally
+audit attest-tally --key verifier.key
+audit attest-result --key verifier.key
+audit verify
+```
+
+Run `verify-tally` after publication. Each command checks the development manifest, replays the signed DKG transcript, verifies ballots, rebuilds the counted list and reproduces the canonical tally. Prefer a [listed platform](../docs/protocols/ballot-types.md#16-tally-platforms). A failing reference self-test stops verification on any machine. Diagnostics go to stderr.
+
+Run `attest-tally` within the attestation window. Run `attest-result` once there are enough valid partials. Both commands sign only the hash they computed and check inclusion in the signed log. If the board advances during computation, check the new state and retry. Run `verify` after Finished to check both quorums and the exact decoded result. Its JSON includes the checked head, counts, hashes and an `insecure_dev` warning. This backend offers no ballot secrecy. These commands do not pin fetched objects.
+
 ## Vote on a development board
 
 Use a **test election** on a development Core-API with ballot intake enabled. The default API is `http://127.0.0.1:4591`. Use HTTPS for remote connections. Set `RAYSHOMAR_BOARD_TOKEN` through your development environment for the existing Main API read routes. This bearer also grants management access. Keep it on a trusted test workstation and never distribute it to voters. Registration uses a separate one-time token.

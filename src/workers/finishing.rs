@@ -8,7 +8,9 @@ use protocol::ballot::{Params, tally::CountedBallot};
 use protocol::board::{Ballot, CipherTally, inline_strategy};
 use protocol::encoding::BlobRef;
 use protocol::fhe::ElectionKeys;
-use protocol::finishing::{check_tally_reference, compute_tally, zero_tally};
+use protocol::finishing::{
+    check_tally_reference, compute_tally, cpu_field, listed_cpu, zero_tally,
+};
 use protocol::ids::AttemptId;
 use sqlx::PgPool;
 use tokio::sync::OnceCell;
@@ -258,34 +260,4 @@ fn on_tally_pool<T: Send>(f: impl FnOnce() -> Result<T, ApiError> + Send) -> Res
         .build()
         .map_err(ApiError::internal)?
         .install(f)
-}
-
-fn cpu_field<'a>(info: &'a str, field: &'a str) -> impl Iterator<Item = &'a str> {
-    info.lines().filter_map(move |line| {
-        let (name, value) = line.split_once(':')?;
-        (name.trim() == field).then(|| value.trim())
-    })
-}
-
-fn listed_cpu(info: &str) -> bool {
-    if !cfg!(all(
-        target_arch = "x86_64",
-        target_os = "linux",
-        target_env = "gnu"
-    )) {
-        return false;
-    }
-    let required = [
-        "pni", "ssse3", "sse4_1", "sse4_2", "popcnt", "cx16", "lahf_lm", "aes",
-    ];
-    let mut cpus = cpu_field(info, "flags").peekable();
-    cpus.peek().is_some()
-        && cpus.all(|flags| {
-            required
-                .iter()
-                .all(|feature| flags.split_whitespace().any(|flag| flag == *feature))
-                && !flags
-                    .split_whitespace()
-                    .any(|flag| flag.starts_with("avx") || matches!(flag, "fma" | "fma4"))
-        })
 }

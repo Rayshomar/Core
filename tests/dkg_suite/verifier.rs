@@ -22,7 +22,6 @@ fn key(kind: u8, role: u8, bytes: &[u8]) -> signing::SigningKey {
 /// [BT-15] [BT-16] [TD-15] [DF-13] [DF-25] [DF-26] [DF-27]
 /// Use the CLI's ordinary inputs. The auditor has no authority snapshot or DB connection.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #45"]
 async fn verify_attest_and_audit_through_http(db: PgPool) {
     let c = Ceremony::new(&db).await;
     let attempt = c.attempt;

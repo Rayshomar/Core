@@ -148,7 +148,7 @@ In **no-chain mode**, which is for development and tests only, the EVM box is re
 | Smart contracts | [`contracts/`](../contracts/) | On-chain bulletin board, accounts, paymaster and deployer | [contracts/Design.md](../contracts/Design.md) | 🚧 (BBSC through Finishing, SAC with raw signatures) |
 | Core-API | [`src/`](../src/) | Orchestrates elections, talks to chains, verifies and tallies | [src/Design.md](../src/Design.md) | 🚧 (configuration, errors, auth and the `dev` secret backend built) |
 | Core DB | [`db/`](../db/) | Election state, staging, internal job state | [db/Design.md](../db/Design.md) | 📐 |
-| CLI | [`cli/`](../cli/) ([BA-25](adr/Base_Architecture.md#ba-25-native-cli-and-repository-layout)) | Native tool for direct participation, the authorities' key-holder agent ([BA-08](adr/Base_Architecture.md#ba-08-native-key-holder-agent)), testing, verification and attestation | [cli/Design.md](../cli/Design.md) | 🚧 (registration, voting and the no-chain key-holder agent) |
+| CLI | [`cli/`](../cli/) ([BA-25](adr/Base_Architecture.md#ba-25-native-cli-and-repository-layout)) | Native tool for direct participation, the authorities' key-holder agent ([BA-08](adr/Base_Architecture.md#ba-08-native-key-holder-agent)), testing, verification and attestation | [cli/Design.md](../cli/Design.md) | 🚧 (registration, voting, no-chain key holding, verification and attestation) |
 | Protocol specs | [`docs/protocols/`](protocols/) | Cross-cutting protocol definitions shared by all parts | see [doc map](#13-documentation-map-and-conventions) | 🚧 (data formats §3–6 in `protocol/`) |
 
 ### 5.1 WASM modules

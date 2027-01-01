@@ -350,3 +350,37 @@ fn check_commitment(bytes: &[u8], reference: &BlobRef, limit: usize) -> Result<(
     }
     Ok(())
 }
+
+/// A named field of Linux /proc/cpuinfo for tally diagnostics [BT-17].
+#[cfg(feature = "server")]
+pub fn cpu_field<'a>(info: &'a str, field: &'a str) -> impl Iterator<Item = &'a str> {
+    info.lines().filter_map(move |line| {
+        let (name, value) = line.split_once(':')?;
+        (name.trim() == field).then(|| value.trim())
+    })
+}
+
+/// Whether every CPU matches the listed x86-64-v2-AES Linux profile [BT-17].
+#[cfg(feature = "server")]
+pub fn listed_cpu(info: &str) -> bool {
+    if !cfg!(all(
+        target_arch = "x86_64",
+        target_os = "linux",
+        target_env = "gnu"
+    )) {
+        return false;
+    }
+    let required = [
+        "pni", "ssse3", "sse4_1", "sse4_2", "popcnt", "cx16", "lahf_lm", "aes",
+    ];
+    let mut cpus = cpu_field(info, "flags").peekable();
+    cpus.peek().is_some()
+        && cpus.all(|flags| {
+            required
+                .iter()
+                .all(|feature| flags.split_whitespace().any(|flag| flag == *feature))
+                && !flags
+                    .split_whitespace()
+                    .any(|flag| flag.starts_with("avx") || matches!(flag, "fma" | "fma4"))
+        })
+}

@@ -91,7 +91,6 @@ fn encrypted_files_are_create_only_and_roles_are_bound() {
 
 /// [KG-15] [SM-17] [SM-18] Only the two attesting commands need a private key.
 #[test]
-#[ignore = "pending #45"]
 fn verifier_entry_points() {
     for command in ["verify-tally", "attest-tally", "attest-result", "verify"] {
         let out = Command::new(env!("CARGO_BIN_EXE_rayshomar-cli"))

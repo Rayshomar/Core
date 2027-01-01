@@ -116,8 +116,47 @@ impl Authority {
     }
 }
 
+#[cfg(feature = "insecure-dev")]
+#[derive(Args)]
+struct Audit {
+    #[command(flatten)]
+    board: Board,
+    /// Trusted Kubo RPC origin for committed artifacts.
+    #[arg(long)]
+    kubo: String,
+}
+
+#[cfg(feature = "insecure-dev")]
+#[derive(Args)]
+struct Attest {
+    #[command(flatten)]
+    audit: Audit,
+    /// Encrypted secp256k1 account key of an approved verifier.
+    #[arg(long)]
+    key: PathBuf,
+}
+
+#[cfg(feature = "insecure-dev")]
+impl Audit {
+    fn run(self, api: &str, action: client::verifier::Action<'_>) -> Result<Value> {
+        client::verifier::verify(&self.board.connect(api)?, &self.kubo, action)
+    }
+}
+
 #[derive(Subcommand)]
 enum Command {
+    /// Rebuild the counted list and canonical tally from the signed board.
+    #[cfg(feature = "insecure-dev")]
+    VerifyTally(Audit),
+    /// Verify and sign the posted tally with an approved account.
+    #[cfg(feature = "insecure-dev")]
+    AttestTally(Attest),
+    /// Verify the tally and partials, then sign the decoded result.
+    #[cfg(feature = "insecure-dev")]
+    AttestResult(Attest),
+    /// Audit a finished no-chain attempt using public inputs.
+    #[cfg(feature = "insecure-dev")]
+    Verify(Audit),
     /// Development key generation on a signed no-chain board.
     #[cfg(feature = "insecure-dev")]
     #[command(subcommand)]
@@ -200,7 +239,19 @@ fn read_key(path: &Path) -> Result<SealedSecret> {
 }
 
 fn run(cli: Cli) -> Result<Value> {
+    #[cfg(feature = "insecure-dev")]
+    use client::verifier::Action;
     match cli.command {
+        #[cfg(feature = "insecure-dev")]
+        Command::VerifyTally(a) => a.run(&cli.api, Action::VerifyTally),
+        #[cfg(feature = "insecure-dev")]
+        Command::AttestTally(a) => a.audit.run(&cli.api, Action::AttestTally(&unlock(&a.key)?)),
+        #[cfg(feature = "insecure-dev")]
+        Command::AttestResult(a) => a
+            .audit
+            .run(&cli.api, Action::AttestResult(&unlock(&a.key)?)),
+        #[cfg(feature = "insecure-dev")]
+        Command::Verify(a) => a.run(&cli.api, Action::Verify),
         #[cfg(feature = "insecure-dev")]
         Command::Dkg(Dkg::Join(options)) => options.run(&cli.api, true),
         #[cfg(feature = "insecure-dev")]
