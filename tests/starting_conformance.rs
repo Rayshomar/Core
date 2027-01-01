@@ -7,6 +7,8 @@
 //! `DATABASE_URL` (a role that may `CREATE DATABASE`).
 
 mod common;
+#[path = "starting_conformance/wasm.rs"]
+mod wasm;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
