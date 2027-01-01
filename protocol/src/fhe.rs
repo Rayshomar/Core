@@ -992,7 +992,8 @@ mod tests {
     /// claims an older PKEv2 hash configuration, is refused; BA-09 point 1 fixes `Verify`.
     #[test]
     fn read_ballot_refuses_other_proof_settings() {
-        use tfhe::zk::ZkComputeLoad;
+        use ZkPkeV2SupportedHashConfig::{V0_4_0, V0_7_0, V0_8_0};
+
         let shape = BallotShape(vec![Bool, Uint(8)]);
         let ek = new_ek(PARAMS.config());
         let crs = test_keys::crs(PARAMS, crs_max_bits(PARAMS, &shape).expect("shape"));
@@ -1007,17 +1008,26 @@ mod tests {
             Some(Error::NotConformant)
         );
 
-        // The hash configuration is a `u32` variant index, 2 for the current `V0_8_0`; every
-        // `u32` 2 lowered to 0 (`V0_4_0`) or 1 (`V0_7_0`) is refused.
-        let ct = ballot(&ek, &crs, shape.0.clone());
-        for i in offsets_of(&ct, 2, 4) {
-            for value in [0, 1] {
-                let hostile = patched(&ct, i, value, 4);
-                assert!(
-                    read_ballot(PARAMS, &crs, &shape, &hostile).is_err(),
-                    "u32 at {i} set to {value} accepted"
-                );
-            }
+        // Edit the private field by name on a locally generated fixture. Random ciphertext
+        // bytes can also contain the little-endian variant index of V0_8_0.
+        let list = test_keys::ballot(&ek, &crs, &shape, &[1, 7], b"m");
+        let fixture = serde_json::to_value(&list).expect("local fixture");
+        for config in [V0_8_0, V0_4_0, V0_7_0] {
+            let mut case = fixture.clone();
+            let field = case
+                .pointer_mut("/inner/ct_list/proved_lists/0/1/PkeV2/hash_config")
+                .expect("PKEv2 hash configuration");
+            assert_eq!(*field, serde_json::json!(V0_8_0));
+            *field = serde_json::json!(config);
+            let list: ProvenCompactCiphertextList =
+                serde_json::from_value(case).expect("local fixture");
+            let ct = safe_serialize(&list).expect("serialize");
+            let expected = (config != V0_8_0).then_some(Error::NotConformant);
+            assert_eq!(
+                read_ballot(PARAMS, &crs, &shape, &ct).err(),
+                expected,
+                "{config:?}"
+            );
         }
     }
 
