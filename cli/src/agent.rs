@@ -578,3 +578,6 @@ impl Agent<'_> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod verifier_tests;

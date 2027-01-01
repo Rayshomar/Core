@@ -923,3 +923,6 @@ async fn evk_load_enforces_size_hash_and_safe_decoding(db: PgPool) {
         }
     }
 }
+
+#[cfg(feature = "insecure-dev")]
+mod verifier;
