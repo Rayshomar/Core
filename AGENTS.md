@@ -107,7 +107,7 @@ The repo builds against crates.io by default. A private mirror can be configured
 
 ## Testing
 
-CI runs the suites on every MR (`.gitlab-ci.yml`, commands in `CONTRIBUTING.md`), except the hour-long `ballot_tally` (`fhe-test-long`): started by hand in an MR, on its own on `main` after a merge that touches its code. Every test that verifies a requirement cites its ID; security-critical requirements get conformance tests first (BA-01 point 4). Planned (see `wasm/Design.md` §10): native unit tests on module rlibs, `wasm-bindgen-test`, cross-implementation vectors (Merkle/hash/ABI between Rust and Solidity), and end-to-end runs with `rayshomar-cli` + Anvil.
+CI checks requirement IDs on every MR and selects affected suites by path (`.gitlab-ci.yml`, commands in `CONTRIBUTING.md`). Keep the path lists and `scripts/tests/ci_rules.rb` in sync with new inputs. The hour-long `ballot_tally` (`fhe-test-long`) runs by hand in an MR and automatically on `main` after a merge that touches its inputs. Every test that verifies a requirement cites its ID; security-critical requirements get conformance tests first (BA-01 point 4). Planned (see `wasm/Design.md` §10): native unit tests on module rlibs, `wasm-bindgen-test`, cross-implementation vectors (Merkle/hash/ABI between Rust and Solidity), and end-to-end runs with `rayshomar-cli` + Anvil.
 
 ## Graphify
 
