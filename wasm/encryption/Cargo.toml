@@ -12,6 +12,9 @@ crate-type = ["cdylib", "rlib"]
 [lints]
 workspace = true
 
+[features]
+browser-tests = ["protocol/server", "protocol/test-keys"]
+
 [dependencies]
 alloy-primitives = "1.7.3"
 protocol = { path = "../../protocol", default-features = false, features = ["client"] }
@@ -22,8 +25,20 @@ tfhe = { version = "=1.8.1", default-features = false }
 getrandom = { version = "0.4.1", features = ["wasm_js"] }
 zeroize = "1.8.2"
 
-[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dev-dependencies]
+js-sys = "0.3.106"
+serde = { version = "1", features = ["derive"] }
+serde-wasm-bindgen = "0.6.5"
 wasm-bindgen = "0.2.129"
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dev-dependencies]
+wasm-bindgen-test = "0.3.79"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+serde_json = "1"
+
+[[test]]
+name = "browser_proof"
+required-features = ["browser-tests"]
 
 [[example]]
 name = "wasm_ballot"
