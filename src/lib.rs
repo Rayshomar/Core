@@ -17,6 +17,7 @@ pub mod registration;
 pub mod registry;
 pub mod secrets;
 pub mod storage;
+pub mod wasm;
 pub mod workers;
 
 use std::sync::Arc;
@@ -60,6 +61,14 @@ pub async fn run(
         tracing::info!("RUN_MIGRATIONS is not true: skipping migrations");
     }
 
+    let wasm = if let Some((dir, trust)) = &config.wasm {
+        let registry = wasm::Registry::load(dir, trust)?;
+        registry.register(&db).await?;
+        Some(Arc::new(registry))
+    } else {
+        None
+    };
+
     // The boards are signed with the operator key: without it no board was written and the
     // scheduler cannot run a transition. This also initializes the boards of attempts left in
     // `starting` before their `initialize`.
@@ -97,7 +106,8 @@ pub async fn run(
             core_instance_id,
             clock.clone(),
             dkg,
-        );
+        )
+        .with_wasm(wasm.clone());
         http_lifecycle = Some(lifecycle.clone());
         let reconciled = lifecycle.reconcile_at_startup().await?;
         tracing::info!(reconciled, "attempts reconciled with their boards");
@@ -134,6 +144,9 @@ pub async fn run(
     let listener = TcpListener::bind(config.bind_addr).await?;
     tracing::info!(addr = %listener.local_addr()?, "listening");
     let mut state = AppState::new(db.clone(), Arc::new(config), main_api).with_secrets(secrets);
+    if let Some(registry) = wasm {
+        state = state.with_wasm(registry);
+    }
     if let Some(lifecycle) = http_lifecycle {
         state = state.with_lifecycle(lifecycle);
     }

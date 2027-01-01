@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rayshomar · Test ballot</title>
+<style>
+body { margin: 6vh auto; max-width: 35rem; padding: 0 1rem; font: 1rem/1.55 system-ui; color:#132c31; background:#f4f7f5 }
+main { background:white; border:1px solid #cddbd7; border-radius:1rem; padding:1.5rem }
+h1 { margin:0; font-size:1.65rem }
+label { display:block; font-weight:600; margin-top:1rem }
+input, button, textarea { box-sizing:border-box; padding:.7rem; font:inherit; border:1px solid #809d96; border-radius:.45rem; width:100% }
+button { margin-top:1.25rem; background:#006456; color:white; cursor:pointer; font-weight:600 }
+button:disabled { opacity:.6 }
+textarea { font: .9rem/1.5 monospace }
+small { color:#42625e; letter-spacing:.09em }
+</style>
+<main>
+<small>RAYSHOMAR / NO-CHAIN TEST</small>
+<h1>Test ballot</h1>
+<p>Use a test voter token and a new passphrase. Keep this tab open until you vote. Closing it clears your sealed key.</p>
+<form id="form">
+<label id="registration">One-time voter token<input id="token" type="password" autocomplete="off"></label>
+<label id="ballot" hidden>Candidate number (starting at 1)<input id="choice" type="number" min="1" max="65535"></label>
+<label>Passphrase<input id="pass" type="password" required autocomplete="off"></label>
+<button id="submit">Register voter</button>
+</form>
+<p role="status" id="status"></p>
+<label id="result" hidden><span id="caption"></span><textarea readonly id="receipt" rows="12"></textarea></label>
+</main>
+<style>[hidden]{display:none}</style>
+<script type="module" src="/page.mjs"></script>
+</html>

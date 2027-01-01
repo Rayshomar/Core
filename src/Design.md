@@ -252,7 +252,8 @@ Variables marked ✅ are built ([README](README.md#configuration)); the rest is 
 | `KEK_REF` ✅ | Where the key-encryption key for Core's share lives (`env:` / `file:`, §8) |
 | `DKG_BACKEND`, `DKG_IPFS_RPC` ✅ | Opt in to native development DKG and configure its Kubo HTTP(S) RPC origin |
 | `DA_ENDPOINTS` | General off-chain storage endpoints |
-| `WASM_DIST_DIR` | Directory of built module artifacts |
+| `WASM_DIST_DIR` | Optional [signed distribution](../wasm/README.md#interface-integration-and-no-chain-demo), configured with `WASM_TRUST` |
+| `WASM_TRUST` | Release threshold and public keys as JSON or `development` in debug builds |
 | `RUST_LOG` ✅ | `tracing` filter; default `info` |
 | `LOG_FORMAT` ✅ | `json` (default) or `pretty` |
 | `SCHEDULER_TICK_SECS` ✅ | Seconds between two scheduler ticks, 1 to 3600; default 5 (**Proposed**) |

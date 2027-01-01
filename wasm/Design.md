@@ -186,7 +186,7 @@ Recomputing the homomorphic tally is done by the **verifiers** the authorities a
 
 ## 8. Building and serving
 
-> **Status:** 🚧 CI packages the four crates for web and Node.js with SHA-256 checksums ([build guide](README.md)). Signing and encryption export browser APIs. Serving and signed releases remain planned.
+> **Status:** 🚧 CI packages the four crates for web and Node.js. The [registry](../src/wasm.rs) verifies a signed distribution, serves authenticated downloads and pins digests on the no-chain board. See the [demo guide](README.md#interface-integration-and-no-chain-demo). Reproducible releases remain planned.
 
 **Crate layout** ([BA-25](../docs/adr/Base_Architecture.md#ba-25-native-cli-and-repository-layout)):
 ```

@@ -162,7 +162,7 @@ One run of an election ([BA-15](../docs/adr/Base_Architecture.md#ba-15-election-
 | `leaf_list_ref` | jsonb (BlobRef) | yes | Published leaf list, `{strategy, hash, size, uri}` with `hash` `0x` lowercase hex (**Proposed**, #37) |
 | `leaf_list` | bytea | yes | The leaf-list bytes `leaf_list_ref` references, `abi.encode(LeafEntry[])` in `leaf_index` order ([data formats §4](../docs/protocols/data-formats.md#4-large-data-and-blob-references), **Proposed**, #37); set at Starting and kept after the identity mapping is erased, so it is never rebuilt from `participant` |
 | `tally_width` | smallint | yes | *W* computed at Starting ([ballot types §1.2](../docs/protocols/ballot-types.md#12-widening-and-overflow)) |
-| `wasm_pins` | jsonb | yes | Module → SHA-256 digests recorded on the BBSC |
+| `wasm_pins` | jsonb | yes | Frozen manifest version and `digests` mapping artifact paths to SHA-256 values for the board |
 | `protocol_version`, `tfhe_version`, `tfhe_params` | text | yes | Versions recorded on the BBSC |
 | `params_hash` | bytea(32) | yes | Hash of the canonical ballot parameters, recorded on the BBSC ([ballot types §1](../docs/protocols/ballot-types.md#1-the-ballot-type-framework)) |
 | `zk_compute_load` | text | yes | `verify` or `proof`, recorded on the BBSC ([BA-09](../docs/adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets)) |
@@ -424,6 +424,8 @@ Time-limited bundler API keys ([ballot submission §2.3](../docs/protocols/ballo
 **Life cycle:** InProgress; all revoked at the attempt's terminal state; deleted after expiry (grace period deferred to implementation).
 
 ### 4.15 `wasm_artifact` (Core-owned)
+
+> **Status:** ✅ The [registry](../src/wasm.rs) indexes verified files at startup. The signed distribution supplies the bytes and digests.
 
 | Column | Type | Null | Meaning |
 |---|---|---|---|

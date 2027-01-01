@@ -286,7 +286,7 @@ sqlx-check:
         - *migrations
         - *sqlx
         - build.rs
-        - 'src/{config,dkg,elections,registration,registry,storage}.rs'
+        - 'src/{config,dkg,elections,registration,registry,storage,wasm}.rs'
         - 'src/{bulletin,dkg,elections,http,registry,workers}/**/*.rs'
     - if: *branch_diff
       changes: { compare_to: *main, paths: *database }
@@ -342,6 +342,7 @@ wasm32:
         - wasm/*/tests/browser.rs
         - wasm/encryption/tests/**/*
         - wasm/encryption/pool.js
+        - wasm/demo/**/*
         - scripts/wasm-*.sh
         - scripts/wasm-pools.py
     - if: *branch_diff
@@ -351,6 +352,9 @@ wasm32:
     - cargo check --target wasm32-unknown-unknown -p protocol -p signing -p dkg -p encryption -p decryption
     - rustup component add rust-src
     - sh scripts/wasm-ci.sh
+    - if ! command -v node >/dev/null; then apt-get update && apt-get -o Dir::Cache::archives="$PWD/.cache/wasm-tools/archives" install -y --no-install-recommends nodejs; fi
+    - node wasm/demo/sign.mjs "dev-$CI_COMMIT_SHORT_SHA"
+    - node --test wasm/demo/release.test.mjs
     - cargo test --locked -p encryption --features browser-tests --test browser_proof -- --nocapture
     - cargo clean --workspace
     - cargo clean --workspace --target wasm32-unknown-unknown

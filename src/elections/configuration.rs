@@ -5,8 +5,8 @@
 //! **Proposed** (#37, the owner confirms in the issue MR):
 //! - `ballotParams` is the BlobRef of the parameter bytes ([BT-14]) under the election's storage
 //!   strategy; `revotePolicy` `1` single, `2` last_counts; `zkComputeLoad` `2` (`Verify`, BA-09).
-//! - Fields without a source yet stay empty: `protocolVersion`, `wasmDigests` (#49), and,
-//!   in no-chain mode, `dsc` and `sacs` (zero address, no SAC; #52). `registrationStats` stays
+//! - A configured signed distribution supplies `protocolVersion` and `wasmDigests` [SM-11].
+//! - No-chain attempts leave `dsc` and `sacs` empty (zero address, no SAC). `registrationStats` stays
 //!   empty until #59 (D-07).
 //! - With a configured DKG backend, Starting freezes its ID and TFHE pins before initialization.
 //! - The party list: the authorities in `leaf_index` order (their `party_index`), each its leaf,
@@ -40,6 +40,7 @@ struct Row {
     eligibility_root: Option<Vec<u8>>,
     leaf_list: Option<Vec<u8>>,
     tally_width: Option<i16>,
+    wasm_pins: Option<Value>,
     backend_id: Option<String>,
     tfhe_params: Option<String>,
     tfhe_version: Option<String>,
@@ -99,10 +100,11 @@ pub async fn read(
     attempt: Uuid,
     operator: Address,
     core_instance_id: B256,
+    registry: Option<&crate::wasm::Registry>,
 ) -> Result<Initialize, ApiError> {
     let r: Row = sqlx::query_as(
         "SELECT e.id AS election_id, a.attempt_no, a.eligibility_root, a.leaf_list,
-                a.tally_width, a.backend_id, a.tfhe_params, a.tfhe_version,
+                a.tally_width, a.wasm_pins, a.backend_id, a.tfhe_params, a.tfhe_version,
                 a.chain_permissioned, e.name, e.ballot_type, e.ballot_params,
                 EXTRACT(EPOCH FROM e.start_at)::bigint AS start_at,
                 EXTRACT(EPOCH FROM e.end_at)::bigint AS end_at,
@@ -151,7 +153,7 @@ pub async fn read(
         .iter()
         .map(|v| v.parse::<Address>().map_err(ApiError::internal))
         .collect::<Result<Vec<_>, _>>()?;
-    let config = ElectionConfig {
+    let mut config = ElectionConfig {
         electionRef: election_ref(
             core_instance_id,
             FixedBytes::from(r.election_id.into_bytes()),
@@ -192,6 +194,17 @@ pub async fn read(
         ..Default::default()
     };
 
+    match (registry, r.wasm_pins) {
+        (Some(release), Some(pins)) => release
+            .apply(&pins, &mut config)
+            .map_err(ApiError::internal)?,
+        (None, None) => {} // Native-only no-chain deployment.
+        _ => {
+            return Err(internal(
+                "the frozen WASM release is unavailable or changed",
+            ));
+        }
+    }
     let authority_count = authorities.len();
     let mut parties = authorities
         .into_iter()

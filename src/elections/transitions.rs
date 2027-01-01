@@ -365,6 +365,7 @@ pub type Boards = Arc<dyn Fn(AttemptId) -> Arc<dyn BulletinBoard> + Send + Sync>
 /// The transition engine.
 #[derive(Clone)]
 pub struct Lifecycle {
+    wasm: Option<Arc<crate::wasm::Registry>>,
     db: PgPool,
     boards: Boards,
     dkg: Arc<dyn DkgHook>,
@@ -395,6 +396,7 @@ impl Lifecycle {
         core_instance_id: B256,
     ) -> Self {
         Self {
+            wasm: None,
             db,
             boards,
             dkg,
@@ -438,6 +440,12 @@ impl Lifecycle {
             ))
         });
         Self::new(db, boards, dkg, operator, core_instance_id)
+    }
+
+    /// Use the startup-verified release at Starting and on recovery [SM-11].
+    pub fn with_wasm(mut self, registry: Option<Arc<crate::wasm::Registry>>) -> Self {
+        self.wasm = registry;
+        self
     }
 
     /// The one-verifier exception requires the selected development backend ([TD-02], [SM-19]).
@@ -515,6 +523,17 @@ impl Lifecycle {
             }
             start_guard(&mut tx, locked.election, locked.threshold).await?;
             freeze(&mut tx, id).await?;
+            if let Some(registry) = &self.wasm {
+                let pins = registry
+                    .pins(self.dkg.backend_id())
+                    .map_err(ApiError::internal)?;
+                sqlx::query("UPDATE election_attempt SET wasm_pins = $2 WHERE id = $1")
+                    .bind(id)
+                    .bind(pins)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(ApiError::internal)?;
+            }
             if let Some(backend) = self.dkg.backend_id() {
                 configuration::freeze_dkg(&mut tx, id, backend).await?;
             }
@@ -607,8 +626,14 @@ impl Lifecycle {
         if state != AttemptState::Starting || phase != Phase::Uninitialized {
             return Ok(phase);
         }
-        let (config, parties, t, eligibility) =
-            configuration::read(tx, attempt, self.operator, self.core_instance_id).await?;
+        let (config, parties, t, eligibility) = configuration::read(
+            tx,
+            attempt,
+            self.operator,
+            self.core_instance_id,
+            self.wasm.as_deref(),
+        )
+        .await?;
         board.initialize(config, parties, t, eligibility).await?;
         Ok(Phase::Locked)
     }

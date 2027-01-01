@@ -203,6 +203,13 @@ enum Command {
         #[arg(long, required_unless_present = "receipt", value_parser = B256::from_strict_hex)]
         payload_hash: Option<B256>,
     },
+    /// Export verified public voting inputs for a demo voter's P-256 public key.
+    BrowserInputs {
+        #[command(flatten)]
+        board: Board,
+        #[arg(long)]
+        credential: alloy_primitives::Bytes,
+    },
     /// Print the verified no-chain election state.
     Inspect {
         #[command(flatten)]
@@ -311,6 +318,9 @@ fn run(cli: Cli) -> Result<Value> {
             let leaf = leaf.context("missing leaf")?;
             let hash = payload_hash.context("missing payload hash")?;
             client::check_ballot(&board, leaf, hash)
+        }
+        Command::BrowserInputs { board, credential } => {
+            client::browser_inputs(&board.connect(&cli.api)?, &credential)
         }
         Command::Inspect { board } => client::inspect(&board.connect(&cli.api)?),
     }

@@ -11,6 +11,9 @@ Key-holder agents and verifier tools are covered by their own protocols ([key ge
 ---
 
 ## 1. Hosting and loading modules
+
+> **Status:** 🚧 The [no-chain demo](../../wasm/demo/) serves isolated pages, verifies the development manifest and uses board pins for voting. Its [receipt display](../../wasm/demo/page.mjs) supports [CO-22]. Production release loading remains planned.
+
 - **[CO-01]** A web client MUST serve either COOP/COEP headers (cross-origin isolation) or the TFHE-rs `coordinator.js` at its web root, so proof generation can use several threads ([BA-09](../adr/Base_Architecture.md#ba-09-proof-setting-and-performance-targets), [wasm/Design.md §6](../../wasm/Design.md#6-module-encryption)).
 - **[CO-02]** A web client MUST load the WASM modules with Subresource Integrity, using the digests pinned on the election's BBSC.
 - **[CO-03]** A client SHOULD refuse an election whose pinned digests are not in a signed release manifest it trusts ([BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest)).

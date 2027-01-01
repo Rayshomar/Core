@@ -209,10 +209,43 @@ fn membership(state: &board::Snapshot, bytes: &[u8], spk: &Credential) -> Result
     .context("invalid voter proof")
 }
 
-/// Encrypt locally and persist the commitment before sending [BS-02] [CO-21].
-/// The signed entry hash identifies the no-chain append [BS-20] [CO-22].
-pub fn vote(board: &HttpBoard, key: &SigningKey, choices: &[u16], save: &Path) -> Result<Value> {
-    ensure!(key.role() == Role::Voter, "expected a voter key");
+/// Export only public, board-verified data for the no-chain demo [CO-02] [CO-03].
+pub fn browser_inputs(board: &HttpBoard, credential: &[u8]) -> Result<Value> {
+    let spk = Credential::new(protocol::encoding::CredentialKind::P256, credential)?;
+    let (state, proof, inputs, context) = voting_inputs(board, &spk)?;
+    let config = &state.config.config;
+    let pins: Vec<_> = config
+        .wasmDigests
+        .iter()
+        .map(|p| json!({"name":p.name,"digest":p.digest}))
+        .collect();
+    ensure!(!pins.is_empty(), "board has no WASM pins");
+    let Params::SingleChoice(params) = Params::from_param_bytes(&inputs.params)?;
+    Ok(json!({
+        "attempt":board.attempt(), "pins":pins, "name":config.name,
+        "protocol":config.protocolVersion, "backend":config.backendId, "tfhe":config.tfheVersion,
+        "weight":proof.weight.to_string(), "proof":proof.merkle_proof,
+        "candidates":params.params().candidates,
+        "params":inputs.params, "ek":inputs.ek, "crs":inputs.crs,
+        "context":{
+            "chain_id":context.chain_id, "bbsc_address":context.bbsc_address, "attempt":context.attempt,
+            "ballot_type":context.ballot_type, "params_hash":context.params_hash, "ek_hash":context.ek_hash,
+            "crs_hash":context.crs_hash, "evk_hash":context.evk_hash, "tfhe_params":context.tfhe_params.id(),
+            "revote_policy":context.revote_policy, "storage_strategy":context.storage_strategy,
+            "tally_width":context.tally_width,
+        }
+    }))
+}
+
+fn voting_inputs(
+    board: &HttpBoard,
+    spk: &Credential,
+) -> Result<(
+    board::Snapshot,
+    EligibilityProof,
+    BallotInputs,
+    ElectionContext,
+)> {
     let state = board::read(board, None)?;
     ensure!(state.phase == "open", "board is not open");
     let config = &state.config.config;
@@ -221,13 +254,13 @@ pub fn vote(board: &HttpBoard, key: &SigningKey, choices: &[u16], save: &Path) -
         config.tfheVersion == "1.8.1" && config.zkComputeLoad == 2,
         "unsupported proof parameters"
     );
-    let proof = membership(&state, &board.leaves()?, key.credential())?;
-    let BallotInputs { params, ek, crs } = board.inputs()?;
+    let proof = membership(&state, &board.leaves()?, spk)?;
+    let inputs = board.inputs()?;
+    let BallotInputs { params, ek, crs } = &inputs;
     ensure!(
-        config.ballotParams.matches(&params) && keys.ek.matches(&ek) && keys.crs.matches(&crs),
+        config.ballotParams.matches(params) && keys.ek.matches(ek) && keys.crs.matches(crs),
         "ballot input commitment mismatch"
     );
-    let params = Params::from_param_bytes(&params)?;
     let attempt = board.attempt();
     let context = ElectionContext {
         chain_id: U256::ZERO,
@@ -244,6 +277,17 @@ pub fn vote(board: &HttpBoard, key: &SigningKey, choices: &[u16], save: &Path) -
         storage_strategy: config.storageStrategy,
         tally_width: config.tallyWidth,
     };
+    Ok((state, proof, inputs, context))
+}
+
+/// Encrypt locally and persist the commitment before sending [BS-02] [CO-21].
+/// The signed entry hash identifies the no-chain append [BS-20] [CO-22].
+pub fn vote(board: &HttpBoard, key: &SigningKey, choices: &[u16], save: &Path) -> Result<Value> {
+    ensure!(key.role() == Role::Voter, "expected a voter key");
+    let (_, proof, BallotInputs { params, ek, crs }, context) =
+        voting_inputs(board, key.credential())?;
+    let params = Params::from_param_bytes(&params)?;
+    let attempt = board.attempt();
     let ballot = encryption::encrypt_ballot(
         &context,
         &params,

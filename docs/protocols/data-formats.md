@@ -265,6 +265,8 @@ Unlocking is by passphrase; the operating system's keychain comes later. **Propo
 
 ## 8. Release manifest
 
+> **Status:** 🚧 [Core](../../src/wasm.rs) checks canonical manifests, signatures and artifact bytes. The [demo signer](../../wasm/demo/sign.mjs) is for development. Reproducible releases and independent CLI release verification remain planned.
+
 The maintainers publish a signed manifest for every release ([BA-24](../adr/Base_Architecture.md#ba-24-signed-release-manifest), [ADR-0066](../adr/0066-cryptographic-building-blocks.md)). Core-API pins only digests from it ([SM-11]), and key-holder agents and `rayshomar-cli verify` check digests and backend IDs against it ([KG-16], [KG-18], [SM-12]).
 
 - **[DF-10]** A release manifest MUST be canonical JSON (RFC 8785) listing every artifact (WASM modules, JS glue, the CLI and key-holder agent binaries) with its name, SHA-256 digest and size, the approved DKG backend IDs, and the protocol and TFHE-rs versions.

@@ -67,7 +67,8 @@ async fn request(
     record_attempt_id(attempt);
     let lifecycle = match &state.lifecycle {
         Some(lifecycle) => lifecycle.clone(),
-        None => Lifecycle::no_chain(state.db.clone(), signer, core_instance_id(state)?),
+        None => Lifecycle::no_chain(state.db.clone(), signer, core_instance_id(state)?)
+            .with_wasm(state.wasm.clone()),
     };
     let actor = Actor::Interface { request_id };
     Ok(Json(lifecycle.run(attempt, edge, actor).await?))

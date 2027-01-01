@@ -56,7 +56,6 @@ fn manifest() -> Value {
 
 /// [DF-10] [DF-11] [DF-12] [SM-11] Count different trusted signers over exact canonical bytes.
 #[test]
-#[ignore = "pending #49"]
 fn signed_release() {
     let release = Release::new();
     let bytes = manifest().to_string();
@@ -95,7 +94,6 @@ fn signed_release() {
 
 /// [SM-11] [DF-10] [CO-02] The board commits exactly the verified module files served to Main.
 #[sqlx::test(migrations = "db/migrations")]
-#[ignore = "pending #49"]
 async fn pins(pool: PgPool) {
     let release = Release::new();
     release.sign(manifest().to_string().as_bytes(), &[1, 2]);

@@ -12,6 +12,7 @@ mod ops;
 mod participants;
 mod registration;
 mod trace;
+mod wasm;
 
 use std::sync::Arc;
 
@@ -41,6 +42,7 @@ pub struct AppState {
     pub main_api: MainApiAuth,
     /// The configured secrets, once loaded ([`AppState::with_secrets`]); `/v1/ready` checks each.
     pub secrets: Option<Secrets>,
+    wasm: Option<Arc<crate::wasm::Registry>>,
     pub(crate) lifecycle: Option<crate::elections::transitions::Lifecycle>,
 }
 
@@ -53,6 +55,7 @@ impl AppState {
             main_api,
             secrets: None,
             lifecycle: None,
+            wasm: None,
         }
     }
 
@@ -62,6 +65,12 @@ impl AppState {
             secrets: Some(secrets),
             ..self
         }
+    }
+
+    /// Serve the same verified release used at Starting.
+    pub fn with_wasm(mut self, registry: Arc<crate::wasm::Registry>) -> Self {
+        self.wasm = Some(registry);
+        self
     }
 
     /// Shares the scheduler's lifecycle and selected DKG backend with HTTP handlers.
@@ -91,6 +100,8 @@ impl Modify for BearerScheme {
 #[derive(OpenApi)]
 #[openapi(
     paths(
+        wasm::manifest,
+        wasm::artifact,
         ops::health,
         ops::ready,
         board::log,
@@ -145,6 +156,8 @@ pub fn router(state: AppState) -> Router {
     // Later tasks add the Main API endpoints here.
     let main_api = state.main_api.protect(
         Router::<AppState>::new()
+            .route("/v1/wasm/manifest", get(wasm::manifest))
+            .route("/v1/wasm/{module}/{version}/{*file}", get(wasm::artifact))
             .route("/v1/organizations", post(elections::create_organization))
             .route("/v1/elections", post(elections::create_election))
             .route(

@@ -33,6 +33,7 @@ pub enum LogFormat {
 #[derive(Clone)]
 pub struct Config {
     database_url: String,
+    pub(crate) wasm: Option<(std::path::PathBuf, String)>,
     pub(crate) dkg_ipfs_rpc: Option<Uri>,
     /// Whether the embedded migrations run at start-up (`RUN_MIGRATIONS`).
     pub run_migrations: bool,
@@ -175,11 +176,22 @@ impl Config {
             }
         };
 
+        let wasm = match (lookup("WASM_DIST_DIR"), lookup("WASM_TRUST")) {
+            (None, None) => None,
+            (Some(dir), Some(trust)) if !dir.is_empty() && !trust.is_empty() => {
+                Some((dir.into(), trust))
+            }
+            _ => {
+                report("WASM_DIST_DIR", "configure together with WASM_TRUST");
+                None
+            }
+        };
         if !problems.is_empty() {
             return Err(ConfigError { problems });
         }
         Ok(Self {
             database_url,
+            wasm,
             dkg_ipfs_rpc,
             run_migrations,
             bind_addr,
